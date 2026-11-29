@@ -1,0 +1,256 @@
+//! Accounts and settings: which Claude Code config folder each account uses, where claude.exe is,
+//! and the environment a thread is launched with (the same as the claude-main / claude-sub launchers).
+
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    /// Short id used everywhere ("main", "sub").
+    pub id: String,
+    /// What the UI shows.
+    pub label: String,
+    /// `CLAUDE_CONFIG_DIR` for this account; `None` = Claude Code's default folder (`~\.claude`).
+    pub config_dir: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    /// The app's name in the window title and the top bar.
+    pub app_name: String,
+    /// First account is the left pane, second the right one.
+    pub accounts: Vec<Account>,
+    pub claude_path: String,
+    /// Adds `--dangerously-skip-permissions`, like the launchers.
+    pub skip_permissions: bool,
+    /// More arguments for every thread (e.g. `--model`, `opus`).
+    pub extra_args: Vec<String>,
+    /// The project folder new threads start in.
+    pub project_dir: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let home = home();
+        let local_claude = home.join(".local").join("bin").join("claude.exe");
+        Settings {
+            app_name: "Tandem".into(),
+            accounts: vec![
+                Account {
+                    id: "main".into(),
+                    label: "Main".into(),
+                    config_dir: Some(home.join(".claude-main").to_string_lossy().into_owned()),
+                },
+                Account { id: "sub".into(), label: "Sub".into(), config_dir: None },
+            ],
+            claude_path: if local_claude.exists() {
+                local_claude.to_string_lossy().into_owned()
+            } else {
+                "claude".into()
+            },
+            skip_permissions: true,
+            extra_args: vec![],
+            project_dir: None,
+        }
+    }
+}
+
+pub fn home() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
+}
+
+impl Settings {
+    pub fn load(path: &Path) -> Settings {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
+            .map(|mut s| {
+                if s.accounts.is_empty() {
+                    s.accounts = Settings::default().accounts;
+                }
+                s
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+
+    pub fn account(&self, id: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.id == id)
+    }
+
+    /// The account that isn't `id` (for "move to the other account").
+    pub fn other_account(&self, id: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.id != id)
+    }
+}
+
+impl Account {
+    /// The folder Claude Code keeps this account's sign-in, settings and transcripts in.
+    pub fn config_path(&self) -> PathBuf {
+        match &self.config_dir {
+            Some(d) if !d.is_empty() => PathBuf::from(d),
+            _ => home().join(".claude"),
+        }
+    }
+
+    /// Environment changes for a thread on this account, applied over the app's own environment:
+    /// every inherited `CLAUDE*` variable and `TRACEPARENT` removed (they may come from a Claude
+    /// session that started the app), then `CLAUDE_CONFIG_DIR` set when the account has one.
+    pub fn env(&self, inherited: impl Iterator<Item = (String, String)>) -> EnvPlan {
+        let remove = inherited
+            .map(|(k, _)| k)
+            .filter(|k| {
+                let up = k.to_ascii_uppercase();
+                up.starts_with("CLAUDE") || up == "TRACEPARENT" || up == "TRACESTATE"
+            })
+            .collect();
+        let mut set = vec![
+            ("TERM".to_string(), "xterm-256color".to_string()),
+            ("COLORTERM".to_string(), "truecolor".to_string()),
+        ];
+        if let Some(d) = self.config_dir.as_ref().filter(|d| !d.is_empty()) {
+            let _ = std::fs::create_dir_all(d);
+            set.push(("CLAUDE_CONFIG_DIR".into(), d.clone()));
+        }
+        EnvPlan { remove, set }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EnvPlan {
+    pub remove: Vec<String>,
+    pub set: Vec<(String, String)>,
+}
+
+/// Where a session's transcript is: `<config>/projects/<project folder>/<session>.jsonl`.
+pub fn find_transcript(config: &Path, session_id: &str) -> Option<PathBuf> {
+    let projects = config.join("projects");
+    let name = format!("{session_id}.jsonl");
+    std::fs::read_dir(&projects).ok()?.flatten().find_map(|e| {
+        let p = e.path().join(&name);
+        p.is_file().then_some(p)
+    })
+}
+
+/// Copies a session's transcript (and its folder of subagent transcripts) from one account's
+/// config folder to the other's, under the same project folder name, so `--resume` finds it there.
+/// Nothing is deleted. Returns false when there is no transcript yet.
+pub fn copy_transcript(from: &Path, to: &Path, session_id: &str) -> anyhow::Result<bool> {
+    let Some(file) = find_transcript(from, session_id) else { return Ok(false) };
+    let project = file.parent().and_then(|p| p.file_name()).ok_or_else(|| anyhow::anyhow!("bad transcript path"))?;
+    let target = to.join("projects").join(project);
+    std::fs::create_dir_all(&target)?;
+    std::fs::copy(&file, target.join(file.file_name().unwrap()))?;
+    let extra = file.parent().unwrap().join(session_id);
+    if extra.is_dir() {
+        copy_dir(&extra, &target.join(session_id))?;
+    }
+    Ok(true)
+}
+
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)?.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(e.file_name()))?;
+        } else {
+            std::fs::copy(&p, to.join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The text of the last assistant message in a transcript (subagents' lines skipped).
+pub fn last_assistant_text(transcript: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(transcript).ok()?;
+    for line in text.lines().rev() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        if v["type"] != "assistant" || v["isSidechain"] == true {
+            continue;
+        }
+        let Some(blocks) = v["message"]["content"].as_array() else { continue };
+        let parts: Vec<&str> = blocks
+            .iter()
+            .filter(|b| b["type"] == "text")
+            .filter_map(|b| b["text"].as_str())
+            .collect();
+        if !parts.is_empty() {
+            return Some(parts.join("\n"));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_strips_inherited_claude_vars_and_sets_config_dir() {
+        let acc = Account { id: "main".into(), label: "Main".into(), config_dir: Some(std::env::temp_dir().join("tandem-test-cfg").to_string_lossy().into()) };
+        let inherited = vec![
+            ("CLAUDECODE".to_string(), "1".to_string()),
+            ("claude_config_dir".to_string(), "x".to_string()),
+            ("TRACEPARENT".to_string(), "00-..".to_string()),
+            ("PATH".to_string(), "C:\\".to_string()),
+        ];
+        let plan = acc.env(inherited.into_iter());
+        assert_eq!(plan.remove, vec!["CLAUDECODE", "claude_config_dir", "TRACEPARENT"]);
+        assert!(plan.set.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
+    }
+
+    #[test]
+    fn default_account_leaves_config_dir_unset() {
+        let acc = Account { id: "sub".into(), label: "Sub".into(), config_dir: None };
+        let plan = acc.env(std::iter::empty());
+        assert!(!plan.set.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
+        assert_eq!(acc.config_path(), home().join(".claude"));
+    }
+
+    #[test]
+    fn transcript_is_found_copied_and_read() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let sid = "11111111-2222-3333-4444-555555555555";
+        let proj = a.path().join("projects").join("C--work");
+        std::fs::create_dir_all(proj.join(sid)).unwrap();
+        std::fs::write(proj.join(sid).join("agent.jsonl"), "{}").unwrap();
+        let lines = [
+            r#"{"type":"user","message":{"content":"hi"}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash"}]}}"#,
+            r#"{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"sub"}]}}"#,
+        ];
+        std::fs::write(proj.join(format!("{sid}.jsonl")), lines.join("\n")).unwrap();
+
+        let t = find_transcript(a.path(), sid).unwrap();
+        assert_eq!(last_assistant_text(&t).as_deref(), Some("first"));
+        assert!(copy_transcript(a.path(), b.path(), sid).unwrap());
+        assert!(find_transcript(b.path(), sid).is_some());
+        assert!(b.path().join("projects").join("C--work").join(sid).join("agent.jsonl").is_file());
+        assert!(!copy_transcript(a.path(), b.path(), "nope").unwrap());
+    }
+
+    #[test]
+    fn settings_round_trip_and_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.json");
+        let mut s = Settings::load(&p);
+        assert_eq!(s.accounts.len(), 2);
+        assert_eq!(s.accounts[0].id, "main");
+        s.app_name = "Other".into();
+        s.save(&p).unwrap();
+        assert_eq!(Settings::load(&p).app_name, "Other");
+        assert_eq!(s.other_account("main").unwrap().id, "sub");
+    }
+}
