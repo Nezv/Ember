@@ -13,7 +13,7 @@ export type Status =
   | "limited"
   | "exited";
 
-export type Role = "master" | "worker" | "manual";
+export type Role = "worker" | "manual";
 
 export interface Report {
   status: string;
@@ -66,7 +66,6 @@ export interface InitData {
 
 export const api = {
   init: () => invoke<InitData>("init"),
-  startMasters: (cwd: string | null, restart: boolean) => invoke<void>("start_masters", { cwd, restart }),
   resumeSaved: () => invoke<void>("resume_saved"),
   discardSaved: () => invoke<void>("discard_saved"),
   write: (id: number, data: string) => invoke<void>("pty_write", { id, data }),
@@ -98,5 +97,5 @@ export function isRunning(t: ThreadInfo): boolean {
 }
 
 export function label(t: ThreadInfo): string {
-  return t.role === "master" ? "Master" : `#${t.number} ${t.title}`;
+  return `#${t.number} ${t.title}`;
 }

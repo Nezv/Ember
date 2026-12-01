@@ -18,7 +18,7 @@
     <div class="strip">
       {#if current}
         <span class="what">
-          {#if current.role === "master"}Master{:else}Thread #{current.number} · {current.title}{/if}
+          Thread #{current.number} · {current.title}
         </span>
         <span class="status {current.status}">{STATUS_TEXT[current.status]}</span>
         {#if current.report}

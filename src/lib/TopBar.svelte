@@ -15,7 +15,7 @@
     const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Project folder" });
     if (typeof dir !== "string" || dir === project) return;
     const ok = await ask(
-      `Start both Masters again in ${dir}? The current Masters end (their conversations stay on disk); worker threads keep running.`,
+      `New threads will start in ${dir}. Threads already running keep their folder.`,
       { title: "Change project", kind: "info" },
     );
     if (!ok) return;

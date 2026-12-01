@@ -13,10 +13,14 @@ struct File {
 }
 
 pub fn load(path: &Path) -> Vec<ThreadInfo> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<File>(&s).ok())
-        .map(|f| f.threads)
+    // Entries are read one by one: old Master entries (a role that no longer exists) and any
+    // unreadable entry are dropped quietly, the rest load.
+    let Some(raw) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) else {
+        return vec![];
+    };
+    raw["threads"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| serde_json::from_value::<ThreadInfo>(v.clone()).ok()).collect())
         .unwrap_or_default()
 }
 
@@ -52,5 +56,20 @@ mod tests {
         assert!(load(&p).is_empty());
         clear(&p).unwrap();
         clear(&p).unwrap();
+    }
+
+    #[test]
+    fn old_master_entries_are_dropped_quietly() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("threads.json");
+        let w = serde_json::json!({ "id": 2, "number": 1, "role": "worker", "account": "main", "title": "w", "cwd": "C:\\", "sessionId": "s",
+            "status": "idle", "startedAt": 1, "statusAt": 1 });
+        let mut m = w.clone();
+        m["id"] = 1.into();
+        m["role"] = "master".into();
+        std::fs::write(&p, serde_json::json!({ "threads": [m, w] }).to_string()).unwrap();
+        let l = load(&p);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].id, 2);
     }
 }

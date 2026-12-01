@@ -40,16 +40,15 @@ setInterval(() => (app.now = Date.now()), 1000);
 
 export function threadsOf(account: string): ThreadInfo[] {
   const list = app.threads.filter((t) => t.account === account);
-  return list.sort((a, b) => (a.role === "master" ? -1 : b.role === "master" ? 1 : a.number - b.number));
+  return list.sort((a, b) => a.number - b.number);
 }
 
-/** Keeps every pane's selection on a thread that exists (its Master by default). */
+/** Keeps every pane's selection on a thread that exists (the first by default). */
 export function fixSelection() {
   for (const acc of app.settings?.accounts ?? []) {
     const list = threadsOf(acc.id);
     if (!list.some((t) => t.id === app.selected[acc.id])) {
-      const master = list.find((t) => t.role === "master") ?? list[0];
-      if (master) app.selected[acc.id] = master.id;
+      if (list[0]) app.selected[acc.id] = list[0].id;
       else delete app.selected[acc.id];
     }
   }

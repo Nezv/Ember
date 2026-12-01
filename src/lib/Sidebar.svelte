@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One account's thread list: its Master pinned on top, then threads in spawn order. A row is a
+  // One account's thread list: threads in spawn order. A row is a
   // tab. Collapses to a rail of status dots.
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, type Account, type ThreadInfo } from "./ipc";
@@ -8,8 +8,6 @@
   let { account, mirrored }: { account: Account; mirrored: boolean } = $props();
 
   let threads = $derived(threadsOf(account.id));
-  let master = $derived(threads.find((t) => t.role === "master"));
-  let others = $derived(threads.filter((t) => t.role !== "master"));
   let collapsed = $derived(!!app.collapsed[account.id]);
   let other = $derived(app.settings?.accounts.find((a) => a.id !== account.id));
 
@@ -28,7 +26,7 @@
 
   async function closeThread(t: ThreadInfo) {
     if (t.status !== "exited") {
-      const ok = await ask(`End ${t.role === "master" ? "the Master" : `Thread #${t.number}`} and remove it from the list? Its conversation stays on disk.`, {
+      const ok = await ask(`End Thread #${t.number} and remove it from the list? Its conversation stays on disk.`, {
         title: "Close thread",
         kind: "warning",
       });
@@ -73,7 +71,7 @@
   }
 
   function rowTitle(t: ThreadInfo): string {
-    const bits = [`${t.role === "master" ? "Master" : `Thread #${t.number}`}: ${t.title}`, STATUS_TEXT[t.status], t.cwd];
+    const bits = [`Thread #${t.number}: ${t.title}`, STATUS_TEXT[t.status], t.cwd];
     if (t.report) bits.push(`Report (${t.report.status}): ${t.report.summary}`);
     return bits.join("\n");
   }
@@ -95,7 +93,6 @@
     <div
       class="row"
       class:active={app.selected[account.id] === t.id}
-      class:master={t.role === "master"}
       role="tab"
       tabindex="0"
       aria-selected={app.selected[account.id] === t.id}
@@ -121,7 +118,7 @@
             />
           {:else}
             <span class="title">
-              {#if t.role === "master"}<b>Master</b>{:else}<span class="num">#{t.number}</span> {t.title}{/if}
+              <span class="num">#{t.number}</span> {t.title}
             </span>
             <span class="meta">
               {STATUS_TEXT[t.status]}
@@ -136,11 +133,7 @@
   {/snippet}
 
   <div class="list">
-    {#if master}
-      {@render row(master)}
-      <div class="divider"></div>
-    {/if}
-    {#each others as t (t.id)}
+    {#each threads as t (t.id)}
       {@render row(t)}
     {/each}
   </div>

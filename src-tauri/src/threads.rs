@@ -46,7 +46,6 @@ impl Status {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
-    Master,
     Worker,
     /// Opened by hand with "+ New thread": no orchestration prompt.
     Manual,
@@ -65,15 +64,15 @@ pub struct Report {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadInfo {
     pub id: u32,
-    /// "Thread #n" (0 for a Master).
+    /// "Thread #n".
     pub number: u32,
     pub role: Role,
     /// The account it runs on (the sidebar it is listed in).
     pub account: String,
-    /// The account it was started from, when another (a Master's cross-account spawn, a move).
+    /// The account it was started from, when another (a cross-account start, a move).
     #[serde(default)]
     pub origin: Option<String>,
-    /// The Master that spawned it.
+    /// Unused now (Masters are gone); kept so old saved lists still load.
     #[serde(default)]
     pub parent: Option<u32>,
     pub title: String,
@@ -97,10 +96,7 @@ pub struct ThreadInfo {
 
 impl ThreadInfo {
     pub fn label(&self) -> String {
-        match self.role {
-            Role::Master => format!("Master · {}", self.account),
-            _ => format!("Thread #{} · {}", self.number, self.title),
-        }
+        format!("Thread #{} · {}", self.number, self.title)
     }
 }
 
@@ -163,6 +159,8 @@ pub struct Core {
     spawner: Box<dyn Spawner>,
     listener: Mutex<Option<ChangeListener>>,
     me: Weak<Core>,
+    /// The key outside callers (a Claude chat through the `tandem` skill) use; see mcp.rs.
+    external_key: Mutex<Option<String>>,
     /// Pause between pasting a message and pressing Enter, in ms.
     pub enter_delay_ms: AtomicU64,
 }
@@ -171,7 +169,6 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-const MASTER_PROMPT: &str = include_str!("../../prompts/master.md");
 const WORKER_PROMPT: &str = include_str!("../../prompts/worker.md");
 
 impl Core {
@@ -189,6 +186,7 @@ impl Core {
             spawner,
             listener: Mutex::new(None),
             me: me.clone(),
+            external_key: Mutex::new(None),
             enter_delay_ms: AtomicU64::new(150),
         })
     }
@@ -199,6 +197,14 @@ impl Core {
 
     pub fn port(&self) -> u16 {
         self.port.load(Ordering::SeqCst)
+    }
+
+    pub fn set_external_key(&self, key: String) {
+        *self.external_key.lock().unwrap() = Some(key);
+    }
+
+    pub fn is_external_key(&self, key: &str) -> bool {
+        !key.is_empty() && self.external_key.lock().unwrap().as_deref() == Some(key)
     }
 
     pub fn set_listener(&self, f: ChangeListener) {
@@ -290,21 +296,16 @@ impl Core {
             .title
             .clone()
             .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| match (&role, &req.task) {
-                (Role::Master, _) => "Master".into(),
-                (_, Some(t)) => short_title(t),
-                _ => "New thread".into(),
+            .unwrap_or_else(|| match &req.task {
+                Some(t) => short_title(t),
+                None => "New thread".into(),
             });
         let id = {
             let mut reg = self.reg.lock().unwrap();
             let id = reg.next_id;
             reg.next_id += 1;
-            let number = if role == Role::Master {
-                0
-            } else {
-                reg.next_number += 1;
-                reg.next_number - 1
-            };
+            reg.next_number += 1;
+            let number = reg.next_number - 1;
             let now = now_ms();
             let info = ThreadInfo {
                 id,
@@ -403,11 +404,7 @@ impl Core {
             }
         }
 
-        let mut env = account.env(std::env::vars());
-        if info.role == Role::Master {
-            // wait_for_threads blocks for minutes.
-            env.set.push(("MCP_TOOL_TIMEOUT".into(), "900000".into()));
-        }
+        let env = account.env(std::env::vars());
         let spec = LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, cols: 120, rows: 32 };
 
         let me = self.me.clone();
@@ -434,7 +431,7 @@ impl Core {
     fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
         let other = settings.other_account(&info.account).map(|a| a.id.clone()).unwrap_or_default();
         let accounts = settings.accounts.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ");
-        let text = if info.role == Role::Master { MASTER_PROMPT } else { WORKER_PROMPT };
+        let text = WORKER_PROMPT;
         text.replace("{{APP}}", &settings.app_name)
             .replace("{{THREAD}}", &info.label())
             .replace("{{ACCOUNT}}", &info.account)
@@ -547,29 +544,6 @@ impl Core {
         Ok(to.id)
     }
 
-    /// Makes sure every account has a running Master (in `cwd`, or the project folder).
-    /// With `restart`, the old Masters are closed first.
-    pub fn start_masters(&self, cwd: Option<String>, restart: bool) -> anyhow::Result<()> {
-        if restart {
-            let masters: Vec<u32> = self.list().into_iter().filter(|t| t.role == Role::Master).map(|t| t.id).collect();
-            for id in masters {
-                self.close(id);
-            }
-        }
-        let settings = self.settings();
-        for acc in &settings.accounts {
-            let existing = self.list().into_iter().find(|t| t.role == Role::Master && t.account == acc.id);
-            match existing {
-                Some(t) if t.status == Status::Exited => self.resume(t.id)?,
-                Some(_) => {}
-                None => {
-                    self.spawn(SpawnReq { role: Some(Role::Master), account: acc.id.clone(), cwd: cwd.clone(), ..Default::default() })?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Brings back the threads saved when the app last closed, each on its own conversation.
     pub fn restore_saved(&self) -> anyhow::Result<()> {
         let saved = std::mem::take(&mut *self.saved.lock().unwrap());
@@ -596,7 +570,6 @@ impl Core {
                 first_err.get_or_insert(e);
             }
         }
-        self.start_masters(None, false)?;
         match first_err {
             Some(e) => Err(e),
             None => Ok(()),
@@ -887,21 +860,6 @@ mod tests {
     }
 
     #[test]
-    fn masters_one_per_account_with_longer_tool_timeout() {
-        let (core, spawner, _d) = core();
-        core.start_masters(None, false).unwrap();
-        core.start_masters(None, false).unwrap();
-        let masters: Vec<_> = core.list().into_iter().filter(|t| t.role == Role::Master).collect();
-        assert_eq!(masters.len(), 2);
-        assert_eq!(masters[0].number, 0);
-        let (spec, _) = spawner.last();
-        assert!(spec.env.set.contains(&("MCP_TOOL_TIMEOUT".into(), "900000".into())));
-        // No prompt for a Master: it opens waiting.
-        assert_eq!(spec.args[spec.args.len() - 2], "-n");
-        assert!(!masters[1].busy);
-    }
-
-    #[test]
     fn manual_threads_get_hooks_but_no_tools() {
         let (core, spawner, _d) = core();
         core.spawn(SpawnReq { role: Some(Role::Manual), account: "sub".into(), ..Default::default() }).unwrap();
@@ -1021,7 +979,6 @@ mod tests {
     #[test]
     fn saved_threads_come_back_resumed() {
         let (core, _s, d) = core();
-        core.start_masters(None, false).unwrap();
         let id = worker(&core, "sub", "task");
         core.rename(id, "Parser");
         let list = core.list();
@@ -1034,8 +991,6 @@ mod tests {
         let back = core.get(id).unwrap();
         assert_eq!(back.title, "Parser");
         assert_eq!(back.session_id, list.iter().find(|t| t.id == id).unwrap().session_id);
-        // Two masters again, not four.
-        assert_eq!(core.list().iter().filter(|t| t.role == Role::Master).count(), 2);
         // New threads number after the old ones.
         let n = worker(&core, "main", "next");
         assert_eq!(core.get(n).unwrap().number, back.number + 1);
