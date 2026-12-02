@@ -5,13 +5,27 @@ export type Item =
   | { kind: "user"; key: string; text: string; history?: boolean }
   | { kind: "text"; key: string; text: string; live: boolean }
   | { kind: "thinking"; key: string; text: string }
-  | { kind: "tool"; key: string; id: string; name: string; input: any; result?: string; error?: boolean }
+  | { kind: "tool"; key: string; id: string; name: string; input: any; result?: string; error?: boolean; steps: Step[] }
   | { kind: "turn"; key: string; error: boolean; text: string; ms?: number; cost?: number }
   | { kind: "note"; key: string; text: string };
+
+/** One step a subagent took, shown under its Task call. */
+export interface Step {
+  name: string;
+  summary: string;
+}
+
+export interface Todo {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+  activeForm?: string;
+}
 
 export class Chat {
   items = $state<Item[]>([]);
   model = $state("");
+  /** The latest to-do list Claude wrote (TodoWrite). */
+  todos = $state<Todo[]>([]);
   private n = 0;
   private tools = new Map<string, Extract<Item, { kind: "tool" }>>();
   /** Text blocks streaming now, by message id, in order. */
@@ -58,6 +72,11 @@ export class Chat {
           cost: v.total_cost_usd,
         });
         break;
+      case "sub": {
+        const t = this.tools.get(v.parent);
+        if (t) for (const s of v.tools ?? []) t.steps.push({ name: String(s.name), summary: String(s.summary ?? "") });
+        break;
+      }
       case "tandem":
         this.settleLive();
         this.add({ kind: "note", key: this.key(), text: String(v.text ?? "") });
@@ -94,7 +113,8 @@ export class Chat {
           this.add({ kind: "text" as const, key: this.key(), text: b.text, live: false });
         }
       } else if (b.type === "tool_use") {
-        const item = this.add({ kind: "tool", key: this.key(), id: b.id, name: b.name, input: b.input ?? {} } as Extract<Item, { kind: "tool" }>);
+        const item = this.add({ kind: "tool", key: this.key(), id: b.id, name: b.name, input: b.input ?? {}, steps: [] } as Extract<Item, { kind: "tool" }>);
+        if (b.name === "TodoWrite" && Array.isArray(b.input?.todos)) this.todos = b.input.todos;
         this.tools.set(b.id, item);
       } else if (b.type === "thinking" && b.thinking?.trim()) {
         this.add({ kind: "thinking", key: this.key(), text: b.thinking });
@@ -105,6 +125,7 @@ export class Chat {
   private user(m: any, history: boolean) {
     const c = m?.content;
     if (typeof c === "string") {
+      if (this.local(c.trim())) return;
       if (c.trim()) this.add({ kind: "user", key: this.key(), text: c, history });
       return;
     }
@@ -120,7 +141,19 @@ export class Chat {
       }
     }
     const text = texts.join("\n").trim();
+    if (this.local(text)) return;
     if (text) this.add({ kind: "user", key: this.key(), text, history });
+  }
+
+  /** Claude Code's own lines (a slash command, a model switch): a note, or nothing. */
+  private local(text: string): boolean {
+    if (!text.startsWith("<")) return false;
+    const out = /^<local-command-(?:stdout|stderr)>([\s\S]*?)<\/local-command-(?:stdout|stderr)>/.exec(text);
+    if (out) {
+      if (out[1].trim()) this.add({ kind: "note", key: this.key(), text: out[1].trim() });
+      return true;
+    }
+    return /^<(command-name|command-message|local-command-caveat|system-reminder)>/.test(text);
   }
 
   /** A turn ended or the process went away: nothing is streaming any more. */

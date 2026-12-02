@@ -4,7 +4,7 @@
   import { ask, open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, elapsed, keep, listed, showError, STATUS_TEXT } from "./store.svelte";
+  import { accountLabel, app, elapsed, keep, listed, modelLabel, showError, STATUS_TEXT } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { renaming = $bindable(null) }: { renaming: number | null } = $props();
@@ -141,6 +141,8 @@
             <span class="meta">
               <span>{STATUS_TEXT[t.status]}</span>
               <span class="acc {t.account === accounts[0]?.id ? 'first' : 'second'}">{accountLabel(t.account)}</span>
+              <span class="model">{modelLabel(t.model)}</span>
+              {#if t.usage?.window}<span class="pct" class:warn={t.usage.context / t.usage.window > 0.8} title="Context used">{Math.round((t.usage.context / t.usage.window) * 100)}%</span>{/if}
               <span class="time">{elapsed(t.statusAt)}</span>
             </span>
           {/if}
@@ -303,6 +305,13 @@
   .acc.second {
     background: var(--sunken);
     color: var(--ink-2);
+  }
+  .model,
+  .pct {
+    font-variant-numeric: tabular-nums;
+  }
+  .pct.warn {
+    color: var(--warning);
   }
   .time {
     margin-left: auto;

@@ -39,7 +39,25 @@ export interface ThreadInfo {
   startedAt: number;
   statusAt: number;
   launch: number;
+  model: string | null;
+  effort: string | null;
+  usage: Usage | null;
 }
+
+export interface Usage {
+  /** Tokens in the context at the last message. */
+  context: number;
+  window: number | null;
+  /** USD so far in this session. */
+  cost: number;
+}
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const MODELS = [
+  { id: "opus", label: "Opus", note: "The most capable, for complex work" },
+  { id: "sonnet", label: "Sonnet", note: "Fast and strong, for everyday work" },
+  { id: "haiku", label: "Haiku", note: "The fastest, for quick tasks" },
+];
 
 export interface Account {
   id: string;
@@ -54,6 +72,8 @@ export interface Settings {
   skipPermissions: boolean;
   extraArgs: string[];
   projectDir: string | null;
+  defaultModel: string | null;
+  defaultEffort: string | null;
 }
 
 export interface InitData {
@@ -66,7 +86,11 @@ export interface InitData {
 
 export const api = {
   init: () => invoke<InitData>("init"),
-  resumeSaved: () => invoke<void>("resume_saved"),
+  resumeSaved: (start: number[]) => invoke<void>("resume_saved", { start }),
+  detach: (id: number) => invoke<void>("chat_detach", { id }),
+  /** Switches a thread (or, with none, only the defaults for new threads). */
+  setConfig: (id: number | null, model: string | null, effort: string | null) =>
+    invoke<void>("set_thread_config", { id, model, effort }),
   discardSaved: () => invoke<void>("discard_saved"),
   send: (id: number, text: string) => invoke<void>("chat_send", { id, text }),
   interrupt: (id: number) => invoke<void>("chat_interrupt", { id }),

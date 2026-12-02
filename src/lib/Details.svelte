@@ -2,7 +2,7 @@
   // The side pane on the right: the shown thread's facts and its last report.
   import Icon from "./Icon.svelte";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, elapsed, showError, STATUS_TEXT } from "./store.svelte";
+  import { accountLabel, app, elapsed, modelLabel, showError, shown, STATUS_TEXT, tokens } from "./store.svelte";
 
   let { thread, onHide }: { thread: ThreadInfo | undefined; onHide: () => void } = $props();
 
@@ -28,6 +28,18 @@
             <button class="link" onclick={() => api.move(thread.id).catch(showError)}>Move to {other.label}</button>
           {/if}
         </dd>
+        <dt>Model</dt>
+        <dd>{modelLabel(thread.model)} · {thread.effort ?? "default"} effort</dd>
+        {#if thread.usage}
+          <dt>Context</dt>
+          <dd>
+            {tokens(thread.usage.context)}{#if thread.usage.window}{" of "}{tokens(thread.usage.window)} ({Math.round((thread.usage.context / thread.usage.window) * 100)} %){/if}
+          </dd>
+          {#if thread.usage.cost}
+            <dt>Cost</dt>
+            <dd>${thread.usage.cost.toFixed(2)} this session</dd>
+          {/if}
+        {/if}
         <dt>Kind</dt>
         <dd>{thread.role === "worker" ? "Worker (reports to a Master)" : "Opened here"}</dd>
         <dt>Folder</dt>
@@ -40,6 +52,18 @@
           <button class="tool small" title="Copy" onclick={() => navigator.clipboard.writeText(thread.sessionId)}><Icon name="copy" size={14} /></button>
         </dd>
       </dl>
+
+      {#if shown.chat && shown.chat.todos.length}
+        <h2>To do</h2>
+        <ul class="todos">
+          {#each shown.chat.todos as t, i (i)}
+            <li class={t.status}>
+              <span class="box">{#if t.status === "completed"}<Icon name="check" size={12} />{/if}</span>
+              <span>{t.status === "in_progress" && t.activeForm ? t.activeForm : t.content}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
 
       {#if thread.report}
         <h2>Report</h2>
@@ -182,6 +206,46 @@
   }
   .task {
     margin: 0;
+  }
+  .todos {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 12.5px;
+  }
+  .todos li {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    line-height: 1.4;
+  }
+  .todos .box {
+    width: 14px;
+    height: 14px;
+    flex: none;
+    margin-top: 2px;
+    border: 1.5px solid var(--rule);
+    border-radius: 4px;
+    display: grid;
+    place-items: center;
+    color: var(--paper);
+  }
+  .todos .completed {
+    color: var(--muted);
+    text-decoration: line-through;
+  }
+  .todos .completed .box {
+    background: var(--good);
+    border-color: var(--good);
+  }
+  .todos .in_progress {
+    font-weight: 600;
+  }
+  .todos .in_progress .box {
+    border-color: var(--accent);
   }
   .none {
     color: var(--muted);

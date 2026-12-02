@@ -32,6 +32,9 @@ pub struct Settings {
     pub extra_args: Vec<String>,
     /// The project folder new threads start in.
     pub project_dir: Option<String>,
+    /// The model and effort new threads start with: the last ones chosen in the window.
+    pub default_model: Option<String>,
+    pub default_effort: Option<String>,
     /// Fields this version doesn't use, kept as they were.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -60,6 +63,8 @@ impl Default for Settings {
             skip_permissions: true,
             extra_args: vec![],
             project_dir: None,
+            default_model: Some("sonnet".into()),
+            default_effort: Some("medium".into()),
             extra: Default::default(),
         }
     }

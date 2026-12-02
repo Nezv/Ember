@@ -1,7 +1,8 @@
 <script lang="ts">
-  // Panel UI's top bar: the â˜° menu and the left pane's button, the mode switch (one mode: Claude),
+  // Panel UI's top bar: the ☰ menu and the left pane's button, the mode switch (one mode: Claude),
   // the shown thread's name with its menu, and the side pane's button on the right.
   import ClaudeIcon from "./ClaudeIcon.svelte";
+  import ConfigBar from "./ConfigBar.svelte";
   import Icon from "./Icon.svelte";
   import type { ThreadInfo } from "./ipc";
   import { accountLabel, app, keep } from "./store.svelte";
@@ -44,7 +45,7 @@
 
   {#if thread}
     <button class="title" onclick={(e) => (threadMenu = threadMenu ? null : below(e))}>
-      <span class="t">Thread #{thread.number} Â· {thread.title}</span>
+      <span class="t">Thread #{thread.number} · {thread.title}</span>
       <span class="acc">{accountLabel(thread.account)}</span>
       <Icon name="chevron" size={16} />
     </button>
@@ -53,6 +54,7 @@
   {/if}
 
   <span class="grow"></span>
+  <ConfigBar {thread} />
   <button class="tool" class:on={app.rightOpen} title="Show or hide the side pane" onclick={() => toggle("rightOpen")}>
     <Icon name="right" />
   </button>
@@ -70,7 +72,7 @@
       </button>
     {/each}
     <hr />
-    <button onclick={() => ((main = null), onSettings())}><span class="check"></span>Settingsâ€¦</button>
+    <button onclick={() => ((main = null), onSettings())}><span class="check"></span>Settings…</button>
   </div>
 {/if}
 

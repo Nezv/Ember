@@ -18,6 +18,11 @@ use crate::accounts::EnvPlan;
 
 /// Events kept for replay; older ones are dropped (the transcript on disk keeps everything).
 pub const LOG_EVENTS: usize = 6000;
+/// Longest text kept in one field of an event (a file read, a file written, a command's output):
+/// the head and the tail are kept. The transcript on disk keeps the whole of it.
+pub const FIELD_CHARS: usize = 12_000;
+/// Events per message to the window when a view attaches.
+const REPLAY_CHUNK: usize = 400;
 
 /// What a thread is launched with.
 #[derive(Clone, Debug, Default)]
@@ -41,6 +46,8 @@ pub enum ProcEvent {
     TurnEnded { error: bool },
     /// The account's usage limit was hit.
     Limited,
+    /// How full the context is (tokens), how big it is, what the session has cost so far.
+    Usage { context: Option<u64>, window: Option<u64>, cost: Option<f64> },
 }
 
 /// Receives a batch of events (JSON values) for the window.
@@ -51,12 +58,18 @@ pub trait Proc: Send + Sync {
     /// Sends a user message (a new turn, or queued after the current one).
     fn send(&self, text: &str) -> anyhow::Result<()>;
     /// Stops the current turn; the process stays.
-    fn interrupt(&self) -> anyhow::Result<()>;
+    fn interrupt(&self) -> anyhow::Result<()> {
+        self.control(json!({ "subtype": "interrupt" }))
+    }
+    /// A control request to the running session (`set_model`, `apply_flag_settings`, `interrupt`).
+    fn control(&self, request: Value) -> anyhow::Result<()>;
     fn kill(&self);
     /// The last `lines` lines of the conversation as plain text.
     fn text(&self, lines: usize) -> String;
     /// Replays the kept events into `sink`, then streams new ones to it (replacing any earlier sink).
     fn attach(&self, sink: EventSinkUi);
+    /// Stops streaming to the window (the thread is no longer shown).
+    fn detach(&self);
 }
 
 pub trait Spawner: Send + Sync {
@@ -70,6 +83,30 @@ pub trait Spawner: Send + Sync {
 pub struct ChatLog {
     events: Vec<Value>,
     sink: Option<EventSinkUi>,
+    /// The model of the last message, to read its context window from a turn's usage.
+    model: String,
+}
+
+/// Cuts every long string in an event to its head and tail, and drops pictures' data: a big
+/// project's file reads and writes would otherwise fill the memory and the window.
+pub fn slim(v: &mut Value) {
+    match v {
+        Value::String(s) if s.len() > FIELD_CHARS => {
+            let head: String = s.chars().take(FIELD_CHARS * 2 / 3).collect();
+            let total = s.chars().count();
+            let tail: String = s.chars().skip(total.saturating_sub(FIELD_CHARS / 6)).collect();
+            let cut = total - head.chars().count() - tail.chars().count();
+            *s = format!("{head}\n\n… {cut} characters not shown here …\n\n{tail}");
+        }
+        Value::Array(a) => a.iter_mut().for_each(slim),
+        Value::Object(o) => {
+            if o.get("type").and_then(Value::as_str) == Some("image") {
+                o.remove("source");
+            }
+            o.values_mut().for_each(slim);
+        }
+        _ => {}
+    }
 }
 
 /// A user message as the CLI takes it on stdin.
@@ -80,7 +117,8 @@ pub fn user_line(text: &str) -> String {
 impl ChatLog {
     pub fn new(history: Vec<Value>) -> Self {
         let mut log = ChatLog::default();
-        for h in history {
+        for mut h in history {
+            slim(&mut h);
             log.keep(h);
         }
         log
@@ -102,8 +140,9 @@ impl ChatLog {
         }
     }
 
-    /// Something Tandem itself adds to the conversation (a message sent, the process ending).
-    pub fn push(&mut self, v: Value) {
+    /// Something added to the conversation: an event from the CLI, a message sent, the end.
+    pub fn push(&mut self, mut v: Value) {
+        slim(&mut v);
         self.keep(v.clone());
         self.emit(vec![v]);
     }
@@ -133,11 +172,35 @@ impl ChatLog {
                 _ => return found,
             },
             "assistant" => {
-                if !nested {
-                    found.push(ProcEvent::Working);
-                }
-                if v["message"]["model"] == "<synthetic>" && is_limit_text(&message_text(&v["message"])) {
+                let m = &v["message"];
+                if m["model"] == "<synthetic>" && is_limit_text(&message_text(m)) {
                     found.push(ProcEvent::Limited);
+                }
+                if nested {
+                    // A subagent's step: one line under its Task call, not its whole message.
+                    let tools: Vec<Value> = m["content"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|b| b["type"] == "tool_use")
+                        .map(|b| json!({ "name": b["name"], "summary": tool_summary(&b["input"]) }))
+                        .collect();
+                    if !tools.is_empty() {
+                        self.push(json!({ "type": "sub", "parent": v["parent_tool_use_id"], "tools": tools }));
+                    }
+                    return found;
+                }
+                found.push(ProcEvent::Working);
+                if let Some(model) = m["model"].as_str().filter(|m| !m.starts_with('<')) {
+                    self.model = model.to_string();
+                }
+                let u = &m["usage"];
+                if u.is_object() {
+                    let n = |k: &str| u[k].as_u64().unwrap_or(0);
+                    let context = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
+                    if context > 0 {
+                        found.push(ProcEvent::Usage { context: Some(context), window: None, cost: None });
+                    }
                 }
             }
             "user" => {}
@@ -146,6 +209,11 @@ impl ChatLog {
                 if error && is_limit_text(v["result"].as_str().unwrap_or("")) {
                     found.push(ProcEvent::Limited);
                 }
+                let usage = &v["modelUsage"];
+                let window = usage[self.model.as_str()]["contextWindow"]
+                    .as_u64()
+                    .or_else(|| usage.as_object().and_then(|o| o.values().filter_map(|m| m["contextWindow"].as_u64()).max()));
+                found.push(ProcEvent::Usage { context: None, window, cost: v["total_cost_usd"].as_f64() });
                 found.push(ProcEvent::TurnEnded { error });
             }
             "rate_limit_event" => {
@@ -163,10 +231,14 @@ impl ChatLog {
     }
 
     pub fn attach(&mut self, sink: EventSinkUi) {
-        if !self.events.is_empty() {
-            sink(self.events.clone());
+        for chunk in self.events.chunks(REPLAY_CHUNK) {
+            sink(chunk.to_vec());
         }
         self.sink = Some(sink);
+    }
+
+    pub fn detach(&mut self) {
+        self.sink = None;
     }
 
     /// The conversation as text, the way a person would read it: `> ` before what was sent,
@@ -178,11 +250,11 @@ impl ChatLog {
                 "user" => {
                     let content = &v["message"]["content"];
                     if let Some(s) = content.as_str() {
-                        push_lines(&mut out, "> ", s);
+                        push_user(&mut out, s);
                     }
                     for b in content.as_array().into_iter().flatten() {
                         match b["type"].as_str() {
-                            Some("text") => push_lines(&mut out, "> ", b["text"].as_str().unwrap_or("")),
+                            Some("text") => push_user(&mut out, b["text"].as_str().unwrap_or("")),
                             Some("tool_result") => {
                                 let t = tool_result_text(&b["content"]);
                                 let first: Vec<&str> = t.lines().take(4).collect();
@@ -221,6 +293,26 @@ impl ChatLog {
         let start = out.len().saturating_sub(want);
         out[start..].join("\n")
     }
+}
+
+/// A user message, or Claude Code's own line in its place (a slash command's output, a model
+/// switch): `· ` before that, nothing for the command itself.
+fn push_user(out: &mut Vec<String>, text: &str) {
+    let t = text.trim();
+    for tag in ["local-command-stdout", "local-command-stderr"] {
+        let open = format!("<{tag}>");
+        if let Some(rest) = t.strip_prefix(&open) {
+            let inner = rest.split(&format!("</{tag}>")).next().unwrap_or("").trim();
+            if !inner.is_empty() {
+                push_lines(out, "· ", inner);
+            }
+            return;
+        }
+    }
+    if ["<command-name>", "<command-message>", "<local-command-caveat>", "<system-reminder>"].iter().any(|p| t.starts_with(p)) {
+        return;
+    }
+    push_lines(out, "> ", text);
 }
 
 fn push_lines(out: &mut Vec<String>, prefix: &str, text: &str) {
@@ -400,9 +492,9 @@ impl Proc for CliProc {
         Ok(())
     }
 
-    fn interrupt(&self) -> anyhow::Result<()> {
+    fn control(&self, request: Value) -> anyhow::Result<()> {
         let id = uuid::Uuid::new_v4().simple().to_string();
-        self.write_line(&json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } }).to_string())
+        self.write_line(&json!({ "type": "control_request", "request_id": id, "request": request }).to_string())
     }
 
     fn kill(&self) {
@@ -416,6 +508,10 @@ impl Proc for CliProc {
 
     fn attach(&self, sink: EventSinkUi) {
         self.log.lock().unwrap().attach(sink);
+    }
+
+    fn detach(&self) {
+        self.log.lock().unwrap().detach();
     }
 }
 
@@ -475,10 +571,57 @@ mod tests {
     }
 
     #[test]
-    fn subagent_messages_stay_out() {
+    fn claude_codes_own_lines_read_as_notes() {
         let mut log = ChatLog::default();
-        log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"inner"}]},"parent_tool_use_id":"t9"}"#);
+        log.feed(r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<local-command-stdout>Set model to `sonnet`</local-command-stdout>"}]},"parent_tool_use_id":null}"#);
+        log.feed(r#"{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>"},"parent_tool_use_id":null}"#);
+        assert_eq!(log.text(10), "· Set model to `sonnet`");
+    }
+
+    #[test]
+    fn subagent_steps_become_one_line_under_their_task() {
+        let mut log = ChatLog::default();
+        let found = log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"inner"}]},"parent_tool_use_id":"t9"}"#);
+        assert!(found.is_empty(), "a subagent working is not the thread working: {found:?}");
         assert_eq!(log.text(10), "");
+        log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"tool_use","id":"x","name":"Grep","input":{"pattern":"is_corner"}}]},"parent_tool_use_id":"t9"}"#);
+        assert_eq!(log.events.len(), 1);
+        assert_eq!(log.events[0], json!({ "type": "sub", "parent": "t9", "tools": [{ "name": "Grep", "summary": "is_corner" }] }));
+    }
+
+    #[test]
+    fn usage_gives_the_context_its_window_and_the_cost() {
+        let mut log = ChatLog::default();
+        let found = log.feed(r#"{"type":"assistant","message":{"model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":2,"cache_read_input_tokens":30000,"cache_creation_input_tokens":5000,"output_tokens":100}},"parent_tool_use_id":null}"#);
+        assert!(found.contains(&ProcEvent::Usage { context: Some(35102), window: None, cost: None }));
+        let found = log.feed(r#"{"type":"result","is_error":false,"total_cost_usd":0.5,"modelUsage":{"claude-haiku-5-5":{"contextWindow":200000},"claude-sonnet-5-5":{"contextWindow":400000}}}"#);
+        assert_eq!(found[0], ProcEvent::Usage { context: None, window: Some(400000), cost: Some(0.5) });
+    }
+
+    #[test]
+    fn long_fields_are_cut_to_head_and_tail_and_pictures_lose_their_data() {
+        let big = format!("START{}END", "x".repeat(FIELD_CHARS * 3));
+        let mut v = json!({ "a": [big], "img": { "type": "image", "source": { "data": "AAAA" } } });
+        slim(&mut v);
+        let s = v["a"][0].as_str().unwrap();
+        assert!(s.starts_with("START") && s.ends_with("END") && s.contains("characters not shown"));
+        assert!(s.chars().count() < FIELD_CHARS + 200);
+        assert!(v["img"].get("source").is_none());
+    }
+
+    #[test]
+    fn replay_comes_in_chunks_and_detach_stops_the_stream() {
+        let mut log = ChatLog::default();
+        for i in 0..REPLAY_CHUNK + 5 {
+            log.push(json!({ "type": "tandem", "text": i.to_string() }));
+        }
+        let batches = Arc::new(Mutex::new(vec![]));
+        let b = batches.clone();
+        log.attach(Box::new(move |batch| b.lock().unwrap().push(batch.len())));
+        assert_eq!(*batches.lock().unwrap(), [REPLAY_CHUNK, 5]);
+        log.detach();
+        log.push(json!({ "type": "tandem", "text": "after" }));
+        assert_eq!(batches.lock().unwrap().len(), 2);
     }
 
     #[test]

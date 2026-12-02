@@ -130,9 +130,11 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
     }
     let accounts: Vec<String> = core.settings().accounts.iter().map(|a| a.id.clone()).collect();
     let id = json!({ "type": "integer", "description": "The thread's id (from spawn_thread or list_threads)." });
+    let model = json!({ "type": "string", "description": "The model: opus, sonnet, haiku, or a full model name. Default: the one last chosen in the app (Sonnet unless changed)." });
+    let effort = json!({ "type": "string", "enum": crate::threads::EFFORTS, "description": "How hard it thinks. Default: the one last chosen in the app (medium unless changed)." });
     json!([
         { "name": "list_threads",
-          "description": "Every thread in the app: id, number, account, title, status (starting, running, idle, attention = waiting for a person, done, blocked, failed, limited = usage limit hit, exited), its last report.",
+          "description": "Every thread in the app: id, number, account, title, status (starting, running, idle, attention = waiting for a person, done, blocked, failed, limited = usage limit hit, exited), model, effort, context (tokens used of the window, cost so far), its last report.",
           "inputSchema": { "type": "object", "properties": {} } },
         { "name": "spawn_thread",
           "description": "Start a worker thread: a new Claude Code session that gets `task` as its first prompt and starts working at once. It shows in the app's sidebar of its account. It ends by calling report_result. Returns its id.",
@@ -140,11 +142,15 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
               "task": { "type": "string", "description": "The whole brief: goal, files, constraints, how to check it. The worker knows nothing else." },
               "title": { "type": "string", "description": "A short name for the sidebar (a few words)." },
               "account": { "type": "string", "enum": accounts, "description": "Which account runs it." },
-              "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." }
+              "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." },
+              "model": model,
+              "effort": effort
           }, "required": ["task", "account"] } },
         { "name": "send_to_thread",
           "description": "Send a thread a message: a follow-up, a correction, an answer to its question. If it is busy the message is queued after its current turn.",
-          "inputSchema": { "type": "object", "properties": { "thread_id": id, "message": { "type": "string" } }, "required": ["thread_id", "message"] } },
+          "inputSchema": { "type": "object", "properties": { "thread_id": id, "message": { "type": "string" },
+              "model": { "type": "string", "description": "Switch the thread to this model first (it keeps its conversation). Default: unchanged." },
+              "effort": { "type": "string", "enum": crate::threads::EFFORTS, "description": "Switch its effort first. Default: unchanged." } }, "required": ["thread_id", "message"] } },
         { "name": "get_thread_result",
           "description": "A thread's status, its last report_result and the last message it wrote (from its transcript).",
           "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
@@ -152,6 +158,11 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
           "description": "The last lines of a thread's conversation as text: what a person would see (its messages, `● Tool(...)` calls with `⎿` results, a question, an error).",
           "inputSchema": { "type": "object", "properties": { "thread_id": id, "lines": { "type": "integer", "description": "Default 80, max 400." } }, "required": ["thread_id"] } },
     ])
+}
+
+fn config_of(args: &Value) -> crate::threads::Config {
+    let s = |k: &str| args[k].as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+    crate::threads::Config { model: s("model"), effort: s("effort") }
 }
 
 fn target(core: &Core, args: &Value) -> anyhow::Result<ThreadInfo> {
@@ -184,6 +195,7 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
                     json!({
                         "id": t.id, "number": t.number, "account": t.account, "title": t.title,
                         "status": t.status, "busy": t.busy, "cwd": t.cwd, "report": t.report,
+                        "model": t.model, "effort": t.effort, "usage": t.usage,
                     })
                 })
                 .collect();
@@ -199,15 +211,24 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
                 title: args["title"].as_str().map(String::from),
                 task: Some(task.to_string()),
                 cwd: args["cwd"].as_str().map(String::from),
+                config: config_of(args),
                 ..Default::default()
             })?;
             let t = core.get(id).unwrap();
-            Ok(format!("Started Thread #{} '{}' (thread_id {}) on the {} account.", t.number, t.title, t.id, t.account))
+            Ok(format!(
+                "Started Thread #{} '{}' (thread_id {}) on the {} account, {} at {} effort.",
+                t.number,
+                t.title,
+                t.id,
+                t.account,
+                t.model.as_deref().unwrap_or("the default model"),
+                t.effort.as_deref().unwrap_or("default")
+            ))
         }
         "send_to_thread" => {
             let t = target(core, args)?;
             let message = args["message"].as_str().filter(|m| !m.trim().is_empty()).ok_or_else(|| anyhow::anyhow!("message is required"))?;
-            core.send_message(t.id, message).await?;
+            core.send_message(t.id, message, &config_of(args)).await?;
             Ok(format!("Sent to Thread #{}.", t.number))
         }
         "get_thread_result" => {
@@ -309,8 +330,11 @@ mod tests {
     async fn outside_key_starts_a_worker_but_workers_and_key_stay_in_their_lane() {
         let (core, spawner, _d, port, w) = setup().await;
         let mut x = client(port, KEY.into());
-        let (text, err) = x.call("spawn_thread", json!({ "task": "add mul() with a test", "title": "mul", "account": "sub" })).await;
+        let (text, err) = x.call("spawn_thread", json!({ "task": "add mul() with a test", "title": "mul", "account": "sub", "effort": "low" })).await;
         assert!(!err, "{text}");
+        assert!(text.contains("sonnet at low effort"), "{text}");
+        let (_, err) = x.call("spawn_thread", json!({ "task": "x", "account": "sub", "effort": "huge" })).await;
+        assert!(err, "a wrong effort is refused");
         let t = core.list().into_iter().find(|t| t.title == "mul").unwrap();
         assert_eq!(t.account, "sub");
         assert_eq!(t.role, Role::Worker);
@@ -343,8 +367,11 @@ mod tests {
         *proc.screen.lock().unwrap() = "> all tests pass".into();
         let (text, _) = x.call("read_thread_output", json!({ "thread_id": t.id })).await;
         assert_eq!(text, "> all tests pass");
-        let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow" })).await;
+        let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow", "model": "opus", "effort": "high" })).await;
         assert!(!err);
+        let i = core.get(t.id).unwrap();
+        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("high")), "a message can switch the model first");
+        assert_eq!(proc.controls.lock().unwrap()[0]["subtype"], "set_model");
         assert_eq!(proc.sent.lock().unwrap().last().unwrap(), "also handle overflow");
         let (text, _) = x.call("list_threads", json!({})).await;
         assert!(text.contains("\"mul\""));

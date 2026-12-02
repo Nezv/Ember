@@ -1,4 +1,5 @@
 // The window's state: threads from the core, plus what the person chose (kept in localStorage).
+import type { Chat } from "./chat.svelte";
 import type { Settings, ThreadInfo } from "./ipc";
 import { resolve, type Resolved, type ThemeChoice } from "./theme";
 
@@ -37,6 +38,23 @@ export const app = $state({
 });
 
 setInterval(() => (app.now = Date.now()), 1000);
+
+/** The chat shown now, for the side pane (its to-do list). */
+export const shown = $state({ chat: null as Chat | null });
+
+/** "35k", "1.2M". */
+export function tokens(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}k`;
+  return String(n);
+}
+
+export function modelLabel(id: string | null | undefined): string {
+  if (!id) return "Default";
+  const m = id.toLowerCase();
+  for (const name of ["opus", "sonnet", "haiku", "fable"]) if (m.includes(name)) return name[0].toUpperCase() + name.slice(1);
+  return id;
+}
 
 export function accountLabel(id: string): string {
   return app.settings?.accounts.find((a) => a.id === id)?.label ?? id;

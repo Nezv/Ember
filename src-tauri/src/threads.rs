@@ -92,6 +92,51 @@ pub struct ThreadInfo {
     /// Counts launches: a view re-attaches when it changes (resume, move).
     #[serde(default)]
     pub launch: u64,
+    /// The model it runs on (`opus`, `sonnet`, `haiku` or a full name); none = Claude Code's own.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Its effort: low, medium, high, xhigh or max; none = Claude Code's own.
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// How full its context is, from the last message and turn.
+    #[serde(default)]
+    pub usage: Option<Usage>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    /// Tokens in the context at the last message.
+    pub context: u64,
+    /// The model's context window, once a turn has ended.
+    pub window: Option<u64>,
+    /// What this session has cost so far, in USD (list prices).
+    pub cost: f64,
+}
+
+pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+/// A model and an effort to switch to; `None` keeps what it is.
+#[derive(Clone, Debug, Default)]
+pub struct Config {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+}
+
+impl Config {
+    pub fn check(&self) -> anyhow::Result<()> {
+        if let Some(e) = &self.effort {
+            if !EFFORTS.contains(&e.as_str()) {
+                anyhow::bail!("effort must be one of {}, not '{e}'", EFFORTS.join(", "));
+            }
+        }
+        if let Some(m) = &self.model {
+            if m.trim().is_empty() || m.contains(char::is_whitespace) {
+                anyhow::bail!("model must be a name like opus, sonnet or haiku, not '{m}'");
+            }
+        }
+        Ok(())
+    }
 }
 
 impl ThreadInfo {
@@ -127,6 +172,8 @@ pub struct SpawnReq {
     pub title: Option<String>,
     pub task: Option<String>,
     pub cwd: Option<String>,
+    /// None: the defaults (the last model and effort chosen in the window).
+    pub config: Config,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -163,6 +210,8 @@ pub struct Core {
     me: Weak<Core>,
     /// The key outside callers (a Claude chat through the `tandem` skill) use; see mcp.rs.
     external_key: Mutex<Option<String>>,
+    /// The app is closing: the list on disk keeps what each thread was doing before the end.
+    closing: std::sync::atomic::AtomicBool,
 }
 
 pub fn now_ms() -> u64 {
@@ -187,6 +236,7 @@ impl Core {
             listener: Mutex::new(None),
             me: me.clone(),
             external_key: Mutex::new(None),
+            closing: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -246,7 +296,9 @@ impl Core {
     fn changed(&self) {
         self.version.send_modify(|v| *v += 1);
         let list = self.list();
-        let _ = persist::save(&self.data_dir.join("threads.json"), &list);
+        if !self.closing.load(Ordering::SeqCst) {
+            let _ = persist::save(&self.data_dir.join("threads.json"), &list);
+        }
         if let Some(f) = self.listener.lock().unwrap().as_ref() {
             f(list);
         }
@@ -291,6 +343,9 @@ impl Core {
         if settings.account(&req.account).is_none() {
             anyhow::bail!("no account named '{}'", req.account);
         }
+        req.config.check()?;
+        let model = req.config.model.clone().or_else(|| settings.default_model.clone()).filter(|m| !m.is_empty());
+        let effort = req.config.effort.clone().or_else(|| settings.default_effort.clone()).filter(|e| !e.is_empty());
         let role = req.role.unwrap_or(Role::Worker);
         let cwd = req.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.default_cwd());
         if !Path::new(&cwd).is_dir() {
@@ -328,6 +383,9 @@ impl Core {
                 started_at: now,
                 status_at: now,
                 launch: 0,
+                model,
+                effort,
+                usage: None,
             };
             reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             id
@@ -401,6 +459,14 @@ impl Core {
             args.push("--session-id".into());
         }
         args.push(info.session_id.clone());
+        if let Some(m) = &info.model {
+            args.push("--model".into());
+            args.push(m.clone());
+        }
+        if let Some(e) = &info.effort {
+            args.push("--effort".into());
+            args.push(e.clone());
+        }
         args.push("-n".into());
         args.push(info.label());
         // The first prompt goes in on stdin, like every later one.
@@ -485,6 +551,27 @@ impl Core {
                     });
                 }
             }
+            ProcEvent::Usage { context, window, cost } => {
+                let Some(old) = self.get(id).map(|i| i.usage.unwrap_or_default()) else { return };
+                let mut u = old.clone();
+                if let Some(c) = context {
+                    u.context = c;
+                }
+                if window.is_some() {
+                    u.window = window;
+                }
+                if let Some(c) = cost {
+                    u.cost = c;
+                }
+                // Every message moves the count a little: tell the window only when it shows.
+                let moved = u.context.abs_diff(old.context) >= 2000 || u.window != old.window || (u.cost - old.cost).abs() >= 0.01;
+                if moved || old.context == 0 {
+                    self.update(id, |i| i.usage = Some(u));
+                } else if let Some(e) = self.reg.lock().unwrap().threads.get_mut(&id) {
+                    // Kept, but not worth a redraw or a save.
+                    e.info.usage = Some(u);
+                }
+            }
             ProcEvent::TurnEnded { .. } => {
                 if self.get(id).is_some_and(|i| i.busy || matches!(i.status, Status::Starting | Status::Running | Status::Attention)) {
                     self.update(id, |i| {
@@ -517,6 +604,7 @@ impl Core {
     }
 
     pub fn stop_all(&self) {
+        self.closing.store(true, Ordering::SeqCst);
         let procs: Vec<_> = self.reg.lock().unwrap().threads.values().filter_map(|e| e.proc.clone()).collect();
         for p in procs {
             p.kill();
@@ -569,8 +657,9 @@ impl Core {
         Ok(to.id)
     }
 
-    /// Brings back the threads saved when the app last closed, each on its own conversation.
-    pub fn restore_saved(&self) -> anyhow::Result<()> {
+    /// Brings back the threads saved when the app last closed: all of them listed (ended, their
+    /// conversation readable), and the ones in `start` running again on their conversation.
+    pub fn restore_saved(&self, start: &[u32]) -> anyhow::Result<()> {
         let saved = std::mem::take(&mut *self.saved.lock().unwrap());
         let settings = self.settings();
         let mut ids = vec![];
@@ -584,7 +673,9 @@ impl Core {
                 reg.next_number = reg.next_number.max(info.number + 1);
                 info.status = Status::Exited;
                 info.busy = false;
-                ids.push(info.id);
+                if start.contains(&info.id) {
+                    ids.push(info.id);
+                }
                 reg.threads.insert(info.id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             }
         }
@@ -609,17 +700,83 @@ impl Core {
     // -----------------------------------------------------------------------------------------
     // The conversation.
 
-    /// Streams a thread's conversation to the window (what it has so far first).
+    /// Streams a thread's conversation to the window (what it has so far first). A thread that
+    /// hasn't run since the app started shows its transcript.
     pub fn attach(&self, id: u32, sink: EventSinkUi) -> anyhow::Result<()> {
-        let p = self.view_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
-        p.attach(sink);
+        match self.view_of(id) {
+            Some(p) => p.attach(sink),
+            None => chat::ChatLog::new(self.history(id)?).attach(sink),
+        }
         Ok(())
+    }
+
+    /// Stops streaming a thread to the window.
+    pub fn detach(&self, id: u32) {
+        if let Some(p) = self.view_of(id) {
+            p.detach();
+        }
     }
 
     /// The last lines of the conversation as text.
     pub fn screen(&self, id: u32, lines: usize) -> anyhow::Result<String> {
-        let p = self.view_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
-        Ok(p.text(lines))
+        match self.view_of(id) {
+            Some(p) => Ok(p.text(lines)),
+            None => Ok(chat::ChatLog::new(self.history(id)?).text(lines)),
+        }
+    }
+
+    /// The earlier messages of a thread, from its transcript.
+    fn history(&self, id: u32) -> anyhow::Result<Vec<serde_json::Value>> {
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        let settings = self.settings();
+        let config = settings.account(&info.account).map(|a| a.config_path());
+        Ok(config.and_then(|c| accounts::find_transcript(&c, &info.session_id)).map(|t| chat::history_from_transcript(&t)).unwrap_or_default())
+    }
+
+    /// Switches a thread's model and effort; a running session switches at once (from its next
+    /// request), an ended one starts with them when resumed.
+    pub fn set_config(&self, id: u32, config: &Config) -> anyhow::Result<()> {
+        config.check()?;
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        let model = config.model.clone().filter(|m| info.model.as_ref() != Some(m));
+        let effort = config.effort.clone().filter(|e| info.effort.as_ref() != Some(e));
+        if model.is_none() && effort.is_none() {
+            return Ok(());
+        }
+        if let Some(p) = self.proc_of(id) {
+            if let Some(m) = &model {
+                p.control(serde_json::json!({ "subtype": "set_model", "model": m }))?;
+            }
+            if let Some(e) = &effort {
+                p.control(serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": e } }))?;
+            }
+        }
+        self.update(id, |i| {
+            if model.is_some() {
+                i.model = model;
+                // Another model, another window: known again after its first turn.
+                if let Some(u) = i.usage.as_mut() {
+                    u.window = None;
+                }
+            }
+            if effort.is_some() {
+                i.effort = effort;
+            }
+        });
+        Ok(())
+    }
+
+    /// The model and effort new threads start with.
+    pub fn set_defaults(&self, config: &Config) -> anyhow::Result<()> {
+        config.check()?;
+        let mut s = self.settings();
+        if config.model.is_some() {
+            s.default_model = config.model.clone();
+        }
+        if config.effort.is_some() {
+            s.default_effort = config.effort.clone();
+        }
+        self.save_settings(s)
     }
 
     /// Sends a message: a new turn, or queued after the current one.
@@ -639,8 +796,9 @@ impl Core {
         Ok(())
     }
 
-    /// The same, for the front door.
-    pub async fn send_message(&self, id: u32, message: &str) -> anyhow::Result<()> {
+    /// The same, for the front door: switches model and effort first when it names them.
+    pub async fn send_message(&self, id: u32, message: &str, config: &Config) -> anyhow::Result<()> {
+        self.set_config(id, config)?;
         self.send(id, message)
     }
 
@@ -783,6 +941,7 @@ pub mod testing {
     pub struct FakeProc {
         pub sent: Mutex<Vec<String>>,
         pub interrupted: Mutex<u32>,
+        pub controls: Mutex<Vec<serde_json::Value>>,
         pub killed: Mutex<bool>,
         pub screen: Mutex<String>,
         pub events: Mutex<Option<EventSink>>,
@@ -799,10 +958,14 @@ pub mod testing {
             self.sent.lock().unwrap().push(text.to_string());
             Ok(())
         }
-        fn interrupt(&self) -> anyhow::Result<()> {
-            *self.interrupted.lock().unwrap() += 1;
+        fn control(&self, request: serde_json::Value) -> anyhow::Result<()> {
+            if request["subtype"] == "interrupt" {
+                *self.interrupted.lock().unwrap() += 1;
+            }
+            self.controls.lock().unwrap().push(request);
             Ok(())
         }
+        fn detach(&self) {}
         fn kill(&self) {
             *self.killed.lock().unwrap() = true;
             if let Some(ev) = self.events.lock().unwrap().as_ref() {
@@ -887,6 +1050,47 @@ mod tests {
         let mcp_file = std::fs::read_to_string(&a[mcp + 1]).unwrap();
         assert!(mcp_file.contains("http://127.0.0.1:4321/mcp"));
         assert!(mcp_file.contains(&core.token_of(id).unwrap()));
+    }
+
+    #[test]
+    fn model_and_effort_come_from_the_request_or_the_defaults_and_switch_live() {
+        let (core, spawner, _d) = core();
+        core.set_defaults(&Config { model: Some("sonnet".into()), effort: Some("medium".into()) }).unwrap();
+        let a = worker(&core, "main", "task");
+        let (spec, proc) = spawner.last();
+        let at = |k: &str| spec.args.iter().position(|x| x == k).map(|i| spec.args[i + 1].clone());
+        assert_eq!(at("--model").as_deref(), Some("sonnet"));
+        assert_eq!(at("--effort").as_deref(), Some("medium"));
+
+        let req = SpawnReq { account: "sub".into(), task: Some("big".into()), config: Config { model: Some("opus".into()), effort: None }, ..Default::default() };
+        let b = core.spawn(req).unwrap();
+        let i = core.get(b).unwrap();
+        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("medium")));
+
+        core.set_config(a, &Config { model: Some("opus".into()), effort: Some("high".into()) }).unwrap();
+        let c = proc.controls.lock().unwrap().clone();
+        assert_eq!(c[0], serde_json::json!({ "subtype": "set_model", "model": "opus" }));
+        assert_eq!(c[1], serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } }));
+        let i = core.get(a).unwrap();
+        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("high")));
+        // The same again sends nothing; a wrong effort is refused.
+        core.set_config(a, &Config { model: Some("opus".into()), effort: None }).unwrap();
+        assert_eq!(proc.controls.lock().unwrap().len(), 2);
+        assert!(core.set_config(a, &Config { model: None, effort: Some("huge".into()) }).is_err());
+        assert!(core.spawn(SpawnReq { account: "main".into(), config: Config { model: Some("two words".into()), effort: None }, ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn usage_is_kept_and_told_to_the_window_when_it_moves() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "main", "task");
+        let (_, proc) = spawner.last();
+        proc.emit(ProcEvent::Usage { context: Some(30_000), window: None, cost: None });
+        proc.emit(ProcEvent::Usage { context: Some(30_500), window: None, cost: None });
+        assert_eq!(core.get(id).unwrap().usage.unwrap().context, 30_500, "kept even when not told");
+        proc.emit(ProcEvent::Usage { context: None, window: Some(400_000), cost: Some(0.2) });
+        let u = core.get(id).unwrap().usage.unwrap();
+        assert_eq!((u.context, u.window, u.cost), (30_500, Some(400_000), 0.2));
     }
 
     #[test]
@@ -979,7 +1183,7 @@ mod tests {
         let (core, spawner, _d) = core();
         let id = worker(&core, "main", "task");
         core.on_hook(&core.token_of(id).unwrap(), HookEvent::Stopped);
-        core.send_message(id, "fix the test\r\nplease").await.unwrap();
+        core.send_message(id, "fix the test\r\nplease", &Config::default()).await.unwrap();
         let (_, proc) = spawner.last();
         assert_eq!(*proc.sent.lock().unwrap(), ["task", "fix the test\nplease"]);
         let i = core.get(id).unwrap();
@@ -1046,14 +1250,56 @@ mod tests {
         let spawner = Arc::new(FakeSpawner::default());
         let core = Core::new(d.path().to_path_buf(), Box::new(spawner.clone()));
         assert_eq!(core.saved().len(), list.len());
-        core.restore_saved().unwrap();
+        let other = worker_in_list(&list, id);
+        core.restore_saved(&[id]).unwrap();
         let back = core.get(id).unwrap();
+        assert_ne!(back.status, Status::Exited, "asked to run again");
+        if let Some(o) = other {
+            assert_eq!(core.get(o).unwrap().status, Status::Exited, "listed, not started");
+        }
         assert_eq!(back.title, "Parser");
         assert_eq!(back.session_id, list.iter().find(|t| t.id == id).unwrap().session_id);
         // New threads number after the old ones.
         let n = worker(&core, "main", "next");
         assert_eq!(core.get(n).unwrap().number, back.number + 1);
         assert!(core.saved().is_empty());
+    }
+
+    fn worker_in_list(list: &[ThreadInfo], not: u32) -> Option<u32> {
+        list.iter().map(|t| t.id).find(|&i| i != not)
+    }
+
+    #[test]
+    fn restored_threads_left_ended_still_show_their_transcript() {
+        let (core, _s, d) = core();
+        let a = worker(&core, "main", "first");
+        let b = worker(&core, "main", "second");
+        let sid = core.get(b).unwrap().session_id;
+        let proj = d.path().join("cfg-main").join("projects").join("C--p");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join(format!("{sid}.jsonl")), r#"{"type":"user","message":{"role":"user","content":"hello"}}"#).unwrap();
+        drop(core);
+        let spawner = Arc::new(FakeSpawner::default());
+        let core = Core::new(d.path().to_path_buf(), Box::new(spawner.clone()));
+        core.restore_saved(&[a]).unwrap();
+        assert_eq!(spawner.launched.lock().unwrap().len(), 1, "only the one asked for runs");
+        assert_eq!(core.get(b).unwrap().status, Status::Exited);
+        assert_eq!(core.screen(b, 10).unwrap(), "> hello");
+        let got = Arc::new(Mutex::new(vec![]));
+        let g = got.clone();
+        core.attach(b, Box::new(move |batch| g.lock().unwrap().extend(batch))).unwrap();
+        assert_eq!(got.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn closing_the_app_keeps_who_was_working() {
+        let (core, _s, d) = core();
+        let id = worker(&core, "main", "long task");
+        core.stop_all();
+        assert_eq!(core.get(id).unwrap().status, Status::Exited);
+        drop(core);
+        let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
+        assert!(core.saved().iter().any(|t| t.id == id && t.busy), "saved as it was before the close");
     }
 
     #[test]
@@ -1072,5 +1318,46 @@ mod tests {
         assert!(core.spawn(SpawnReq { account: "nope".into(), ..Default::default() }).is_err());
         assert!(core.spawn(SpawnReq { account: "main".into(), cwd: Some("Z:\\nowhere\\at\\all".into()), ..Default::default() }).is_err());
         assert!(core.list().is_empty());
+    }
+
+    /// The real claude.exe on the sub account (default config folder), cheap models. Run by hand:
+    /// `cargo test live_ -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_model_and_effort_switch_mid_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::new(dir.path().to_path_buf(), Box::new(crate::chat::CliSpawner));
+        let mut s = core.settings();
+        s.accounts[1].config_dir = None;
+        s.project_dir = Some(dir.path().to_string_lossy().into_owned());
+        core.save_settings(s).unwrap();
+        let wait_idle = |id: u32| {
+            for _ in 0..600 {
+                let i = core.get(id).unwrap();
+                if !i.busy && i.status != Status::Running && i.status != Status::Starting {
+                    return i;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            panic!("no end of turn: {}", core.screen(id, 40).unwrap());
+        };
+        let config = Config { model: Some("haiku".into()), effort: Some("low".into()) };
+        let id = core.spawn(SpawnReq { role: Some(Role::Manual), account: "sub".into(), config, ..Default::default() }).unwrap();
+        core.send(id, "Reply with exactly: one").unwrap();
+        let i = wait_idle(id);
+        println!("turn 1: {:?} usage {:?}", i.status, i.usage);
+        assert!(i.usage.as_ref().is_some_and(|u| u.context > 0 && u.window.is_some()));
+
+        core.set_config(id, &Config { model: Some("sonnet".into()), effort: Some("high".into()) }).unwrap();
+        core.send(id, "Reply with exactly: two").unwrap();
+        wait_idle(id);
+        core.send(id, "/model").unwrap();
+        wait_idle(id);
+        let text = core.screen(id, 200).unwrap();
+        println!("{text}");
+        assert!(text.contains("one") && text.contains("two"));
+        let low = text.to_lowercase();
+        assert!(low.contains("sonnet") && low.contains("effort: high"), "the switch took: {text}");
+        core.stop_all();
     }
 }
