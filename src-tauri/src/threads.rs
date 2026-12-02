@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Settings};
 use crate::hooks::{self, HookEvent};
 use crate::persist;
-use crate::pty::{LaunchSpec, OutputSink, Proc, ProcEvent, Spawner};
+use crate::chat::{self, EventSinkUi, LaunchSpec, Proc, ProcEvent, Spawner};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -96,7 +96,7 @@ pub struct ThreadInfo {
 
 impl ThreadInfo {
     pub fn label(&self) -> String {
-        format!("Thread #{} · {}", self.number, self.title)
+        format!("Thread #{} Â· {}", self.number, self.title)
     }
 }
 
@@ -104,6 +104,8 @@ struct Entry {
     info: ThreadInfo,
     token: String,
     proc: Option<Arc<dyn Proc>>,
+    /// The process that ended, kept so its conversation can still be read and shown.
+    last: Option<Arc<dyn Proc>>,
     /// Bumped at every launch, so a dead process's late events are ignored.
     generation: u64,
 }
@@ -161,8 +163,6 @@ pub struct Core {
     me: Weak<Core>,
     /// The key outside callers (a Claude chat through the `tandem` skill) use; see mcp.rs.
     external_key: Mutex<Option<String>>,
-    /// Pause between pasting a message and pressing Enter, in ms.
-    pub enter_delay_ms: AtomicU64,
 }
 
 pub fn now_ms() -> u64 {
@@ -187,7 +187,6 @@ impl Core {
             listener: Mutex::new(None),
             me: me.clone(),
             external_key: Mutex::new(None),
-            enter_delay_ms: AtomicU64::new(150),
         })
     }
 
@@ -278,6 +277,11 @@ impl Core {
         self.reg.lock().unwrap().threads.get(&id).and_then(|e| e.proc.clone())
     }
 
+    /// The running process, or the one that ended: what the conversation is read from.
+    fn view_of(&self, id: u32) -> Option<Arc<dyn Proc>> {
+        self.reg.lock().unwrap().threads.get(&id).and_then(|e| e.proc.clone().or_else(|| e.last.clone()))
+    }
+
     // -----------------------------------------------------------------------------------------
     // Starting and stopping.
 
@@ -325,7 +329,7 @@ impl Core {
                 status_at: now,
                 launch: 0,
             };
-            reg.threads.insert(id, Entry { info, token: new_token(), proc: None, generation: 0 });
+            reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             id
         };
         if let Err(e) = self.launch(id, Launch::Fresh) {
@@ -357,7 +361,11 @@ impl Core {
         std::fs::create_dir_all(&run)?;
         let port = self.port();
 
-        let mut args: Vec<String> = vec![];
+        // Print mode with JSON both ways: Tandem draws the chat itself from the events.
+        let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         if settings.skip_permissions {
             args.push("--dangerously-skip-permissions".into());
         }
@@ -395,17 +403,16 @@ impl Core {
         args.push(info.session_id.clone());
         args.push("-n".into());
         args.push(info.label());
-        let mut busy = false;
-        if !resume {
-            if let Some(task) = info.task.as_ref().filter(|t| !t.trim().is_empty()) {
-                // A prompt starting with '-' would be read as an option.
-                args.push(if task.starts_with('-') { format!(" {task}") } else { task.clone() });
-                busy = true;
-            }
-        }
+        // The first prompt goes in on stdin, like every later one.
+        let first = if resume { None } else { info.task.clone().filter(|t| !t.trim().is_empty()) };
+        let history = if resume {
+            accounts::find_transcript(&config, &info.session_id).map(|t| chat::history_from_transcript(&t)).unwrap_or_default()
+        } else {
+            vec![]
+        };
 
         let env = account.env(std::env::vars());
-        let spec = LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, cols: 120, rows: 32 };
+        let spec = LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, history };
 
         let me = self.me.clone();
         let events = Box::new(move |ev: ProcEvent| {
@@ -414,11 +421,16 @@ impl Core {
             }
         });
         let proc = self.spawner.spawn(&spec, events)?;
+        let busy = first.is_some();
+        if let Some(task) = &first {
+            proc.send(task)?;
+        }
         {
             let mut reg = self.reg.lock().unwrap();
             if let Some(e) = reg.threads.get_mut(&id) {
                 e.proc = Some(proc);
-                e.info.status = Status::Starting;
+                // Print mode says nothing until it gets a message: with none, it is ready.
+                e.info.status = if busy { Status::Starting } else { Status::Idle };
                 e.info.status_at = now_ms();
                 e.info.busy = busy;
                 e.info.launch = generation;
@@ -449,7 +461,7 @@ impl Core {
                 {
                     let mut reg = self.reg.lock().unwrap();
                     if let Some(e) = reg.threads.get_mut(&id) {
-                        e.proc = None;
+                        e.last = e.proc.take();
                     }
                 }
                 self.update(id, |i| {
@@ -465,9 +477,22 @@ impl Core {
                     });
                 }
             }
-            ProcEvent::NeedsYou => {
-                if self.get(id).is_some_and(|i| matches!(i.status, Status::Starting | Status::Running)) {
-                    self.update(id, |i| i.status = Status::Attention);
+            ProcEvent::Working => {
+                if self.get(id).is_some_and(|i| matches!(i.status, Status::Starting | Status::Idle | Status::Attention)) {
+                    self.update(id, |i| {
+                        i.status = Status::Running;
+                        i.busy = true;
+                    });
+                }
+            }
+            ProcEvent::TurnEnded { .. } => {
+                if self.get(id).is_some_and(|i| i.busy || matches!(i.status, Status::Starting | Status::Running | Status::Attention)) {
+                    self.update(id, |i| {
+                        if matches!(i.status, Status::Starting | Status::Running | Status::Attention) {
+                            i.status = Status::Idle;
+                        }
+                        i.busy = false;
+                    });
                 }
             }
         }
@@ -560,7 +585,7 @@ impl Core {
                 info.status = Status::Exited;
                 info.busy = false;
                 ids.push(info.id);
-                reg.threads.insert(info.id, Entry { info, token: new_token(), proc: None, generation: 0 });
+                reg.threads.insert(info.id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             }
         }
         let _ = persist::clear(&self.data_dir.join("threads.json"));
@@ -582,43 +607,29 @@ impl Core {
     }
 
     // -----------------------------------------------------------------------------------------
-    // The terminal.
+    // The conversation.
 
-    pub fn write(&self, id: u32, data: &[u8]) -> anyhow::Result<()> {
-        let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
-        p.write(data)?;
-        // A person typing into a thread that waited for them: it's going again.
-        if self.get(id).is_some_and(|i| i.status == Status::Attention) {
-            self.update(id, |i| i.status = Status::Running);
-        }
-        Ok(())
-    }
-
-    pub fn resize(&self, id: u32, cols: u16, rows: u16) -> anyhow::Result<()> {
-        if let Some(p) = self.proc_of(id) {
-            p.resize(cols, rows)?;
-        }
-        Ok(())
-    }
-
-    pub fn attach(&self, id: u32, sink: OutputSink) -> anyhow::Result<()> {
-        let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
+    /// Streams a thread's conversation to the window (what it has so far first).
+    pub fn attach(&self, id: u32, sink: EventSinkUi) -> anyhow::Result<()> {
+        let p = self.view_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
         p.attach(sink);
         Ok(())
     }
 
+    /// The last lines of the conversation as text.
     pub fn screen(&self, id: u32, lines: usize) -> anyhow::Result<String> {
-        let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
-        Ok(p.screen_text(lines))
+        let p = self.view_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
+        Ok(p.text(lines))
     }
 
-    /// Types a message into a thread as a paste and presses Enter.
-    pub async fn send_message(&self, id: u32, message: &str) -> anyhow::Result<()> {
+    /// Sends a message: a new turn, or queued after the current one.
+    pub fn send(&self, id: u32, message: &str) -> anyhow::Result<()> {
         let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
-        let clean = message.replace("\r\n", "\n").replace('\x1b', "");
-        p.write(format!("\x1b[200~{clean}\x1b[201~").as_bytes())?;
-        tokio::time::sleep(Duration::from_millis(self.enter_delay_ms.load(Ordering::Relaxed))).await;
-        p.write(b"\r")?;
+        let clean = message.replace("\r\n", "\n");
+        if clean.trim().is_empty() {
+            anyhow::bail!("the message is empty");
+        }
+        p.send(&clean)?;
         self.update(id, |i| {
             i.busy = true;
             if i.status != Status::Starting {
@@ -626,6 +637,17 @@ impl Core {
             }
         });
         Ok(())
+    }
+
+    /// The same, for the front door.
+    pub async fn send_message(&self, id: u32, message: &str) -> anyhow::Result<()> {
+        self.send(id, message)
+    }
+
+    /// Stops the thread's current turn; the conversation stays open.
+    pub fn interrupt(&self, id: u32) -> anyhow::Result<()> {
+        let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
+        p.interrupt()
     }
 
     // -----------------------------------------------------------------------------------------
@@ -745,7 +767,7 @@ pub fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
-        format!("{}…", s.chars().take(max).collect::<String>())
+        format!("{}â€¦", s.chars().take(max).collect::<String>())
     }
 }
 
@@ -753,24 +775,32 @@ pub fn truncate(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 pub mod testing {
-    //! A fake process for tests: records what was written and what it was launched with.
+    //! A fake process for tests: records what was sent and what it was launched with.
     use super::*;
-    use crate::pty::EventSink;
+    use crate::chat::EventSink;
 
     #[derive(Default)]
     pub struct FakeProc {
-        pub written: Mutex<Vec<u8>>,
+        pub sent: Mutex<Vec<String>>,
+        pub interrupted: Mutex<u32>,
         pub killed: Mutex<bool>,
         pub screen: Mutex<String>,
         pub events: Mutex<Option<EventSink>>,
     }
 
+    impl FakeProc {
+        pub fn emit(&self, e: ProcEvent) {
+            self.events.lock().unwrap().as_ref().unwrap()(e);
+        }
+    }
+
     impl Proc for FakeProc {
-        fn write(&self, data: &[u8]) -> anyhow::Result<()> {
-            self.written.lock().unwrap().extend_from_slice(data);
+        fn send(&self, text: &str) -> anyhow::Result<()> {
+            self.sent.lock().unwrap().push(text.to_string());
             Ok(())
         }
-        fn resize(&self, _: u16, _: u16) -> anyhow::Result<()> {
+        fn interrupt(&self) -> anyhow::Result<()> {
+            *self.interrupted.lock().unwrap() += 1;
             Ok(())
         }
         fn kill(&self) {
@@ -779,10 +809,10 @@ pub mod testing {
                 ev(ProcEvent::Exited(Some(1)));
             }
         }
-        fn screen_text(&self, _: usize) -> String {
+        fn text(&self, _: usize) -> String {
             self.screen.lock().unwrap().clone()
         }
-        fn attach(&self, _: OutputSink) {}
+        fn attach(&self, _: EventSinkUi) {}
     }
 
     #[derive(Default)]
@@ -803,7 +833,6 @@ pub mod testing {
         let dir = tempfile::tempdir().unwrap();
         let spawner = Arc::new(FakeSpawner::default());
         let core = Core::new(dir.path().to_path_buf(), Box::new(spawner.clone()));
-        core.enter_delay_ms.store(1, Ordering::Relaxed);
         let mut s = core.settings();
         s.claude_path = "claude-test.exe".into();
         s.project_dir = Some(dir.path().to_string_lossy().into_owned());
@@ -832,22 +861,23 @@ mod tests {
     }
 
     #[test]
-    fn spawn_launches_claude_with_session_hooks_mcp_and_task_last() {
+    fn spawn_launches_claude_in_json_mode_with_session_hooks_mcp_and_sends_the_task() {
         let (core, spawner, _d) = core();
         let id = worker(&core, "main", "write the parser");
-        let (spec, _) = spawner.last();
+        let (spec, proc) = spawner.last();
         assert_eq!(spec.program, "claude-test.exe");
         let a = &spec.args;
-        assert_eq!(a[0], "--dangerously-skip-permissions");
+        assert_eq!(&a[..5], ["-p", "--input-format", "stream-json", "--output-format", "stream-json"]);
+        assert!(a.contains(&"--dangerously-skip-permissions".to_string()));
         let info = core.get(id).unwrap();
         let sid = a.iter().position(|x| x == "--session-id").unwrap();
         assert_eq!(a[sid + 1], info.session_id);
         assert!(a.contains(&"--settings".to_string()));
         assert!(a.contains(&"--append-system-prompt-file".to_string()));
-        assert_eq!(a.last().unwrap(), "write the parser");
-        // The prompt never follows the variadic --mcp-config directly.
+        // The task goes in on stdin, never as an argument.
+        assert!(!a.contains(&"write the parser".to_string()));
+        assert_eq!(*proc.sent.lock().unwrap(), ["write the parser"]);
         let mcp = a.iter().position(|x| x == "--mcp-config").unwrap();
-        assert!(mcp + 2 < a.len() - 1);
         assert!(spec.env.set.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
         assert_eq!(info.number, 1);
         assert_eq!(info.title, "write the parser");
@@ -860,12 +890,38 @@ mod tests {
     }
 
     #[test]
-    fn manual_threads_get_hooks_but_no_tools() {
+    fn manual_threads_get_hooks_but_no_tools_and_start_ready() {
         let (core, spawner, _d) = core();
-        core.spawn(SpawnReq { role: Some(Role::Manual), account: "sub".into(), ..Default::default() }).unwrap();
-        let (spec, _) = spawner.last();
+        let id = core.spawn(SpawnReq { role: Some(Role::Manual), account: "sub".into(), ..Default::default() }).unwrap();
+        let (spec, proc) = spawner.last();
         assert!(spec.args.contains(&"--settings".to_string()));
         assert!(!spec.args.contains(&"--mcp-config".to_string()));
+        assert!(proc.sent.lock().unwrap().is_empty());
+        let i = core.get(id).unwrap();
+        assert_eq!(i.status, Status::Idle);
+        assert!(!i.busy);
+    }
+
+    #[test]
+    fn the_stream_drives_the_status_and_stop_interrupts() {
+        let (core, spawner, _d) = core();
+        let id = core.spawn(SpawnReq { role: Some(Role::Manual), account: "main".into(), ..Default::default() }).unwrap();
+        let (_, proc) = spawner.last();
+        core.send(id, "hello\r\nthere").unwrap();
+        assert_eq!(*proc.sent.lock().unwrap(), ["hello\nthere"]);
+        assert_eq!(core.get(id).unwrap().status, Status::Running);
+        assert!(core.send(id, "  ").is_err());
+        proc.emit(ProcEvent::Working);
+        core.interrupt(id).unwrap();
+        assert_eq!(*proc.interrupted.lock().unwrap(), 1);
+        proc.emit(ProcEvent::TurnEnded { error: true });
+        let i = core.get(id).unwrap();
+        assert_eq!(i.status, Status::Idle);
+        assert!(!i.busy);
+        // A report outlives the end of the turn.
+        core.report(id, "done", "x", None).unwrap();
+        proc.emit(ProcEvent::TurnEnded { error: false });
+        assert_eq!(core.get(id).unwrap().status, Status::Done);
     }
 
     #[test]
@@ -877,7 +933,7 @@ mod tests {
         assert_eq!(core.get(id).unwrap().status, Status::Running);
         core.on_hook(&tok, HookEvent::NeedsYou);
         assert_eq!(core.get(id).unwrap().status, Status::Attention);
-        core.write(id, b"1").unwrap();
+        core.send(id, "1").unwrap();
         assert_eq!(core.get(id).unwrap().status, Status::Running);
         core.on_hook(&tok, HookEvent::Stopped);
         let i = core.get(id).unwrap();
@@ -912,17 +968,20 @@ mod tests {
         assert_eq!(core.get(id).unwrap().status, Status::Limited);
         ev.as_ref().unwrap()(ProcEvent::Exited(Some(0)));
         assert_eq!(core.get(id).unwrap().status, Status::Exited);
-        assert!(core.write(id, b"x").is_err());
+        assert!(core.send(id, "x").is_err());
+        // What it said can still be read.
+        *proc.screen.lock().unwrap() = "last words".into();
+        assert_eq!(core.screen(id, 10).unwrap(), "last words");
     }
 
     #[tokio::test]
-    async fn send_message_pastes_then_presses_enter() {
+    async fn send_message_sends_one_user_message() {
         let (core, spawner, _d) = core();
         let id = worker(&core, "main", "task");
         core.on_hook(&core.token_of(id).unwrap(), HookEvent::Stopped);
         core.send_message(id, "fix the test\r\nplease").await.unwrap();
         let (_, proc) = spawner.last();
-        assert_eq!(proc.written.lock().unwrap().as_slice(), b"\x1b[200~fix the test\nplease\x1b[201~\r");
+        assert_eq!(*proc.sent.lock().unwrap(), ["task", "fix the test\nplease"]);
         let i = core.get(id).unwrap();
         assert!(i.busy);
         assert_eq!(i.status, Status::Running);
@@ -966,7 +1025,7 @@ mod tests {
         assert_eq!(i.account, "sub");
         assert_eq!(i.origin.as_deref(), Some("main"));
         // The old process's exit came after the move: it must not mark the new one exited.
-        assert_eq!(i.status, Status::Starting);
+        assert_eq!(i.status, Status::Idle);
         let (spec, _) = spawner.last();
         let r = spec.args.iter().position(|x| x == "--resume").unwrap();
         assert_eq!(spec.args[r + 1], sid);

@@ -2,9 +2,6 @@
 import type { Settings, ThreadInfo } from "./ipc";
 import { resolve, type Resolved, type ThemeChoice } from "./theme";
 
-/** A pane's account id, or both side by side. */
-export type Mode = string;
-
 function saved<T>(key: string, fallback: T): T {
   try {
     const v = localStorage.getItem(key);
@@ -18,18 +15,21 @@ export function keep(key: string, value: unknown) {
   localStorage.setItem(key, JSON.stringify(value));
 }
 
-const themeChoice = saved<ThemeChoice>("theme", "system");
+const themeChoice = saved<ThemeChoice>("theme", "light");
 
 export const app = $state({
   ready: false,
   settings: null as Settings | null,
   threads: [] as ThreadInfo[],
   saved: [] as ThreadInfo[],
-  mode: saved<Mode>("mode", "split"),
-  split: saved<number>("split", 0.5),
-  collapsed: saved<Record<string, boolean>>("collapsed", {}),
-  /** The thread shown in each account's pane. */
-  selected: {} as Record<string, number>,
+  /** The thread the chat shows. */
+  selected: null as number | null,
+  /** Which threads the list shows: every account's, or one account's. */
+  filter: saved<string>("filter", "all"),
+  /** The account "New thread" starts on. */
+  newOn: saved<string>("newOn", ""),
+  leftOpen: saved<boolean>("leftOpen", true),
+  rightOpen: saved<boolean>("rightOpen", true),
   themeChoice,
   theme: resolve(themeChoice) as Resolved,
   error: "",
@@ -38,20 +38,21 @@ export const app = $state({
 
 setInterval(() => (app.now = Date.now()), 1000);
 
-export function threadsOf(account: string): ThreadInfo[] {
-  const list = app.threads.filter((t) => t.account === account);
-  return list.sort((a, b) => a.number - b.number);
+export function accountLabel(id: string): string {
+  return app.settings?.accounts.find((a) => a.id === id)?.label ?? id;
 }
 
-/** Keeps every pane's selection on a thread that exists (the first by default). */
+/** The list's threads, newest first. */
+export function listed(): ThreadInfo[] {
+  const list = app.threads.filter((t) => app.filter === "all" || t.account === app.filter);
+  return list.sort((a, b) => b.number - a.number);
+}
+
+/** Keeps the selection on a thread that exists (the newest by default). */
 export function fixSelection() {
-  for (const acc of app.settings?.accounts ?? []) {
-    const list = threadsOf(acc.id);
-    if (!list.some((t) => t.id === app.selected[acc.id])) {
-      if (list[0]) app.selected[acc.id] = list[0].id;
-      else delete app.selected[acc.id];
-    }
-  }
+  if (app.threads.some((t) => t.id === app.selected)) return;
+  const first = [...app.threads].sort((a, b) => b.number - a.number)[0];
+  app.selected = first ? first.id : null;
 }
 
 export function showError(e: unknown) {
@@ -67,13 +68,14 @@ export function elapsed(ms: number): string {
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m`;
   const h = Math.floor(m / 60);
-  return `${h}h${String(m % 60).padStart(2, "0")}`;
+  if (h < 48) return `${h}h${String(m % 60).padStart(2, "0")}`;
+  return `${Math.floor(h / 24)}d`;
 }
 
 export const STATUS_TEXT: Record<string, string> = {
   starting: "starting",
-  running: "running",
-  idle: "idle",
+  running: "working",
+  idle: "ready",
   attention: "needs you",
   done: "done",
   blocked: "blocked",

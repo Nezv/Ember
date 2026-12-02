@@ -1,0 +1,524 @@
+//! A thread's process: claude.exe in print mode with JSON in and out
+//! (`-p --input-format stream-json --output-format stream-json`). Tandem draws its own chat from
+//! the events: a user message goes in as one JSON line on stdin; every line on stdout is an event.
+//!
+//! `ChatLog` keeps the events the window needs (replayed to a view that attaches late), turns them
+//! into plain text for `read_thread_output`, and notices the end of a turn and the usage limit.
+//! The registry only sees the `Proc` trait, so tests use a fake.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::accounts::EnvPlan;
+
+/// Events kept for replay; older ones are dropped (the transcript on disk keeps everything).
+pub const LOG_EVENTS: usize = 6000;
+
+/// What a thread is launched with.
+#[derive(Clone, Debug, Default)]
+pub struct LaunchSpec {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: EnvPlan,
+    /// Earlier messages of a resumed conversation (transcript lines), shown before new ones.
+    pub history: Vec<Value>,
+}
+
+/// Things the process tells us on its own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProcEvent {
+    /// The process ended (its exit code).
+    Exited(Option<i32>),
+    /// Claude started working on a turn.
+    Working,
+    /// A turn ended (`result`), with whether it failed.
+    TurnEnded { error: bool },
+    /// The account's usage limit was hit.
+    Limited,
+}
+
+/// Receives a batch of events (JSON values) for the window.
+pub type EventSinkUi = Box<dyn Fn(Vec<Value>) + Send + Sync>;
+pub type EventSink = Box<dyn Fn(ProcEvent) + Send + Sync>;
+
+pub trait Proc: Send + Sync {
+    /// Sends a user message (a new turn, or queued after the current one).
+    fn send(&self, text: &str) -> anyhow::Result<()>;
+    /// Stops the current turn; the process stays.
+    fn interrupt(&self) -> anyhow::Result<()>;
+    fn kill(&self);
+    /// The last `lines` lines of the conversation as plain text.
+    fn text(&self, lines: usize) -> String;
+    /// Replays the kept events into `sink`, then streams new ones to it (replacing any earlier sink).
+    fn attach(&self, sink: EventSinkUi);
+}
+
+pub trait Spawner: Send + Sync {
+    fn spawn(&self, spec: &LaunchSpec, events: EventSink) -> anyhow::Result<Arc<dyn Proc>>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The log.
+
+#[derive(Default)]
+pub struct ChatLog {
+    events: Vec<Value>,
+    sink: Option<EventSinkUi>,
+}
+
+/// A user message as the CLI takes it on stdin.
+pub fn user_line(text: &str) -> String {
+    json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }).to_string()
+}
+
+impl ChatLog {
+    pub fn new(history: Vec<Value>) -> Self {
+        let mut log = ChatLog::default();
+        for h in history {
+            log.keep(h);
+        }
+        log
+    }
+
+    fn keep(&mut self, v: Value) {
+        self.events.push(v);
+        if self.events.len() > LOG_EVENTS {
+            let over = self.events.len() - LOG_EVENTS;
+            self.events.drain(..over);
+        }
+    }
+
+    fn emit(&self, batch: Vec<Value>) {
+        if let Some(sink) = &self.sink {
+            if !batch.is_empty() {
+                sink(batch);
+            }
+        }
+    }
+
+    /// Something Tandem itself adds to the conversation (a message sent, the process ending).
+    pub fn push(&mut self, v: Value) {
+        self.keep(v.clone());
+        self.emit(vec![v]);
+    }
+
+    /// Takes one line of the CLI's output; returns what it noticed.
+    pub fn feed(&mut self, line: &str) -> Vec<ProcEvent> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return vec![] };
+        let mut found = vec![];
+        let kind = v["type"].as_str().unwrap_or("");
+        // Subagents' own messages stay out of the main conversation.
+        let nested = !v["parent_tool_use_id"].is_null();
+        match kind {
+            "stream_event" => {
+                // Live text only: the full message follows as an `assistant` event.
+                let ev = &v["event"];
+                if !nested && matches!(ev["type"].as_str(), Some("message_start" | "content_block_start" | "content_block_delta")) {
+                    self.emit(vec![v]);
+                }
+                return found;
+            }
+            "system" => match v["subtype"].as_str() {
+                Some("init") => {}
+                Some("status") if v["status"] == "requesting" => {
+                    found.push(ProcEvent::Working);
+                    return found;
+                }
+                _ => return found,
+            },
+            "assistant" => {
+                if !nested {
+                    found.push(ProcEvent::Working);
+                }
+                if v["message"]["model"] == "<synthetic>" && is_limit_text(&message_text(&v["message"])) {
+                    found.push(ProcEvent::Limited);
+                }
+            }
+            "user" => {}
+            "result" => {
+                let error = v["is_error"] == true;
+                if error && is_limit_text(v["result"].as_str().unwrap_or("")) {
+                    found.push(ProcEvent::Limited);
+                }
+                found.push(ProcEvent::TurnEnded { error });
+            }
+            "rate_limit_event" => {
+                if v["rate_limit_info"]["status"] == "rejected" {
+                    found.push(ProcEvent::Limited);
+                }
+                return found;
+            }
+            _ => return found,
+        }
+        if !nested {
+            self.push(v);
+        }
+        found
+    }
+
+    pub fn attach(&mut self, sink: EventSinkUi) {
+        if !self.events.is_empty() {
+            sink(self.events.clone());
+        }
+        self.sink = Some(sink);
+    }
+
+    /// The conversation as text, the way a person would read it: `> ` before what was sent,
+    /// `● ` before a tool call, `  ⎿ ` before its result.
+    pub fn text(&self, want: usize) -> String {
+        let mut out: Vec<String> = vec![];
+        for v in &self.events {
+            match v["type"].as_str().unwrap_or("") {
+                "user" => {
+                    let content = &v["message"]["content"];
+                    if let Some(s) = content.as_str() {
+                        push_lines(&mut out, "> ", s);
+                    }
+                    for b in content.as_array().into_iter().flatten() {
+                        match b["type"].as_str() {
+                            Some("text") => push_lines(&mut out, "> ", b["text"].as_str().unwrap_or("")),
+                            Some("tool_result") => {
+                                let t = tool_result_text(&b["content"]);
+                                let first: Vec<&str> = t.lines().take(4).collect();
+                                let more = t.lines().count().saturating_sub(4);
+                                let mut s = first.join("\n");
+                                if more > 0 {
+                                    s.push_str(&format!("\n… {more} more lines"));
+                                }
+                                push_lines(&mut out, "  ⎿ ", if s.is_empty() { "(no output)" } else { &s });
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                "assistant" => {
+                    for b in v["message"]["content"].as_array().into_iter().flatten() {
+                        match b["type"].as_str() {
+                            Some("text") => push_lines(&mut out, "", b["text"].as_str().unwrap_or("")),
+                            Some("tool_use") => out.push(format!("● {}({})", b["name"].as_str().unwrap_or("?"), tool_summary(&b["input"]))),
+                            _ => {}
+                        }
+                    }
+                }
+                "result" => {
+                    if v["is_error"] == true {
+                        push_lines(&mut out, "! ", v["result"].as_str().unwrap_or("error"));
+                    }
+                }
+                "tandem" => push_lines(&mut out, "· ", v["text"].as_str().unwrap_or("")),
+                _ => {}
+            }
+        }
+        while out.last().is_some_and(|l| l.trim().is_empty()) {
+            out.pop();
+        }
+        let start = out.len().saturating_sub(want);
+        out[start..].join("\n")
+    }
+}
+
+fn push_lines(out: &mut Vec<String>, prefix: &str, text: &str) {
+    for (i, l) in text.lines().enumerate() {
+        let pad = if i == 0 { prefix.to_string() } else { " ".repeat(prefix.chars().count()) };
+        out.push(format!("{pad}{l}").trim_end().to_string());
+    }
+}
+
+fn message_text(m: &Value) -> String {
+    if let Some(s) = m["content"].as_str() {
+        return s.into();
+    }
+    m["content"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+pub fn tool_result_text(c: &Value) -> String {
+    if let Some(s) = c.as_str() {
+        return s.into();
+    }
+    c.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// One line about a tool call's input: its command, path or pattern.
+fn tool_summary(input: &Value) -> String {
+    for k in ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt"] {
+        if let Some(s) = input[k].as_str() {
+            let line = s.lines().next().unwrap_or("");
+            return crate::threads::truncate(line, 100);
+        }
+    }
+    String::new()
+}
+
+/// Phrases Claude Code uses. Kept narrow: a thread *talking about* limits must not trip them.
+fn is_limit_text(text: &str) -> bool {
+    let t = text.to_lowercase();
+    ["hit your limit", "usage limit reached", "limit reached · resets", "limit reached ∙ resets"].iter().any(|p| t.contains(p))
+}
+
+/// A resumed conversation's earlier messages, from its transcript: the user and assistant lines
+/// of the main thread, in the shape the CLI streams them.
+pub fn history_from_transcript(path: &Path) -> Vec<Value> {
+    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
+    let mut out = vec![];
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let kind = v["type"].as_str().unwrap_or("");
+        if !matches!(kind, "user" | "assistant") || v["isMeta"] == true || v["isSidechain"] == true {
+            continue;
+        }
+        if kind == "user" && is_noise(&v["message"]["content"]) {
+            continue;
+        }
+        out.push(json!({ "type": kind, "message": v["message"], "history": true }));
+    }
+    let start = out.len().saturating_sub(LOG_EVENTS / 2);
+    out.split_off(start)
+}
+
+/// Text the CLI puts into a transcript as a user message that no person wrote.
+fn is_noise(content: &Value) -> bool {
+    let s = content.as_str().map(String::from).unwrap_or_else(|| {
+        content.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")
+    });
+    let t = s.trim_start();
+    !t.is_empty() && (t.starts_with("<command-") || t.starts_with("<local-command") || t.starts_with("<system-reminder>"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The real thing.
+
+pub struct CliSpawner;
+
+struct CliProc {
+    log: Arc<Mutex<ChatLog>>,
+    stdin: Mutex<Option<ChildStdin>>,
+    child: Arc<Mutex<Child>>,
+}
+
+impl Spawner for CliSpawner {
+    fn spawn(&self, spec: &LaunchSpec, events: EventSink) -> anyhow::Result<Arc<dyn Proc>> {
+        let mut cmd = Command::new(&spec.program);
+        cmd.args(&spec.args).current_dir(&spec.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        for k in &spec.env.remove {
+            cmd.env_remove(k);
+        }
+        for (k, v) in &spec.env.set {
+            cmd.env(k, v);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd.spawn().map_err(|e| anyhow::anyhow!("can't start {}: {e}", spec.program))?;
+        let stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let stdin = child.stdin.take();
+        let log = Arc::new(Mutex::new(ChatLog::new(spec.history.clone())));
+        let child = Arc::new(Mutex::new(child));
+        let events: Arc<EventSink> = Arc::new(events);
+
+        let l = log.clone();
+        let ev = events.clone();
+        std::thread::Builder::new().name("cli-read".into()).spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let found = l.lock().unwrap().feed(&line);
+                for e in found {
+                    ev(e);
+                }
+            }
+        })?;
+
+        let err_text = Arc::new(Mutex::new(String::new()));
+        let et = err_text.clone();
+        std::thread::Builder::new().name("cli-err".into()).spawn(move || {
+            let mut buf = vec![0u8; 8192];
+            while let Ok(n) = stderr.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut t = et.lock().unwrap();
+                t.push_str(&String::from_utf8_lossy(&buf[..n]));
+                let len = t.len();
+                if len > 8000 {
+                    let cut = t.char_indices().map(|(i, _)| i).find(|&i| i >= len - 8000).unwrap_or(0);
+                    t.drain(..cut);
+                }
+            }
+        })?;
+
+        // Polls rather than blocks, so `kill` never waits behind `wait`.
+        let c = child.clone();
+        let l = log.clone();
+        std::thread::Builder::new().name("cli-wait".into()).spawn(move || {
+            let code = loop {
+                match c.lock().unwrap().try_wait() {
+                    Ok(Some(s)) => break s.code(),
+                    Ok(None) => {}
+                    Err(_) => break None,
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            };
+            std::thread::sleep(Duration::from_millis(150));
+            let err = err_text.lock().unwrap().trim().to_string();
+            let text = match (code, err.is_empty()) {
+                (Some(0), _) => "The session ended.".to_string(),
+                (_, true) => format!("The session ended (exit code {}).", code.map(|c| c.to_string()).unwrap_or("?".into())),
+                (_, false) => format!("The session ended: {}", crate::threads::truncate(&err, 2000)),
+            };
+            l.lock().unwrap().push(json!({ "type": "tandem", "kind": "exited", "text": text }));
+            events(ProcEvent::Exited(code));
+        })?;
+
+        Ok(Arc::new(CliProc { log, stdin: Mutex::new(stdin), child }))
+    }
+}
+
+impl CliProc {
+    fn write_line(&self, line: &str) -> anyhow::Result<()> {
+        let mut g = self.stdin.lock().unwrap();
+        let w = g.as_mut().ok_or_else(|| anyhow::anyhow!("the session has ended"))?;
+        w.write_all(line.as_bytes())?;
+        w.write_all(b"\n")?;
+        w.flush()?;
+        Ok(())
+    }
+}
+
+impl Proc for CliProc {
+    fn send(&self, text: &str) -> anyhow::Result<()> {
+        self.write_line(&user_line(text))?;
+        self.log.lock().unwrap().push(json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }));
+        Ok(())
+    }
+
+    fn interrupt(&self) -> anyhow::Result<()> {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        self.write_line(&json!({ "type": "control_request", "request_id": id, "request": { "subtype": "interrupt" } }).to_string())
+    }
+
+    fn kill(&self) {
+        self.stdin.lock().unwrap().take();
+        let _ = self.child.lock().unwrap().kill();
+    }
+
+    fn text(&self, lines: usize) -> String {
+        self.log.lock().unwrap().text(lines)
+    }
+
+    fn attach(&self, sink: EventSinkUi) {
+        self.log.lock().unwrap().attach(sink);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOOL_TURN: &[&str] = &[
+        r#"{"type":"system","subtype":"hook_started","hook_event":"SessionStart"}"#,
+        r#"{"type":"system","subtype":"init","session_id":"s","tools":["Bash"]}"#,
+        r#"{"type":"system","subtype":"status","status":"requesting","session_id":"s"}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"Bash","input":{}}},"parent_tool_use_id":null}"#,
+        r#"{"type":"assistant","message":{"model":"m","id":"a1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"echo hi","description":"Print"}}]},"parent_tool_use_id":null}"#,
+        r#"{"type":"user","message":{"role":"user","content":[{"tool_use_id":"t1","type":"tool_result","content":"hi"}]},"parent_tool_use_id":null}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"It said"}},"parent_tool_use_id":null}"#,
+        r#"{"type":"assistant","message":{"model":"m","id":"a2","role":"assistant","content":[{"type":"text","text":"It said **hi**."}]},"parent_tool_use_id":null}"#,
+        r#"{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"It said **hi**.","total_cost_usd":0.01}"#,
+    ];
+
+    fn sink() -> (Arc<Mutex<Vec<Value>>>, EventSinkUi) {
+        let got = Arc::new(Mutex::new(vec![]));
+        let g = got.clone();
+        (got, Box::new(move |b| g.lock().unwrap().extend(b)))
+    }
+
+    #[test]
+    fn a_turn_streams_to_the_view_and_keeps_only_whole_messages() {
+        let mut log = ChatLog::default();
+        let (got, s) = sink();
+        log.attach(s);
+        let mut found = vec![];
+        for l in TOOL_TURN {
+            found.extend(log.feed(l));
+        }
+        assert!(found.contains(&ProcEvent::Working));
+        assert_eq!(found.last(), Some(&ProcEvent::TurnEnded { error: false }));
+        let live: Vec<String> = got.lock().unwrap().iter().map(|v| v["type"].as_str().unwrap().to_string()).collect();
+        // Hooks, status and message_stop stay out; live deltas reach the view.
+        assert_eq!(live, ["system", "stream_event", "assistant", "user", "stream_event", "assistant", "result"]);
+        // A late view gets the whole messages, not the deltas.
+        let (late, s2) = sink();
+        log.attach(s2);
+        let kept: Vec<String> = late.lock().unwrap().iter().map(|v| v["type"].as_str().unwrap().to_string()).collect();
+        assert_eq!(kept, ["system", "assistant", "user", "assistant", "result"]);
+    }
+
+    #[test]
+    fn text_reads_like_the_terminal() {
+        let mut log = ChatLog::default();
+        log.push(json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "run it" }] } }));
+        for l in TOOL_TURN {
+            log.feed(l);
+        }
+        assert_eq!(log.text(100), "> run it\n● Bash(echo hi)\n  ⎿ hi\nIt said **hi**.");
+        assert_eq!(log.text(1), "It said **hi**.");
+    }
+
+    #[test]
+    fn subagent_messages_stay_out() {
+        let mut log = ChatLog::default();
+        log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"inner"}]},"parent_tool_use_id":"t9"}"#);
+        assert_eq!(log.text(10), "");
+    }
+
+    #[test]
+    fn usage_limit_is_seen_but_not_when_talked_about() {
+        let mut log = ChatLog::default();
+        assert!(!log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"we hit your limit check later"}]},"parent_tool_use_id":null}"#).contains(&ProcEvent::Limited));
+        assert!(log.feed(r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 5pm"}]},"parent_tool_use_id":null}"#).contains(&ProcEvent::Limited));
+        assert!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#).contains(&ProcEvent::Limited));
+        assert!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#).is_empty());
+    }
+
+    #[test]
+    fn log_keeps_the_last_events() {
+        let mut log = ChatLog::default();
+        for i in 0..LOG_EVENTS + 10 {
+            log.push(json!({ "type": "tandem", "text": i.to_string() }));
+        }
+        assert_eq!(log.events.len(), LOG_EVENTS);
+        assert_eq!(log.events[0]["text"], "10");
+    }
+
+    #[test]
+    fn history_comes_from_the_transcript_without_meta_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.jsonl");
+        std::fs::write(
+            &p,
+            [
+                r#"{"type":"queue-operation"}"#,
+                r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"meta"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>"}}"#,
+                r#"{"type":"user","message":{"role":"user","content":"hello"}}"#,
+                r#"{"type":"assistant","isSidechain":true,"message":{"role":"assistant","content":[{"type":"text","text":"side"}]}}"#,
+                r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"hi there"}]}}"#,
+            ]
+            .join("\n"),
+        )
+        .unwrap();
+        let h = history_from_transcript(&p);
+        assert_eq!(h.len(), 2);
+        assert_eq!(ChatLog::new(h).text(10), "> hello\nhi there");
+    }
+}

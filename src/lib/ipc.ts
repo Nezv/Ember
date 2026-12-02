@@ -1,4 +1,4 @@
-// The window's side of the Rust core: commands, the thread list event, terminal streams.
+// The window's side of the Rust core: commands, the thread list event, conversation streams.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
@@ -68,8 +68,8 @@ export const api = {
   init: () => invoke<InitData>("init"),
   resumeSaved: () => invoke<void>("resume_saved"),
   discardSaved: () => invoke<void>("discard_saved"),
-  write: (id: number, data: string) => invoke<void>("pty_write", { id, data }),
-  resize: (id: number, cols: number, rows: number) => invoke<void>("pty_resize", { id, cols, rows }),
+  send: (id: number, text: string) => invoke<void>("chat_send", { id, text }),
+  interrupt: (id: number) => invoke<void>("chat_interrupt", { id }),
   newThread: (account: string, cwd: string | null, title: string | null = null) =>
     invoke<number>("new_thread", { account, cwd, title }),
   stop: (id: number) => invoke<void>("stop_thread", { id }),
@@ -85,11 +85,11 @@ export function onThreads(cb: (list: ThreadInfo[]) => void): Promise<UnlistenFn>
   return listen<ThreadInfo[]>("threads", (e) => cb(e.payload));
 }
 
-/** Streams a thread's terminal output (its buffered output first). */
-export function attach(id: number, onData: (bytes: Uint8Array) => void): Promise<void> {
-  const ch = new Channel<ArrayBuffer | number[]>();
-  ch.onmessage = (m) => onData(m instanceof ArrayBuffer ? new Uint8Array(m) : Uint8Array.from(m));
-  return invoke<void>("pty_attach", { id, channel: ch });
+/** Streams a thread's conversation events (what it has so far first), in batches. */
+export function attach(id: number, onEvents: (batch: any[]) => void): Promise<void> {
+  const ch = new Channel<any[]>();
+  ch.onmessage = onEvents;
+  return invoke<void>("chat_attach", { id, channel: ch });
 }
 
 export function isRunning(t: ThreadInfo): boolean {

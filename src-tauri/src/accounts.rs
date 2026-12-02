@@ -13,6 +13,9 @@ pub struct Account {
     pub label: String,
     /// `CLAUDE_CONFIG_DIR` for this account; `None` = Claude Code's default folder (`~\.claude`).
     pub config_dir: Option<String>,
+    /// Fields this version doesn't use, kept as they were.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -20,7 +23,7 @@ pub struct Account {
 pub struct Settings {
     /// The app's name in the window title and the top bar.
     pub app_name: String,
-    /// First account is the left pane, second the right one.
+    /// The accounts threads can run on.
     pub accounts: Vec<Account>,
     pub claude_path: String,
     /// Adds `--dangerously-skip-permissions`, like the launchers.
@@ -29,6 +32,9 @@ pub struct Settings {
     pub extra_args: Vec<String>,
     /// The project folder new threads start in.
     pub project_dir: Option<String>,
+    /// Fields this version doesn't use, kept as they were.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -42,8 +48,9 @@ impl Default for Settings {
                     id: "main".into(),
                     label: "Main".into(),
                     config_dir: Some(home.join(".claude-main").to_string_lossy().into_owned()),
+                    extra: Default::default(),
                 },
-                Account { id: "sub".into(), label: "Sub".into(), config_dir: None },
+                Account { id: "sub".into(), label: "Sub".into(), config_dir: None, extra: Default::default() },
             ],
             claude_path: if local_claude.exists() {
                 local_claude.to_string_lossy().into_owned()
@@ -53,6 +60,7 @@ impl Default for Settings {
             skip_permissions: true,
             extra_args: vec![],
             project_dir: None,
+            extra: Default::default(),
         }
     }
 }
@@ -197,7 +205,7 @@ mod tests {
 
     #[test]
     fn env_strips_inherited_claude_vars_and_sets_config_dir() {
-        let acc = Account { id: "main".into(), label: "Main".into(), config_dir: Some(std::env::temp_dir().join("tandem-test-cfg").to_string_lossy().into()) };
+        let acc = Account { id: "main".into(), label: "Main".into(), config_dir: Some(std::env::temp_dir().join("tandem-test-cfg").to_string_lossy().into()), extra: Default::default() };
         let inherited = vec![
             ("CLAUDECODE".to_string(), "1".to_string()),
             ("claude_config_dir".to_string(), "x".to_string()),
@@ -210,8 +218,19 @@ mod tests {
     }
 
     #[test]
+    fn settings_keep_fields_this_version_does_not_know() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        std::fs::write(&p, r#"{"appName":"T","projects":[{"name":"X"}],"accounts":[{"id":"main","label":"Main","configDir":null,"planUsd":20.0}]}"#).unwrap();
+        Settings::load(&p).save(&p).unwrap();
+        let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        assert_eq!(back["projects"][0]["name"], "X");
+        assert_eq!(back["accounts"][0]["planUsd"], 20.0);
+    }
+
+    #[test]
     fn default_account_leaves_config_dir_unset() {
-        let acc = Account { id: "sub".into(), label: "Sub".into(), config_dir: None };
+        let acc = Account { id: "sub".into(), label: "Sub".into(), config_dir: None, extra: Default::default() };
         let plan = acc.env(std::iter::empty());
         assert!(!plan.set.iter().any(|(k, _)| k == "CLAUDE_CONFIG_DIR"));
         assert_eq!(acc.config_path(), home().join(".claude"));

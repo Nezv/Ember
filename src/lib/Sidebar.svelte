@@ -1,64 +1,64 @@
 <script lang="ts">
-  // One account's thread list: threads in spawn order. A row is a
-  // tab. Collapses to a rail of status dots.
-  import { ask } from "@tauri-apps/plugin-dialog";
-  import { api, type Account, type ThreadInfo } from "./ipc";
-  import { app, elapsed, keep, showError, STATUS_TEXT, threadsOf } from "./store.svelte";
+  // The left pane, as a Panel UI mode's page: the mode's name, the project, starting a thread,
+  // every thread (newest first), and at the bottom which accounts' threads to show.
+  import { ask, open } from "@tauri-apps/plugin-dialog";
+  import Icon from "./Icon.svelte";
+  import { api, type ThreadInfo } from "./ipc";
+  import { accountLabel, app, elapsed, keep, listed, showError, STATUS_TEXT } from "./store.svelte";
+  import ThreadMenu from "./ThreadMenu.svelte";
 
-  let { account, mirrored }: { account: Account; mirrored: boolean } = $props();
+  let { renaming = $bindable(null) }: { renaming: number | null } = $props();
 
-  let threads = $derived(threadsOf(account.id));
-  let collapsed = $derived(!!app.collapsed[account.id]);
-  let other = $derived(app.settings?.accounts.find((a) => a.id !== account.id));
+  let accounts = $derived(app.settings?.accounts ?? []);
+  let threads = $derived(listed());
+  let newOn = $derived(accounts.some((a) => a.id === app.newOn) ? app.newOn : (accounts[0]?.id ?? ""));
+  let project = $derived(app.settings?.projectDir ?? null);
+  let projectName = $derived(project ? project.split(/[\\/]/).filter(Boolean).pop() : null);
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
-  let renaming = $state<number | null>(null);
+  let pick = $state<{ x: number; y: number } | null>(null);
   let renameText = $state("");
 
-  function toggle() {
-    app.collapsed[account.id] = !collapsed;
-    keep("collapsed", app.collapsed);
-  }
-
-  function select(t: ThreadInfo) {
-    app.selected[account.id] = t.id;
-  }
-
-  async function closeThread(t: ThreadInfo) {
-    if (t.status !== "exited") {
-      const ok = await ask(`End Thread #${t.number} and remove it from the list? Its conversation stays on disk.`, {
-        title: "Close thread",
-        kind: "warning",
-      });
-      if (!ok) return;
-    }
-    api.close(t.id).catch(showError);
-  }
-
-  async function newThread() {
+  export async function newThread(account = newOn) {
     try {
-      const id = await api.newThread(account.id, app.settings?.projectDir ?? null);
-      app.selected[account.id] = id;
+      const id = await api.newThread(account, app.settings?.projectDir ?? null);
+      app.selected = id;
     } catch (e) {
       showError(e);
     }
   }
 
-  function openMenu(e: MouseEvent, t: ThreadInfo) {
-    e.preventDefault();
-    menu = { x: Math.min(e.clientX, window.innerWidth - 200), y: Math.min(e.clientY, window.innerHeight - 190), t };
+  function chooseAccount(id: string) {
+    app.newOn = id;
+    keep("newOn", id);
+    pick = null;
   }
 
-  function act(f: () => Promise<unknown>) {
-    menu = null;
-    f().catch(showError);
+  async function pickProject() {
+    const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Project folder" });
+    if (typeof dir !== "string" || dir === project) return;
+    const ok = await ask(`New threads will start in ${dir}. Threads already running keep their folder.`, {
+      title: "Change project",
+      kind: "info",
+    });
+    if (!ok) return;
+    try {
+      await api.setProject(dir);
+      if (app.settings) app.settings.projectDir = dir;
+    } catch (e) {
+      showError(e);
+    }
   }
 
-  function startRename(t: ThreadInfo) {
-    menu = null;
-    renaming = t.id;
-    renameText = t.title;
+  function setFilter(id: string) {
+    app.filter = id;
+    keep("filter", id);
   }
+
+  $effect(() => {
+    const t = app.threads.find((t) => t.id === renaming);
+    if (t) renameText = t.title;
+  });
 
   function finishRename(t: ThreadInfo, save: boolean) {
     if (save && renameText.trim() && renameText !== t.title) api.rename(t.id, renameText).catch(showError);
@@ -71,41 +71,61 @@
   }
 
   function rowTitle(t: ThreadInfo): string {
-    const bits = [`Thread #${t.number}: ${t.title}`, STATUS_TEXT[t.status], t.cwd];
+    const bits = [`Thread #${t.number}: ${t.title}`, `${STATUS_TEXT[t.status]} · ${accountLabel(t.account)}`, t.cwd];
     if (t.report) bits.push(`Report (${t.report.status}): ${t.report.summary}`);
     return bits.join("\n");
   }
 </script>
 
-<svelte:window onclick={() => (menu = null)} onkeydown={(e) => e.key === "Escape" && (menu = null)} />
+<aside class="side">
+  <h1>Claude</h1>
+  <p class="about">Threads on {accounts.map((a) => a.label).join(" and ")}. Start one here, or from a Master chat with the tandem skill.</p>
 
-<aside class="sidebar" class:collapsed class:mirrored>
-  <header>
-    {#if !collapsed}
-      <span class="account">{account.label}</span>
-    {/if}
-    <button class="icon" title={collapsed ? "Expand" : "Collapse"} onclick={toggle}>
-      {#if collapsed === mirrored}‹{:else}›{/if}
+  <button class="project" title={project ?? "Choose the project folder"} onclick={pickProject}>
+    <Icon name="folder" size={16} />
+    <span>{projectName ?? "Choose a project…"}</span>
+  </button>
+
+  <div class="new">
+    <button class="btn start" onclick={() => newThread()}>
+      <Icon name="plus" size={15} /> New thread
     </button>
-  </header>
-
-  {#snippet row(t: ThreadInfo)}
-    <div
-      class="row"
-      class:active={app.selected[account.id] === t.id}
-      role="tab"
-      tabindex="0"
-      aria-selected={app.selected[account.id] === t.id}
-      title={rowTitle(t)}
-      onclick={() => select(t)}
-      onkeydown={(e) => e.key === "Enter" && select(t)}
-      oncontextmenu={(e) => openMenu(e, t)}
+    <button
+      class="btn on"
+      title="The account new threads start on"
+      onclick={(e) => {
+        e.stopPropagation();
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        pick = pick ? null : { x: r.left, y: r.bottom + 4 };
+      }}
     >
-      <span class="dot {t.status}"></span>
-      {#if !collapsed}
+      {accountLabel(newOn)}
+      <Icon name="chevron" size={14} />
+    </button>
+  </div>
+
+  <div class="group">Threads</div>
+  <div class="list">
+    {#each threads as t (t.id)}
+      <div
+        class="row"
+        class:active={app.selected === t.id}
+        role="tab"
+        tabindex="0"
+        aria-selected={app.selected === t.id}
+        title={rowTitle(t)}
+        onclick={() => (app.selected = t.id)}
+        onkeydown={(e) => e.key === "Enter" && (app.selected = t.id)}
+        oncontextmenu={(e) => {
+          e.preventDefault();
+          menu = { x: e.clientX, y: e.clientY, t };
+        }}
+      >
+        <span class="dot {t.status}"></span>
         <span class="name">
           {#if renaming === t.id}
             <input
+              class="field"
               bind:value={renameText}
               use:focusInput
               onclick={(e) => e.stopPropagation()}
@@ -117,114 +137,133 @@
               onblur={() => finishRename(t, true)}
             />
           {:else}
-            <span class="title">
-              <span class="num">#{t.number}</span> {t.title}
-            </span>
+            <span class="title"><span class="num">#{t.number}</span> {t.title}</span>
             <span class="meta">
-              {STATUS_TEXT[t.status]}
-              {#if t.origin}<span class="badge">from {t.origin}</span>{/if}
-              <span class="time">{elapsed(t.startedAt)}</span>
+              <span>{STATUS_TEXT[t.status]}</span>
+              <span class="acc {t.account === accounts[0]?.id ? 'first' : 'second'}">{accountLabel(t.account)}</span>
+              <span class="time">{elapsed(t.statusAt)}</span>
             </span>
           {/if}
         </span>
-        <button class="close" title="Close" onclick={(e) => (e.stopPropagation(), closeThread(t))}>×</button>
-      {/if}
-    </div>
-  {/snippet}
-
-  <div class="list">
-    {#each threads as t (t.id)}
-      {@render row(t)}
+      </div>
+    {:else}
+      <p class="empty">No threads{app.filter === "all" ? "" : ` on ${accountLabel(app.filter)}`} yet.</p>
     {/each}
   </div>
 
-  <button class="new" title="New thread on {account.label}" onclick={newThread}>
-    {#if collapsed}+{:else}+ New thread{/if}
-  </button>
+  <div class="filter" role="radiogroup" aria-label="Show threads of">
+    {#each [{ id: "all", label: "All" }, ...accounts] as a (a.id)}
+      <button role="radio" aria-checked={app.filter === a.id} class:on={app.filter === a.id} onclick={() => setFilter(a.id)}>{a.label}</button>
+    {/each}
+  </div>
 </aside>
+
+<svelte:window onclick={() => (pick = null)} />
 
 {#if menu}
   {@const t = menu.t}
-  <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-    <button onclick={() => startRename(t)}>Rename</button>
-    {#if t.status === "exited"}
-      <button onclick={() => act(() => api.resume(t.id))}>Resume</button>
-    {:else}
-      <button onclick={() => act(() => api.stop(t.id))}>Stop</button>
-    {/if}
-    {#if other}
-      <button onclick={() => act(() => api.move(t.id))}>Move to {other.label}</button>
-    {/if}
-    <button onclick={() => act(() => navigator.clipboard.writeText(t.sessionId))}>Copy session id</button>
-    <hr />
-    <button class="danger" onclick={() => ((menu = null), closeThread(t))}>Close</button>
+  <ThreadMenu thread={t} x={menu.x} y={menu.y} onClose={() => (menu = null)} onRename={() => (renaming = t.id)} />
+{/if}
+
+{#if pick}
+  <div class="menu" style="left:{pick.x}px; top:{pick.y}px" role="menu" tabindex="-1">
+    <div class="label">New threads start on</div>
+    {#each accounts as a (a.id)}
+      <button onclick={() => chooseAccount(a.id)}>
+        <span class="check">{#if a.id === newOn}<Icon name="check" size={14} />{/if}</span>
+        {a.label}
+      </button>
+    {/each}
   </div>
 {/if}
 
 <style>
-  .sidebar {
-    width: 230px;
+  .side {
+    width: 280px;
     flex: none;
     display: flex;
     flex-direction: column;
-    background: var(--side);
+    background: var(--panel);
     border-right: 1px solid var(--line);
     min-height: 0;
-    transition: width 0.12s ease;
+    padding: 14px 10px 10px;
   }
-  .sidebar.mirrored {
-    border-right: none;
-    border-left: 1px solid var(--line);
+  h1 {
+    font-family: var(--display);
+    font-weight: 400;
+    font-size: 20px;
+    margin: 4px 8px 8px;
   }
-  .sidebar.collapsed {
-    width: 44px;
+  .about {
+    margin: 0 8px 12px;
+    color: var(--muted);
+    font-size: 12.5px;
+    line-height: 1.5;
   }
-  header {
+  .project {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    padding: 8px 8px 6px 12px;
+    gap: 8px;
+    margin: 0 2px 10px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 6px;
+    background: none;
+    color: var(--ink-2);
+    cursor: pointer;
+    text-align: left;
+  }
+  .project span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .project:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
+  .new {
+    display: flex;
+    gap: 6px;
+    margin: 0 6px 14px;
+  }
+  .new .btn {
+    display: inline-flex;
+    align-items: center;
     gap: 6px;
   }
-  .mirrored header {
-    flex-direction: row-reverse;
-    padding: 8px 12px 6px 8px;
-  }
-  .collapsed header {
+  .start {
+    flex: 1;
     justify-content: center;
-    padding: 8px 0 6px;
   }
-  .account {
-    font-weight: 600;
-    font-size: 12px;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+  .on {
+    color: var(--ink-2);
+  }
+  .group {
     color: var(--muted);
+    font-size: 12px;
+    padding: 2px 8px 6px;
   }
   .list {
     flex: 1;
     overflow-y: auto;
-    padding: 0 6px;
+    min-height: 0;
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 6px 6px 8px;
-    border-radius: 6px;
+    gap: 10px;
+    padding: 6px 8px;
+    border-radius: 8px;
     cursor: pointer;
-    color: var(--text);
     outline: none;
   }
-  .collapsed .row {
-    justify-content: center;
-    padding: 9px 0;
-  }
   .row:hover {
-    background: var(--hover);
+    background: var(--sunken);
   }
   .row.active {
-    background: var(--active);
+    background: var(--paper);
+    box-shadow: 0 0 0 1px var(--line);
   }
   .row:focus-visible {
     box-shadow: inset 0 0 0 1px var(--accent);
@@ -240,162 +279,65 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: 13px;
   }
   .num {
     color: var(--muted);
   }
   .meta {
-    font-size: 11px;
+    font-size: 11.5px;
     color: var(--muted);
     display: flex;
     gap: 6px;
     align-items: center;
     white-space: nowrap;
   }
+  .acc {
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 10.5px;
+  }
+  .acc.first {
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+  }
+  .acc.second {
+    background: var(--sunken);
+    color: var(--ink-2);
+  }
   .time {
     margin-left: auto;
     font-variant-numeric: tabular-nums;
   }
-  .badge {
-    background: var(--badge);
-    color: var(--badge-text);
-    border-radius: 4px;
-    padding: 0 5px;
-    font-size: 10px;
-  }
-  input {
+  .row input {
     width: 100%;
-    font: inherit;
-    font-size: 13px;
-    background: var(--bg);
-    color: var(--text);
-    border: 1px solid var(--accent);
-    border-radius: 4px;
-    padding: 1px 4px;
+    padding: 1px 5px;
   }
-  .close {
-    visibility: hidden;
-    border: none;
-    background: none;
+  .empty {
     color: var(--muted);
-    font-size: 16px;
-    line-height: 1;
-    padding: 0 2px;
-    cursor: pointer;
+    font-size: 12.5px;
+    margin: 4px 8px;
   }
-  .row:hover .close {
-    visibility: visible;
-  }
-  .close:hover {
-    color: var(--text);
-  }
-  .divider {
-    height: 1px;
-    background: var(--line);
-    margin: 6px 4px;
-  }
-  .new {
-    margin: 8px;
-    padding: 7px;
-    border: 1px dashed var(--line-strong);
-    border-radius: 6px;
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-    font-size: 12px;
-  }
-  .new:hover {
-    color: var(--text);
-    border-color: var(--accent);
-  }
-  .icon {
-    border: none;
-    background: none;
-    color: var(--muted);
-    cursor: pointer;
-    font-size: 16px;
-    padding: 0 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--text);
-    background: var(--hover);
-  }
-
-  .dot {
-    width: 9px;
-    height: 9px;
-    border-radius: 50%;
-    flex: none;
-    background: var(--st-idle);
-  }
-  .dot.starting {
-    background: var(--st-starting);
-  }
-  .dot.running {
-    background: var(--st-running);
-    animation: pulse 1.4s ease-in-out infinite;
-  }
-  .dot.attention {
-    background: var(--st-attention);
-    animation: pulse 0.8s ease-in-out infinite;
-  }
-  .dot.done {
-    background: var(--st-done);
-  }
-  .dot.blocked {
-    background: var(--st-blocked);
-  }
-  .dot.failed {
-    background: var(--st-failed);
-  }
-  .dot.limited {
-    background: var(--st-limited);
-  }
-  .dot.exited {
-    background: transparent;
-    box-shadow: inset 0 0 0 1.5px var(--st-idle);
-  }
-  @keyframes pulse {
-    50% {
-      opacity: 0.35;
-    }
-  }
-
-  .menu {
-    position: fixed;
-    z-index: 50;
-    min-width: 180px;
-    background: var(--panel);
-    border: 1px solid var(--line-strong);
-    border-radius: 8px;
-    box-shadow: var(--shadow);
-    padding: 4px;
+  /* As Panel UI's arrangement switch at the bottom of the left pane. */
+  .filter {
     display: flex;
-    flex-direction: column;
+    gap: 2px;
+    margin-top: 8px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--sunken);
   }
-  .menu button {
-    text-align: left;
-    background: none;
+  .filter button {
+    flex: 1;
     border: none;
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
-    padding: 6px 10px;
-    border-radius: 5px;
+    background: none;
+    color: var(--ink-2);
+    padding: 5px 0;
+    border-radius: 6px;
     cursor: pointer;
   }
-  .menu button:hover {
-    background: var(--hover);
-  }
-  .menu .danger {
-    color: var(--st-failed);
-  }
-  .menu hr {
-    border: none;
-    border-top: 1px solid var(--line);
-    margin: 4px 2px;
+  .filter button.on {
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
   }
 </style>

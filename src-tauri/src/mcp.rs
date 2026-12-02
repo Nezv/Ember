@@ -5,7 +5,6 @@
 //! - `POST /hook/<token>`: Claude Code hooks (see hooks.rs).
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Router;
 use axum::body::Bytes;
@@ -144,13 +143,13 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
               "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." }
           }, "required": ["task", "account"] } },
         { "name": "send_to_thread",
-          "description": "Type a message into a thread's prompt and press Enter: a follow-up, a correction, an answer to its question. If it is busy the message is queued after its current turn.",
+          "description": "Send a thread a message: a follow-up, a correction, an answer to its question. If it is busy the message is queued after its current turn.",
           "inputSchema": { "type": "object", "properties": { "thread_id": id, "message": { "type": "string" } }, "required": ["thread_id", "message"] } },
         { "name": "get_thread_result",
           "description": "A thread's status, its last report_result and the last message it wrote (from its transcript).",
           "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
         { "name": "read_thread_output",
-          "description": "The last lines of a thread's terminal as text: what a person would see (progress, a question, an error).",
+          "description": "The last lines of a thread's conversation as text: what a person would see (its messages, `● Tool(...)` calls with `⎿` results, a question, an error).",
           "inputSchema": { "type": "object", "properties": { "thread_id": id, "lines": { "type": "integer", "description": "Default 80, max 400." } }, "required": ["thread_id"] } },
     ])
 }
@@ -315,8 +314,8 @@ mod tests {
         let t = core.list().into_iter().find(|t| t.title == "mul").unwrap();
         assert_eq!(t.account, "sub");
         assert_eq!(t.role, Role::Worker);
-        let (spec, proc) = spawner.last();
-        assert_eq!(spec.args.last().unwrap(), "add mul() with a test");
+        let (_, proc) = spawner.last();
+        assert_eq!(*proc.sent.lock().unwrap(), ["add mul() with a test"]);
 
         // The key can't report as a worker, and can't use tools it was never given.
         let (_, err) = x.call("report_result", json!({ "status": "done", "summary": "x" })).await;
@@ -346,7 +345,7 @@ mod tests {
         assert_eq!(text, "> all tests pass");
         let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow" })).await;
         assert!(!err);
-        assert!(String::from_utf8_lossy(&proc.written.lock().unwrap()).contains("also handle overflow"));
+        assert_eq!(proc.sent.lock().unwrap().last().unwrap(), "also handle overflow");
         let (text, _) = x.call("list_threads", json!({})).await;
         assert!(text.contains("\"mul\""));
     }

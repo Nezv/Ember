@@ -1,148 +1,151 @@
 <script lang="ts">
-  // Project folder on the left, the mode switch in the middle, theme and settings on the right.
-  import { ask, open } from "@tauri-apps/plugin-dialog";
-  import { api } from "./ipc";
-  import ModeSwitch from "./ModeSwitch.svelte";
-  import { app, keep, showError } from "./store.svelte";
+  // Panel UI's top bar: the â˜° menu and the left pane's button, the mode switch (one mode: Claude),
+  // the shown thread's name with its menu, and the side pane's button on the right.
+  import ClaudeIcon from "./ClaudeIcon.svelte";
+  import Icon from "./Icon.svelte";
+  import type { ThreadInfo } from "./ipc";
+  import { accountLabel, app, keep } from "./store.svelte";
   import { resolve, type ThemeChoice } from "./theme";
+  import ThreadMenu from "./ThreadMenu.svelte";
 
-  let { onSettings }: { onSettings: () => void } = $props();
+  let { thread, onSettings, onRename }: { thread: ThreadInfo | undefined; onSettings: () => void; onRename: () => void } = $props();
 
-  let project = $derived(app.settings?.projectDir ?? null);
-  let projectName = $derived(project ? project.split(/[\\/]/).filter(Boolean).pop() : null);
+  let main = $state<{ x: number; y: number } | null>(null);
+  let threadMenu = $state<{ x: number; y: number } | null>(null);
 
-  async function pickProject() {
-    const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Project folder" });
-    if (typeof dir !== "string" || dir === project) return;
-    const ok = await ask(
-      `New threads will start in ${dir}. Threads already running keep their folder.`,
-      { title: "Change project", kind: "info" },
-    );
-    if (!ok) return;
-    try {
-      await api.setProject(dir);
-      if (app.settings) app.settings.projectDir = dir;
-    } catch (e) {
-      showError(e);
-    }
+  function below(e: MouseEvent) {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    return { x: r.left, y: r.bottom + 4 };
   }
-
-  const themes: { id: ThemeChoice; label: string }[] = [
-    { id: "dark", label: "Dark" },
-    { id: "light", label: "Light" },
-    { id: "system", label: "System" },
-  ];
 
   function setTheme(id: ThemeChoice) {
     app.themeChoice = id;
     app.theme = resolve(id);
     keep("theme", id);
+    main = null;
+  }
+
+  function toggle(which: "leftOpen" | "rightOpen") {
+    app[which] = !app[which];
+    keep(which, app[which]);
   }
 </script>
 
 <header class="bar">
-  <div class="left">
-    <span class="app">{app.settings?.appName ?? "Tandem"}</span>
-    <button class="folder" title={project ?? "Choose the project folder"} onclick={pickProject}>
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-        <path d="M1.5 3.5h4l1.5 1.5h7.5v8h-13z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
-      </svg>
-      {projectName ?? "Choose project…"}
-    </button>
+  <button class="tool" title="Menu" onclick={(e) => (main = main ? null : below(e))}><Icon name="menu" /></button>
+  <button class="tool" class:on={app.leftOpen} title="Show or hide the left pane (Ctrl+B)" onclick={() => toggle("leftOpen")}>
+    <Icon name="left" />
+  </button>
+
+  <div class="modes" role="tablist" aria-label="Mode">
+    <button class="mode on" role="tab" aria-selected="true" title="Claude (Ctrl+1)"><ClaudeIcon size={21} /></button>
   </div>
-  <div class="center"><ModeSwitch /></div>
-  <div class="right">
-    <div class="themes" role="radiogroup" aria-label="Theme">
-      {#each themes as t (t.id)}
-        <button role="radio" aria-checked={app.themeChoice === t.id} class:on={app.themeChoice === t.id} onclick={() => setTheme(t.id)}>{t.label}</button>
-      {/each}
-    </div>
-    <button class="gear" title="Settings" aria-label="Settings" onclick={onSettings}>
-      <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-        <circle cx="8" cy="8" r="2.2" fill="none" stroke="currentColor" stroke-width="1.3" />
-        <path
-          d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"
-          stroke="currentColor"
-          stroke-width="1.3"
-          stroke-linecap="round"
-        />
-      </svg>
+
+  {#if thread}
+    <button class="title" onclick={(e) => (threadMenu = threadMenu ? null : below(e))}>
+      <span class="t">Thread #{thread.number} Â· {thread.title}</span>
+      <span class="acc">{accountLabel(thread.account)}</span>
+      <Icon name="chevron" size={16} />
     </button>
-  </div>
+  {:else}
+    <span class="title idle">No thread</span>
+  {/if}
+
+  <span class="grow"></span>
+  <button class="tool" class:on={app.rightOpen} title="Show or hide the side pane" onclick={() => toggle("rightOpen")}>
+    <Icon name="right" />
+  </button>
 </header>
+
+<svelte:window onclick={() => (main = null)} onkeydown={(e) => e.key === "Escape" && (main = null)} />
+
+{#if main}
+  <div class="menu" style="left:{main.x}px; top:{main.y}px" role="menu" tabindex="-1">
+    <div class="label">Theme</div>
+    {#each [{ id: "light", label: "Light" }, { id: "dark", label: "Dark" }, { id: "system", label: "Same as Windows" }] as t (t.id)}
+      <button onclick={() => setTheme(t.id as ThemeChoice)}>
+        <span class="check">{#if app.themeChoice === t.id}<Icon name="check" size={14} />{/if}</span>
+        {t.label}
+      </button>
+    {/each}
+    <hr />
+    <button onclick={() => ((main = null), onSettings())}><span class="check"></span>Settingsâ€¦</button>
+  </div>
+{/if}
+
+{#if threadMenu && thread}
+  <ThreadMenu {thread} x={threadMenu.x} y={threadMenu.y} onClose={() => (threadMenu = null)} {onRename} />
+{/if}
 
 <style>
   .bar {
-    display: grid;
-    grid-template-columns: 1fr auto 1fr;
-    align-items: center;
-    height: 44px;
-    padding: 0 12px;
-    background: var(--panel);
-    border-bottom: 1px solid var(--line);
-    gap: 12px;
-  }
-  .left,
-  .right {
     display: flex;
     align-items: center;
-    gap: 10px;
-    min-width: 0;
+    gap: 4px;
+    height: 48px;
+    padding: 0 8px;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+    flex: none;
   }
-  .right {
-    justify-content: flex-end;
+  .modes {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    margin: 0 6px 0 4px;
+    border-radius: 9px;
+    background: var(--sunken);
   }
-  .app {
-    font-weight: 650;
-    letter-spacing: 0.02em;
+  .mode {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 30px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    cursor: default;
   }
-  .folder {
+  .mode.on {
+    background: var(--paper);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+  }
+  .title {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    border: 1px solid var(--line);
+    gap: 8px;
+    border: none;
     background: none;
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
-    padding: 4px 10px;
+    color: var(--ink);
+    font-size: 14px;
+    padding: 4px 8px;
     border-radius: 6px;
     cursor: pointer;
+    min-width: 0;
+    max-width: 55vw;
+  }
+  .title:hover {
+    background: var(--sunken);
+  }
+  .title.idle {
+    color: var(--muted);
+    cursor: default;
+  }
+  .t {
     overflow: hidden;
-    white-space: nowrap;
     text-overflow: ellipsis;
-    max-width: 320px;
+    white-space: nowrap;
   }
-  .folder:hover,
-  .gear:hover {
-    background: var(--hover);
-  }
-  .themes {
-    display: inline-flex;
+  .acc {
+    font-size: 11px;
+    color: var(--ink-2);
+    background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 6px;
-    overflow: hidden;
+    border-radius: 4px;
+    padding: 0 6px;
   }
-  .themes button {
-    border: none;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: 12px;
-    padding: 4px 9px;
-    cursor: pointer;
-  }
-  .themes button.on {
-    background: var(--active);
-    color: var(--text);
-  }
-  .gear {
-    display: inline-flex;
-    border: none;
-    background: none;
-    color: var(--muted);
-    padding: 6px;
-    border-radius: 6px;
-    cursor: pointer;
+  .grow {
+    flex: 1;
   }
 </style>
