@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** nothing started (S006 done on branch fix-threads in Ember, Shell and Workstation, to be merged); Ember's checks wait on Nez (VERIFY.md).
+**Now:** nothing started (S006 merged in Ember, Shell and Workstation, 3 Dec 2026; #34 and #36 become fixes at the next Shell build's first start); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
