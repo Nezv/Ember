@@ -1,10 +1,10 @@
 // Ember's state: threads from the core, plus what the person chose (kept in localStorage).
-// The shell's part (settings, panes, theme, the error toast) is in shell/bench.svelte.ts.
+// The shell's part (settings, panes, theme, the error toast) is in shell/shell.svelte.ts.
 import type { Chat } from "./chat.svelte";
-import { api, type Project, type ThreadInfo } from "./ipc";
-import { bench, keep, saved, showError, toggle } from "../../shell/bench.svelte";
+import { api, settings, type Project, type ThreadInfo } from "./ipc";
+import { shell, keep, saved, showError, toggle } from "@shell/shell.svelte";
 
-export { bench, keep, showError, toggle };
+export { shell, keep, showError, toggle };
 
 /** What init brought and the resume dialog's ticks. */
 export const ember = $state({ port: 0, dataDir: "", pickSaved: {} as Record<number, boolean> });
@@ -50,7 +50,7 @@ export function modelLabel(id: string | null | undefined): string {
 }
 
 export function accountLabel(id: string): string {
-  return bench.settings?.accounts.find((a) => a.id === id)?.label ?? id;
+  return settings()?.accounts.find((a) => a.id === id)?.label ?? id;
 }
 
 /** The list's threads (the account filter and the search), newest first. */
@@ -74,11 +74,22 @@ export function baseName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
 }
 
-/** The projects the switcher offers: the saved list, and the current folder if it isn't in it. */
+/** The folder a thread belongs to: the project it was assigned to by hand when it ran in an old
+ * folder (Tandem's, before the split: Shell's data/inheritance.json), else the folder it ran in. */
+export function folderOf(t: ThreadInfo): string {
+  return t.project ?? t.cwd;
+}
+
+/** The projects the switcher offers: the saved list, the current folder and the projects threads
+ * were assigned to, when they aren't in it. */
 export function projects(): Project[] {
-  const list = [...(bench.settings?.projects ?? [])];
-  const dir = bench.settings?.projectDir;
+  const list = [...(settings()?.projects ?? [])];
+  const add = (dir: string) => {
+    if (!list.some((p) => norm(p.path) === norm(dir))) list.push({ name: baseName(dir), path: dir });
+  };
+  const dir = settings()?.projectDir;
   if (dir && !list.some((p) => norm(p.path) === norm(dir))) list.unshift({ name: baseName(dir), path: dir });
+  for (const t of app.threads) if (t.project) add(t.project);
   return list;
 }
 
@@ -96,14 +107,15 @@ export function projectOf(cwd: string): Project | undefined {
 /** The current project's threads, in the tree's groups: worktrees as folders, the rest at the root.
  * Threads in no known project are listed under "Other folders" in every project. */
 export function tree(list: ThreadInfo[]): { root: ThreadInfo[]; folders: { name: string; items: ThreadInfo[] }[] } {
-  const dir = bench.settings?.projectDir;
+  const dir = settings()?.projectDir;
   const root: ThreadInfo[] = [];
   const groups = new Map<string, ThreadInfo[]>();
   const add = (name: string, t: ThreadInfo) => (groups.get(name) ?? groups.set(name, []).get(name)!).push(t);
   for (const t of list) {
-    const p = projectOf(t.cwd);
+    const folder = folderOf(t);
+    const p = projectOf(folder);
     if (!dir || (p && norm(p.path) === norm(dir))) {
-      const segs = dir ? t.cwd.slice(dir.length).split(/[\\/]/).filter(Boolean) : [];
+      const segs = dir ? folder.slice(dir.length).split(/[\\/]/).filter(Boolean) : [];
       if (segs[0]?.toLowerCase() === ".worktrees" && segs[1]) add(segs[1], t);
       else root.push(t);
     } else if (!p) add("Other folders", t);
@@ -202,14 +214,14 @@ export const STATUS_TEXT: Record<string, string> = {
 
 /** The account "New thread" starts on: the chosen one, or the first. */
 export function newOn(): string {
-  const accounts = bench.settings?.accounts ?? [];
+  const accounts = settings()?.accounts ?? [];
   return accounts.some((a) => a.id === app.newOn) ? app.newOn : (accounts[0]?.id ?? "");
 }
 
 /** Starts a thread in the current project and opens it in a tab. */
 export async function newThread(account = newOn()) {
   try {
-    openThread(await api.newThread(account, bench.settings?.projectDir ?? null));
+    openThread(await api.newThread(account, settings()?.projectDir ?? null));
   } catch (e) {
     showError(e);
   }

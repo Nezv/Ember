@@ -1,0 +1,29 @@
+# Ember: how the workstation's ws tools read this project (Workstation/README.md).
+name = "Ember"
+
+# The defaults, written out. Change a file name only for a project that already had its own.
+[files]
+specs = "SPECS.md"
+progress = "PROGRESS.md"
+verify = "VERIFY.md"
+inbox = "inbox.md"
+references = "references"
+
+[pages]
+specs = "Ember.html"
+progress = ".ws/progress.html"
+verify = ".ws/verify.html"
+
+[progress]
+id_prefix = "S"
+id_width = 3
+tags = []      # the tag vocabulary; empty means any tag
+test = "npm test"      # the project's test command
+check = ""     # optional: a command that checks the project
+
+# Extra item keys, between `size` and `tags` on an item's data line, e.g.
+# [progress.keys.asset]
+# choices = ["complex", "simple"]
+
+[specs]
+decision_prefix = "D"

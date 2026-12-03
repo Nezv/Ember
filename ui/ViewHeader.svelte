@@ -1,7 +1,7 @@
 <script lang="ts">
   // The page's header, as Obsidian's: back and forward, where the thread is (project / name, its
   // account), and on the right renaming and the thread's menu.
-  import Icon from "../../shell/Icon.svelte";
+  import Icon from "@shell/Icon.svelte";
   import { api, type ThreadInfo } from "./ipc";
   import { accountLabel, app, go, nav, projectOf, showError } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Ember's tool in the ribbon, under the shell's: a new thread.
-  import Icon from "../../shell/Icon.svelte";
+  import Icon from "@shell/Icon.svelte";
   import { app, newThread } from "./store.svelte";
 </script>
 

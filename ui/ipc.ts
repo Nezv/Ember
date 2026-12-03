@@ -1,7 +1,9 @@
-// The window's side of the Rust core: commands, the thread list event, conversation streams.
+// The window's side of Ember's core (GitHub\Ember\core): its commands go through Shell's
+// `module_call("ember", …)`, a thread's conversation through `module_stream("ember", "chat", …)`;
+// the thread list and the usage come as events.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { Settings } from "../../shell/bench.svelte";
+import { moduleCall, saveSettings, shell, type Settings } from "@shell/shell.svelte";
 
 export type Status =
   | "starting"
@@ -28,6 +30,8 @@ export interface ThreadInfo {
   number: number;
   role: Role;
   account: string;
+  /** The project it belongs to when it ran in an old folder (Tandem's), assigned by hand. */
+  project?: string;
   origin: string | null;
   parent: number | null;
   title: string;
@@ -74,10 +78,26 @@ export const MODELS = [
   { id: "haiku", label: "Haiku", note: "The fastest, for quick tasks" },
 ];
 
-export type Account = Settings["accounts"][number];
+export type Account = { id: string; label: string; configDir: string | null; [k: string]: unknown };
 
 
-export type { Settings };
+/** Ember's fields of the shared settings file (Shell owns the file, the app's name and `modules`). */
+export interface EmberSettings extends Settings {
+  accounts: Account[];
+  claudePath: string;
+  skipPermissions: boolean;
+  extraArgs: string[];
+  projectDir: string | null;
+  defaultModel: string | null;
+  defaultEffort: string | null;
+  /** The projects the switcher offers. */
+  projects?: Project[];
+}
+
+/** The settings as Ember reads them: the very object Shell holds, so an edit shows everywhere. */
+export function settings(): EmberSettings | null {
+  return shell.settings as EmberSettings | null;
+}
 
 export interface Project {
   name: string;
@@ -85,8 +105,8 @@ export interface Project {
   [k: string]: unknown;
 }
 
+/** Ember's start data (its part of Shell's `init`). */
 export interface InitData {
-  settings: Settings;
   threads: ThreadInfo[];
   saved: ThreadInfo[];
   port: number;
@@ -140,29 +160,30 @@ export interface UsageView {
   scanning: boolean;
 }
 
+const call = <T = void>(cmd: string, args: Record<string, unknown> = {}) => moduleCall<T>("ember", cmd, args);
+
 export const api = {
-  init: () => invoke<InitData>("init"),
-  resumeSaved: (start: number[]) => invoke<void>("resume_saved", { start }),
-  detach: (id: number) => invoke<void>("chat_detach", { id }),
+  resumeSaved: (start: number[]) => call("resume_saved", { start }),
+  detach: (id: number) => call("chat_detach", { id }),
   /** Switches a thread (or, with none, only the defaults for new threads). */
   setConfig: (id: number | null, model: string | null, effort: string | null) =>
-    invoke<void>("set_thread_config", { id, model, effort }),
-  discardSaved: () => invoke<void>("discard_saved"),
-  send: (id: number, text: string) => invoke<void>("chat_send", { id, text }),
-  interrupt: (id: number) => invoke<void>("chat_interrupt", { id }),
+    call("set_thread_config", { id, model, effort }),
+  discardSaved: () => call("discard_saved"),
+  send: (id: number, text: string) => call("chat_send", { id, text }),
+  interrupt: (id: number) => call("chat_interrupt", { id }),
   newThread: (account: string, cwd: string | null, title: string | null = null) =>
-    invoke<number>("new_thread", { account, cwd, title }),
-  stop: (id: number) => invoke<void>("stop_thread", { id }),
-  close: (id: number) => invoke<void>("close_thread", { id }),
-  resume: (id: number) => invoke<void>("resume_thread", { id }),
-  archive: (id: number, archived: boolean) => invoke<void>("archive_thread", { id, archived }),
-  rename: (id: number, title: string) => invoke<void>("rename_thread", { id, title }),
-  move: (id: number) => invoke<string>("move_thread", { id }),
-  saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
-  setProject: (dir: string) => invoke<void>("set_project", { dir }),
-  usageView: () => invoke<UsageView>("usage_view"),
+    call<number>("new_thread", { account, cwd, title }),
+  stop: (id: number) => call("stop_thread", { id }),
+  close: (id: number) => call("close_thread", { id }),
+  resume: (id: number) => call("resume_thread", { id }),
+  archive: (id: number, archived: boolean) => call("archive_thread", { id, archived }),
+  rename: (id: number, title: string) => call("rename_thread", { id, title }),
+  move: (id: number) => call<string>("move_thread", { id }),
+  saveSettings: (s: EmberSettings) => saveSettings(s),
+  setProject: (dir: string) => call("set_project", { dir }),
+  usageView: () => call<UsageView>("usage_view"),
   /** One tiny call on the account for its limits (uses a little of its usage). */
-  usageRefresh: (account: string) => invoke<void>("usage_refresh", { account }),
+  usageRefresh: (account: string) => call("usage_refresh", { account }),
 };
 
 export function onUsage(cb: (v: UsageView) => void): Promise<UnlistenFn> {
@@ -177,7 +198,7 @@ export function onThreads(cb: (list: ThreadInfo[]) => void): Promise<UnlistenFn>
 export function attach(id: number, onEvents: (batch: any[]) => void): Promise<void> {
   const ch = new Channel<any[]>();
   ch.onmessage = onEvents;
-  return invoke<void>("chat_attach", { id, channel: ch });
+  return invoke<void>("module_stream", { module: "ember", cmd: "chat", args: { id }, channel: ch });
 }
 
 export function isRunning(t: ThreadInfo): boolean {

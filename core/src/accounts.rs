@@ -18,11 +18,11 @@ pub struct Account {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// Ember's fields of the shared settings file (`shell_contract::SettingsFile`, Shell's): the app's
+/// name and the modules' sections are Shell's, and arrive in `extra`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// The app's name in the window title and the top bar.
-    pub app_name: String,
     /// The accounts threads can run on.
     pub accounts: Vec<Account>,
     pub claude_path: String,
@@ -35,10 +35,7 @@ pub struct Settings {
     /// The model and effort new threads start with: the last ones chosen in the window.
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
-    /// Each module's own settings, by module id (Settings shows one section per module).
-    #[serde(default)]
-    pub modules: serde_json::Map<String, serde_json::Value>,
-    /// Fields this version doesn't use, kept as they were.
+    /// Fields that aren't Ember's (the app's name, the projects, other modules' sections).
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -48,7 +45,6 @@ impl Default for Settings {
         let home = home();
         let local_claude = home.join(".local").join("bin").join("claude.exe");
         Settings {
-            app_name: APP_NAME.into(),
             accounts: vec![
                 Account {
                     id: "main".into(),
@@ -68,44 +64,35 @@ impl Default for Settings {
             project_dir: None,
             default_model: Some("sonnet".into()),
             default_effort: Some("medium".into()),
-            modules: Default::default(),
             extra: Default::default(),
         }
     }
 }
-
-/// The app's name: `productName` in `tauri.conf.json`, the one place it is written (see `build.rs`).
-pub const APP_NAME: &str = env!("APP_NAME");
-/// Names the app has had. Settings saved under one of them take the current one.
-const OLD_APP_NAMES: [&str; 2] = ["Tandem", "Duet"];
 
 pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 impl Settings {
-    pub fn load(path: &Path) -> Settings {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .map(|mut s| {
-                if s.accounts.is_empty() {
-                    s.accounts = Settings::default().accounts;
-                }
-                if s.app_name.is_empty() || OLD_APP_NAMES.contains(&s.app_name.as_str()) {
-                    s.app_name = APP_NAME.into();
-                }
-                s
-            })
-            .unwrap_or_default()
+    /// Ember's view of the settings file's contents; missing fields take the defaults.
+    pub fn from_value(v: serde_json::Value) -> Settings {
+        let mut s = serde_json::from_value::<Settings>(v).unwrap_or_default();
+        if s.accounts.is_empty() {
+            s.accounts = Settings::default().accounts;
+        }
+        s
     }
 
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    /// Ember's own fields, as they go into the settings file (never the others in `extra`).
+    pub fn own_fields(&self) -> serde_json::Map<String, serde_json::Value> {
+        let mut v = match serde_json::to_value(self) {
+            Ok(serde_json::Value::Object(m)) => m,
+            _ => Default::default(),
+        };
+        for k in self.extra.keys() {
+            v.remove(k);
         }
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
-        Ok(())
+        v
     }
 
     pub fn account(&self, id: &str) -> Option<&Account> {
@@ -235,14 +222,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_keep_fields_this_version_does_not_know() {
-        let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("settings.json");
-        std::fs::write(&p, r#"{"appName":"T","projects":[{"name":"X"}],"accounts":[{"id":"main","label":"Main","configDir":null,"planUsd":20.0}]}"#).unwrap();
-        Settings::load(&p).save(&p).unwrap();
-        let back: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
-        assert_eq!(back["projects"][0]["name"], "X");
-        assert_eq!(back["accounts"][0]["planUsd"], 20.0);
+    fn settings_keep_fields_that_are_not_embers() {
+        let v = serde_json::json!({"appName":"T","projects":[{"name":"X"}],"accounts":[{"id":"main","label":"Main","configDir":null,"planUsd":20.0}]});
+        let s = Settings::from_value(v);
+        assert_eq!(s.extra["projects"][0]["name"], "X");
+        let own = s.own_fields();
+        assert_eq!(own["accounts"][0]["planUsd"], 20.0, "an account's unknown fields are its own");
+        assert!(own.get("appName").is_none() && own.get("projects").is_none(), "Shell's fields are never written by Ember");
+        assert_eq!(own["skipPermissions"], true);
     }
 
     #[test]
@@ -278,31 +265,11 @@ mod tests {
     }
 
     #[test]
-    fn settings_round_trip_and_defaults() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("settings.json");
-        let mut s = Settings::load(&p);
+    fn settings_defaults() {
+        let s = Settings::from_value(serde_json::json!({ "accounts": [] }));
         assert_eq!(s.accounts.len(), 2);
         assert_eq!(s.accounts[0].id, "main");
-        s.app_name = "Other".into();
-        s.save(&p).unwrap();
-        assert_eq!(Settings::load(&p).app_name, "Other");
         assert_eq!(s.other_account("main").unwrap().id, "sub");
-    }
-
-    #[test]
-    fn old_app_name_becomes_the_new_one() {
-        let d = tempfile::tempdir().unwrap();
-        let p = d.path().join("settings.json");
-        assert_eq!(Settings::load(&p).app_name, APP_NAME);
-        std::fs::write(&p, r#"{"appName":"Tandem"}"#).unwrap();
-        assert_eq!(Settings::load(&p).app_name, APP_NAME);
-        // Every name the app has had or may take, so a switch carries over.
-        for old in OLD_APP_NAMES {
-            std::fs::write(&p, format!(r#"{{"appName":"{old}"}}"#)).unwrap();
-            assert_eq!(Settings::load(&p).app_name, APP_NAME);
-        }
-        std::fs::write(&p, r#"{"appName":"Mine"}"#).unwrap();
-        assert_eq!(Settings::load(&p).app_name, "Mine");
+        assert_eq!(Settings::from_value(serde_json::Value::Null).default_model.as_deref(), Some("sonnet"));
     }
 }

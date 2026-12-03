@@ -2,9 +2,9 @@
   // The top row over the page, as Obsidian's tab strip: one tab per open thread, + for a new
   // thread, the list of tabs and the right pane's button. Empty space drags the window; a
   // double click there maximises it.
-  import Icon from "../../shell/Icon.svelte";
-  import { app, bench, closeTab, newThread, openThread, toggle } from "./store.svelte";
-  import WindowControls from "../../shell/WindowControls.svelte";
+  import Icon from "@shell/Icon.svelte";
+  import { app, shell, closeTab, newThread, openThread, toggle } from "./store.svelte";
+  import WindowControls from "@shell/WindowControls.svelte";
 
   let tabs = $derived(app.tabs.map((id) => app.threads.find((t) => t.id === id)).filter((t) => t !== undefined));
   let list = $state<{ x: number; y: number } | null>(null);
@@ -49,8 +49,8 @@
       list = list ? null : { x: r.right - 240, y: r.bottom + 2 };
     }}><Icon name="chevron" size={18} /></button
   >
-  <button class="tool" class:on={bench.rightOpen} title="Show or hide the right pane" onclick={() => toggle("rightOpen")}><Icon name="right" size={18} /></button>
-  {#if !bench.rightOpen}<WindowControls />{/if}
+  <button class="tool" class:on={shell.rightOpen} title="Show or hide the right pane" onclick={() => toggle("rightOpen")}><Icon name="right" size={18} /></button>
+  {#if !shell.rightOpen}<WindowControls />{/if}
 </div>
 
 {#if list}

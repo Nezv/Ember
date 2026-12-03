@@ -1,0 +1,68 @@
+# Ember
+
+**Ember** is the agentic-coding module of [Shell](../Shell/README.md): Claude Code threads on two accounts in one chat window, a viewer and runner of **worker threads** (Thread #1, #2, …). Threads are started from outside, by a Claude chat through the `tandem` skill of the ws plugin; Ember shows them and runs them, and you can type into any of them. The Master is that chat, not a thread in Ember.
+
+Ember runs the official `claude.exe` in print mode with JSON in and out (`-p --input-format stream-json --output-format stream-json`), so each thread is an ordinary Claude Code session signed in with its own account, and Ember draws the chat itself. It never reads or uses the accounts' tokens.
+
+Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell (the window) and Ember. It is a Rust crate (`core/`) and Svelte views (`ui/`); Shell builds and installs them as part of the app.
+
+## What you see
+
+- **Left pane**: the current project's threads, one line each: a status square with its word under it, the name, the account. Worktree threads sit in a folder per worktree; archived ones in **Archived**. Tools on top: new thread, the account new threads start on, which accounts to show, fold all; a search tab. At the bottom the **project switcher** (like Obsidian's vault switcher: new threads start in that folder; "Open another folder…" adds one) and settings.
+- **Tabs**: each open thread is a tab; + starts a thread; Ctrl+W closes a tab, Ctrl+Tab moves between them.
+- **Page header**: back and forward, project / thread name and account, rename (or double-click the name), ⋮ for the thread's menu: rename, stop the turn, end, resume, move to the other account, copy the session id, **archive** (ends the session, keeps the conversation) or take out of the archive, close.
+- **The chat**: the thread's name as the page title, then the conversation drawn from Claude Code's JSON stream. Under the message box: the model (Opus, Sonnet, Haiku or a full name) and the effort slider; a change applies at once, mid-conversation, and becomes what new threads start with. Enter sends, Shift+Enter starts a new line, Esc stops the turn.
+- **Right pane**: the accounts' usage (the window's minimise, maximise and close buttons sit at its top). A switch picks Main, Sub or both. For each account two thin bars, the 5-hour and the weekly limit, with the time each resets (and how old the reading is when it is old); the ↻ button asks for fresh numbers with one tiny Haiku call on that account (never by itself: it costs a little usage). Then tokens in, read from the cache, out, and what they would cost at the API's prices, for the current 5-hour window ("session") and the calendar month; and a heatmap of the last 16 weeks, one square a day, shaded by that price.
+- **Status line** (bottom right): how many threads, how many working, how many wait for you.
+- **Status**: starting, working, ready, needs you, done / blocked / failed (the worker's report), usage limit, ended.
+- When Shell closes, the thread list is kept. The next start brings the list back with every conversation readable, and runs again only the ones you tick (ticked already: the ones that were working).
+- **Big sessions**: long tool inputs and outputs (a big file read or written) are cut to their head and tail in the window (the transcript keeps everything); a long chat shows its last part, with "Show earlier"; a subagent's steps show as lines under its Task call; a thread you are not looking at doesn't stream to the window.
+
+- **Threads from before the split**: the threads that ran in Tandem's folder show under the project they were assigned to (Shell or Ember; Shell's `data/inheritance.json`).
+
+## How orchestration works
+
+Each thread is launched with:
+- `--session-id <uuid>` (or `--resume <uuid>`), so Ember always knows where its transcript is;
+- `--settings <hooks.json>`: `SessionStart`, `UserPromptSubmit`, `Stop` and `Notification` hooks that `curl.exe` their JSON to `http://127.0.0.1:<port>/hook/<thread token>` (status);
+- `--mcp-config <mcp.json>`: Ember's own MCP server at `http://127.0.0.1:<port>/mcp` with the thread's bearer token, which decides its tools;
+- `--append-system-prompt-file`: `prompts/worker.md`.
+
+**The front door**: at startup Ember writes `%APPDATA%\Tandem\external.json` (`port`, `key`, `url`; the port and key are kept between runs). That key, as a bearer token on `POST /mcp`, may only call: `list_threads`, `spawn_thread(task, account, title?, cwd?)`, `send_to_thread(thread_id, message)` (one user message), `get_thread_result(thread_id)` (the report and the last assistant message) and `read_thread_output(thread_id, lines?)` (the conversation as text). Nothing else: no stop, move or report.
+
+**Worker tool**: `report_result(status: done | blocked | failed, summary, details?)`.
+
+
+## Usage
+
+- **Limits** come from the CLI's own stream: every reply carries a `rate_limit_event` with both windows (`unifiedWindows`). Ember keeps the latest per account, with when it came; a window whose reset has passed reads 0%. Nothing is fetched on a timer.
+- **Tokens** come from each account's saved conversations (`<config folder>\projects\**\*.jsonl`, subagents included): every assistant message's `usage`, counted once by its id. Files are read incrementally (only what was added since the last look, every 30 seconds) and the totals per day are kept in `%APPDATA%\Tandem\usage.json`. A conversation copied to the other account (moving a thread) stays counted on the account it ran on.
+- **Prices**: `core/src/prices.json`, per model (input, output, 5-minute and 1-hour cache writes, cache reads, per million tokens), with its source and date. Checked against the CLI's own `total_cost_usd` for five sessions: the same to the cent.
+
+## Accounts
+
+`%APPDATA%\Tandem\settings.json` (also in Settings; the file is Shell's, these are Ember's fields):
+
+```json
+{
+    "accounts": [
+    { "id": "main", "label": "Main", "configDir": "C:\\Users\\you\\.claude-main" },
+    { "id": "sub", "label": "Sub", "configDir": null }
+  ],
+  "claudePath": "C:\\Users\\you\\.local\\bin\\claude.exe",
+  "skipPermissions": true,
+  "extraArgs": [],
+  "projectDir": null
+}
+```
+
+`configDir: null` means Claude Code's default folder (`~\.claude`). Like the `claude-main` / `claude-sub` launchers, every inherited `CLAUDE*` variable and `TRACEPARENT` is removed before a thread starts, and `CLAUDE_CONFIG_DIR` is set for accounts that have a folder.
+
+## Building
+
+Ember is built with Shell (`..\Shell`, `npm run tauri dev` or `npm run tauri build` there). Here:
+
+```powershell
+npm test         # Ember's core: registry, hooks, MCP server, inheritance, the module's commands
+npm run check    # the views' types (through Shell)
+```

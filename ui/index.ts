@@ -1,6 +1,6 @@
 // Ember, the agentic-coding module: Claude Code worker threads on two accounts, their chat, and the
-// accounts' usage. Its core is the typed commands in src-tauri/src/lib.rs (and ember.rs).
-import type { BenchModule } from "../../shell/types";
+// accounts' usage. Its core is GitHub\Ember\core (`ember_core`), reached through Shell's module_call.
+import type { ShellModule } from "@shell/types";
 import BurstIcon from "./BurstIcon.svelte";
 import EmberPage from "./EmberPage.svelte";
 import EmberRibbon from "./EmberRibbon.svelte";
@@ -23,7 +23,7 @@ function cycleTab(step: number) {
   openThread(app.tabs[(i + step + app.tabs.length) % app.tabs.length]);
 }
 
-export const emberModule: BenchModule = {
+export const emberModule: ShellModule = {
   id: "ember",
   title: "Ember",
   icon: BurstIcon,

@@ -1,0 +1,63 @@
+# Ember · To verify by a person
+
+What a person must judge by eye, ear or hand, and no test can. `ws verify` draws the page (`.ws/verify.html`): every check with its pictures, sounds and pages, OK / Issue and a note kept in the browser, and "Copy verdicts" to paste them back.
+
+## Format (ws verify reads it)
+
+- `## name` is a section of the page.
+- `- [ ] **id** · title (S001) — what to judge` is one check; `[x]` once Nez has passed it. Only Nez ticks.
+- Under a check: `- see: glob, glob` (pictures, `.wav` sounds, `.html` pages, from the project folder), `- ref: glob` (references shown beside them), `- make: command` (how to remake what it shows; for a play check, the exact command that starts it), `- src: glob` (the sources: a picture older than them is stale), `- note: text`, `- issue: text` (Nez's Issue verdict, until it is fixed).
+- Every check has a path: what to look at under `see:`, or for a play check the command under `make:`.
+
+These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember is part of the Shell app: every play check needs Shell built and installed (Shell's VERIFY, shell-install). The pictures are Shell's headless renders (`..\Shell\.probe\shot`).
+
+## Threads and chat
+
+- [ ] **duet-threads** · One line per thread — each thread is one line: status square with its word under it, name, account tag.
+  - see: ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/shell-ember-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **duet-composer** · The message box — model and effort sit under the message box; no folder path there.
+  - see: ../Shell/.probe/shot/shell-ember-light.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **duet-archive** · Archiving — ⋮ or right-click → Archive ends the session and moves the thread to the Archived folder; Resume takes it out.
+  - see: ../Shell/.probe/shot/shell-ember-light.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **ember-ribbon** · Ember's icon — the ribbon's top-left icon is the burst in Claude orange; hovering it says Ember.
+  - see: ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/shell-ember-dark.png
+- [ ] **ember-unchanged** · Ember as before (S002) — threads, tabs, chat, message box, usage pane, Ctrl+N / Ctrl+W / Ctrl+Tab and the saved-threads question at start all behave as before the split. The only visible difference from before the modules is the module switch.
+  - see: ../Shell/.probe/shot/base-ember-light.png, ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/base-ember-dark.png, ../Shell/.probe/shot/shell-ember-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+
+## Thread status as data
+
+- [ ] **status-list** · A Master's thread list — it says what each thread is doing (working, waiting, done, idle, ended, limited), when it last did something, and a usage limit's reset time, with "(stale)" once that time has passed.
+  - see: core/src/threads.rs
+  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py list
+  - note: With Shell open, run `python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py list` and `python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py status <id>`; the states match the sidebar.
+- [ ] **status-limit-tooltip** · The limit's reset — when a thread hits the usage limit, hovering its square in the sidebar says when the limit resets; after that time (within a minute) the square leaves "limit" by itself.
+  - see: ui/Sidebar.svelte
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **status-output-header** · A thread's output — `tandem.py output <id>` starts with a line giving the thread's state, its newest activity and the time now; for a resumed thread, a line "this session starts here" separates the earlier sessions' text from the current one.
+  - see: core/src/chat.rs
+  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py output <id> --lines 30
+- [ ] **status-default-model** · The default model — a thread a Master starts without naming a model runs Sonnet at medium effort (shown under its message box).
+  - see: C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py
+  - note: From a Master chat, start a thread with `/ws:tandem` and no model; check its model menu in Shell.
+
+## Usage pane
+
+- [ ] **usage-look** · The usage pane's look — the right pane shows the accounts' usage, minimal and in the window's look: the Both / Main / Sub switch, two thin clay bars per account (5 h, week), the session and month rows (in, cache, out, $), and the 16-week heatmap. Light and dark both read well.
+  - see: ../Shell/.probe/shot/usage-light.png, ../Shell/.probe/shot/usage-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **usage-limits** · The limit bars — after any thread replies, its account's bars match what `/usage` says in a Claude Code terminal on that account (within a few percent); hovering a bar shows when it resets. A reading older than ten minutes says how old it is.
+  - see: core/src/usage.rs
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **usage-refresh** · The refresh button — the ↻ next to an account's name turns while it asks, and the bars update within about half a minute. It is never pressed by itself (no timer).
+  - see: core/src/usage.rs
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **usage-numbers** · The dollars — the month's dollars look right against what you know of your use (the price is what the same tokens would cost on the API, not what the subscription costs). The switch's choice is kept after a restart.
+  - see: core/src/prices.json
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **usage-smooth** · Smooth with many threads — with several threads working, the chat stays as smooth as before (the pane updates at most every 15 seconds; the first start after installing reads all transcripts once, in the background).
+  - see: core/src/usage.rs
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"

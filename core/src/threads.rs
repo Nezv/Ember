@@ -11,6 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Settings};
+use shell_contract::SettingsFile;
 use crate::hooks::{self, HookEvent};
 use crate::persist;
 use crate::usage;
@@ -114,6 +115,10 @@ pub struct ThreadInfo {
     /// When it was last given a message (ms): a report older than this is not this work's.
     #[serde(default)]
     pub prompt_at: u64,
+    /// The project it belongs to when that isn't the folder it ran in: a thread that ran in an old
+    /// folder (Tandem's) assigned by hand (`inherit.rs`). Worked out again on every list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
 }
 
 /// A usage limit a thread hit.
@@ -265,7 +270,7 @@ impl Config {
 
 impl ThreadInfo {
     pub fn label(&self) -> String {
-        format!("Thread #{} Â· {}", self.number, self.title)
+        format!("Thread #{} · {}", self.number, self.title)
     }
 }
 
@@ -323,7 +328,10 @@ pub type ChangeListener = Box<dyn Fn(Vec<ThreadInfo>) + Send + Sync>;
 
 pub struct Core {
     pub data_dir: PathBuf,
-    pub settings: Mutex<Settings>,
+    /// The shared settings file (Shell's); Ember reads and writes only its own fields.
+    pub settings_file: Arc<SettingsFile>,
+    /// Threads that ran in an old folder, and the project each belongs to now (`inherit.rs`).
+    inherited: Mutex<crate::inherit::Inheritance>,
     reg: Mutex<Registry>,
     /// Threads saved when the app last closed, waiting to be resumed or dropped.
     saved: Mutex<Vec<ThreadInfo>>,
@@ -344,15 +352,23 @@ pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-const WORKER_PROMPT: &str = include_str!("../../prompts/worker.md");
+const WORKER_PROMPT: &str = include_str!("../prompts/worker.md");
 
 impl Core {
+    /// A core with its own settings file in `data_dir` (tests, and Ember run alone).
     pub fn new(data_dir: PathBuf, spawner: Box<dyn Spawner>) -> Arc<Core> {
-        let settings = Settings::load(&data_dir.join("settings.json"));
+        let file = SettingsFile::open(data_dir.join("settings.json"), "Ember", &[]);
+        Core::with_settings(data_dir, file, spawner)
+    }
+
+    /// The core as Shell starts it: the settings file is Shell's, shared with the other modules.
+    pub fn with_settings(data_dir: PathBuf, settings_file: Arc<SettingsFile>, spawner: Box<dyn Spawner>) -> Arc<Core> {
+        settings_file.defaults(&serde_json::Value::Object(Settings::default().own_fields()));
         let saved = persist::load(&data_dir.join("threads.json"));
         let (version, _) = tokio::sync::watch::channel(0u64);
         Arc::new_cyclic(|me| Core {
-            settings: Mutex::new(settings),
+            settings_file,
+            inherited: Mutex::new(Default::default()),
             reg: Mutex::new(Registry { next_id: 1, next_number: 1, ..Default::default() }),
             saved: Mutex::new(saved),
             version,
@@ -388,25 +404,40 @@ impl Core {
     }
 
     pub fn settings(&self) -> Settings {
-        self.settings.lock().unwrap().clone()
+        Settings::from_value(self.settings_file.get())
     }
 
+    /// Writes Ember's own fields; the others in the file (the app's name, the projects, other
+    /// modules') are left as they are.
     pub fn save_settings(&self, s: Settings) -> anyhow::Result<()> {
-        s.save(&self.data_dir.join("settings.json"))?;
-        *self.settings.lock().unwrap() = s;
-        Ok(())
+        let own = s.own_fields();
+        self.settings_file.update(|m| m.extend(own))
+    }
+
+    /// The threads that ran in an old folder and the project each belongs to now.
+    pub fn set_inheritance(&self, list: crate::inherit::Inheritance) {
+        *self.inherited.lock().unwrap() = list;
+    }
+
+    /// A thread as the window and the front door see it: with its inherited project, if any.
+    fn dressed(&self, mut info: ThreadInfo) -> ThreadInfo {
+        info.project = self.inherited.lock().unwrap().project_of(info.id, &info.cwd);
+        info
     }
 
     pub fn list(&self) -> Vec<ThreadInfo> {
-        self.reg.lock().unwrap().threads.values().map(|e| e.info.clone()).collect()
+        let list: Vec<ThreadInfo> = self.reg.lock().unwrap().threads.values().map(|e| e.info.clone()).collect();
+        list.into_iter().map(|i| self.dressed(i)).collect()
     }
 
     pub fn get(&self, id: u32) -> Option<ThreadInfo> {
-        self.reg.lock().unwrap().threads.get(&id).map(|e| e.info.clone())
+        let info = self.reg.lock().unwrap().threads.get(&id).map(|e| e.info.clone());
+        info.map(|i| self.dressed(i))
     }
 
     pub fn saved(&self) -> Vec<ThreadInfo> {
-        self.saved.lock().unwrap().clone()
+        let list = self.saved.lock().unwrap().clone();
+        list.into_iter().map(|i| self.dressed(i)).collect()
     }
 
     /// The thread a token belongs to.
@@ -517,6 +548,7 @@ impl Core {
                 limit: None,
                 activity_at: now,
                 prompt_at: if req.task.is_some() { now } else { 0 },
+                project: None,
             };
             reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             id
@@ -688,7 +720,7 @@ impl Core {
         let other = settings.other_account(&info.account).map(|a| a.id.clone()).unwrap_or_default();
         let accounts = settings.accounts.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ");
         let text = WORKER_PROMPT;
-        text.replace("{{APP}}", &settings.app_name)
+        text.replace("{{APP}}", &self.settings_file.app_name())
             .replace("{{THREAD}}", &info.label())
             .replace("{{ACCOUNT}}", &info.account)
             .replace("{{OTHER}}", &other)
@@ -1182,7 +1214,7 @@ pub fn truncate(s: &str, max: usize) -> String {
     if s.chars().count() <= max {
         s.to_string()
     } else {
-        format!("{}â€¦", s.chars().take(max).collect::<String>())
+        format!("{}…", s.chars().take(max).collect::<String>())
     }
 }
 

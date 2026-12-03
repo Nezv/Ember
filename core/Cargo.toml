@@ -1,0 +1,26 @@
+[package]
+name = "ember-core"
+version = "0.5.0"
+description = "Ember's core: Claude Code worker threads on two accounts, their chat, the front door and the usage"
+authors = ["Nezv"]
+edition = "2024"
+
+[lib]
+name = "ember_core"
+
+[dependencies]
+# The line to Shell: the Module trait and the shared settings file.
+shell-contract = { path = "../../Shell/contract" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+uuid = { version = "1", features = ["v4"] }
+dirs = "6"
+# Local time for limit resets and the front door's timestamps.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+anyhow = "1"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["json"] }
+tempfile = "3"

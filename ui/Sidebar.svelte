@@ -3,19 +3,19 @@
   // the current project's threads as a tree (worktrees as folders, archived ones apart), and at
   // the bottom the project switcher (Obsidian's vault switcher) and settings.
   import { open } from "@tauri-apps/plugin-dialog";
-  import Icon from "../../shell/Icon.svelte";
-  import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, baseName, keep, listed, newOn, newThread, openThread, projectOf, projects, showError, tree } from "./store.svelte";
-  import { bench, flipTheme } from "../../shell/bench.svelte";
+  import Icon from "@shell/Icon.svelte";
+  import { api, settings, type ThreadInfo } from "./ipc";
+  import { accountLabel, app, baseName, keep, listed, newOn, newThread, openThread, folderOf, projectOf, projects, showError, tree } from "./store.svelte";
+  import { shell, flipTheme } from "@shell/shell.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
 
-  let accounts = $derived(bench.settings?.accounts ?? []);
+  let accounts = $derived(settings()?.accounts ?? []);
   let all = $derived(listed());
   let live = $derived(tree(all.filter((t) => !t.archived)));
   let archived = $derived(tree(all.filter((t) => t.archived)));
   let archivedList = $derived([...archived.root, ...archived.folders.flatMap((f) => f.items)]);
-  let project = $derived(bench.settings?.projectDir ?? null);
+  let project = $derived(settings()?.projectDir ?? null);
   let projectName = $derived(project ? (projectOf(project)?.name ?? baseName(project)) : null);
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
@@ -77,7 +77,8 @@
     if (dir === project) return;
     try {
       await api.setProject(dir);
-      if (bench.settings) bench.settings.projectDir = dir;
+      const s = settings();
+      if (s) s.projectDir = dir;
     } catch (e) {
       showError(e);
     }
@@ -86,17 +87,18 @@
   async function addProject() {
     pop = null;
     const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Open a project folder" });
-    if (typeof dir !== "string" || !bench.settings) return;
+    const s = settings();
+    if (typeof dir !== "string" || !s) return;
     if (!projects().some((p) => p.path.toLowerCase() === dir.toLowerCase())) {
-      bench.settings.projects = [...(bench.settings.projects ?? []), { name: baseName(dir), path: dir }];
-      await api.saveSettings($state.snapshot(bench.settings)).catch(showError);
+      s.projects = [...(s.projects ?? []), { name: baseName(dir), path: dir }];
+      await api.saveSettings($state.snapshot(s)).catch(showError);
     }
     await switchProject(dir);
   }
 
   /** How many of a project's threads wait for you. */
   function waiting(path: string): number {
-    return app.threads.filter((t) => !t.archived && ["attention", "blocked", "limited"].includes(t.status) && projectOf(t.cwd)?.path === path).length;
+    return app.threads.filter((t) => !t.archived && ["attention", "blocked", "limited"].includes(t.status) && projectOf(folderOf(t))?.path === path).length;
   }
 </script>
 
@@ -172,8 +174,8 @@
       <span>{projectName ?? "Choose a project"}</span>
     </button>
     <span class="grow"></span>
-    <button class="tool" title={bench.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={bench.theme === "dark" ? "sun" : "moon"} size={17} /></button>
-    <button class="tool" title="Settings" onclick={() => (bench.showSettings = true)}><Icon name="gear" size={17} /></button>
+    <button class="tool" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={17} /></button>
+    <button class="tool" title="Settings" onclick={() => (shell.showSettings = true)}><Icon name="gear" size={17} /></button>
   </div>
 </aside>
 

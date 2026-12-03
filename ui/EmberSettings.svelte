@@ -1,9 +1,12 @@
 <script lang="ts">
   // Ember's section in Settings: claude.exe, its arguments, the accounts. Applies to threads started from now on.
   import { untrack } from "svelte";
-  import type { Settings } from "../../shell/bench.svelte";
+  import type { Settings } from "@shell/shell.svelte";
+  import type { EmberSettings } from "./ipc";
 
-  let { draft }: { draft: Settings } = $props();
+  let props: { draft: Settings } = $props();
+  // The shared draft, read as Ember's fields (the same object: edits are saved with the rest).
+  const draft = untrack(() => props.draft) as EmberSettings;
   let extra = $state(untrack(() => draft.extraArgs.join(" ")));
 </script>
 

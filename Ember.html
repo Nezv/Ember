@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember · Director's desk</title>
+<style>
+:root{--bg:#14161a;--panel:#1d2026;--line:#2c313a;--text:#e6e8eb;--dim:#9aa1ab;--accent:#e2574c;--good:#5fb87a;--mid:#e0a84a;--blue:#6fa8dc}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:#101215ee;border-bottom:1px solid var(--line);padding:10px 24px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+header h1{font-size:18px;margin:0;font-weight:600}
+header h1 span{color:var(--accent)}
+nav a{color:var(--dim);text-decoration:none;margin-right:14px;font-size:14px}
+nav a:hover{color:var(--text)}
+.made{color:var(--dim);font-size:12px;margin-left:auto}
+main{max-width:900px;margin:0 auto;padding:16px 24px 80px}
+section{margin:28px 0}
+h2{font-size:20px;margin:0 0 4px}
+.sub{color:var(--dim);margin:0 0 14px;font-size:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.grid{display:grid;gap:12px}
+.phases{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.phase{cursor:pointer}
+.phase.open{outline:1px solid var(--accent)}
+.phase .n{color:var(--dim);font-size:12px}
+.phase .t{font-weight:600;margin:2px 0 8px}
+.bar{height:8px;background:#2a2e36;border-radius:4px;overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .d{background:var(--good)}.bar .s{background:var(--mid)}
+.count{font-size:12px;color:var(--dim);margin-top:6px}
+.areas{margin-top:12px;display:none}
+.areas.show{display:block}
+.area{display:grid;grid-template-columns:2.2fr 3fr 90px;gap:12px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+.area .q{color:var(--dim);font-size:12px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:800px){.cols{grid-template-columns:1fr}.area{grid-template-columns:1fr}}
+ul.plain{list-style:none;margin:0;padding:0}
+ul.plain li{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+ul.plain li:last-child{border:0}
+.tag{display:inline-block;font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-right:6px}
+.entry{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.entry:last-child{border:0}
+.id{font-weight:700;color:var(--accent);min-width:34px}
+.date{color:var(--dim);font-size:12px}
+.new{color:var(--mid);font-size:12px;font-weight:600}
+.refs{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+.ref img{width:100%;height:150px;object-fit:cover;border-radius:6px;background:#0d0f12;display:block}
+.ref .ph{height:150px;border-radius:6px;background:#0d0f12;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12px;padding:8px;text-align:center;word-break:break-all}
+.ref p{margin:8px 0 0;font-size:13px}
+.ref .path{color:var(--dim);font-size:11px;word-break:break-all}
+form.add{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+input[type=text],textarea{background:#101215;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:8px 10px;font:inherit;flex:1;min-width:200px}
+textarea{min-height:42px;resize:vertical}
+button,.btn{background:#2b3039;color:var(--text);border:1px solid #3a404b;border-radius:6px;padding:8px 14px;font:inherit;font-size:14px;cursor:pointer;text-decoration:none;display:inline-block}
+button:hover,.btn:hover{background:#353b46}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary:hover{background:#ef6b60}
+button.opt{margin:4px 6px 0 0;font-size:13px;padding:5px 10px}
+button.opt.picked{border-color:var(--mid)}
+.q .picked-note{color:var(--dim);font-size:12px;margin-top:4px}
+.outbox{position:fixed;right:18px;bottom:18px;width:380px;max-height:70vh;overflow:auto;background:#1b1e24;border:1px solid var(--accent);border-radius:10px;padding:14px;box-shadow:0 8px 30px #000a;display:none;z-index:9}
+.outbox.show{display:block}
+.outbox h3{margin:0 0 6px;font-size:16px}
+.outbox li{font-size:13px}
+.outbox .x{float:right;cursor:pointer;color:var(--dim);margin-left:8px}
+.help{color:var(--dim);font-size:12px;margin:8px 0}
+.rulebook h3{font-size:16px;margin:18px 0 6px;color:var(--blue)}
+.rulebook li{margin:3px 0;font-size:14px}
+.rulebook code,code{background:#101215;padding:1px 5px;border-radius:4px;font-size:12.5px}
+details summary{cursor:pointer;color:var(--blue)}
+.vsec{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.vsec b{color:var(--mid)}
+section>details{margin:8px 0}section>details>summary{font-size:15px;padding:6px 0;color:var(--text)}section>details>.card,section>details>.grid{margin-top:6px}
+.big{font-size:17px;margin-bottom:12px}.big .bar{margin-top:8px;height:10px}
+.mini{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;font-size:12px;color:var(--dim)}@media(max-width:800px){.mini{grid-template-columns:1fr 1fr}}
+select{background:#101215;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:8px;font:inherit}
+.ref a{color:inherit;text-decoration:none}.ref img,.ref .ph{height:110px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--good);color:#071;padding:8px 16px;border-radius:6px;display:none;z-index:10;color:#04140a;font-weight:600}
+</style>
+</head>
+<body>
+<header>
+  <h1>Ember</h1>
+  <button class="primary" id="obtn" onclick="toggleOutbox()">Send to agent (0)</button>
+  <div class="made" id="made"></div>
+</header>
+<main>
+
+<section>
+  <div class="card"><div id="total" class="big"></div><div id="phases" class="mini"></div></div>
+</section>
+
+<section id="qwrap">
+  <h2>Questions for you</h2>
+  <div class="card" id="qs"></div>
+</section>
+
+<section>
+  <h2>Tell the agent</h2>
+  <div class="card">
+    <form class="add" onsubmit="return addAny(event)">
+      <select id="kind" onchange="kindChanged()"><option value="decision">Decision</option><option value="reference">Reference picture</option><option value="priority">Priority</option></select>
+      <input type="text" id="path" placeholder="references/picture.png or a link" style="display:none">
+      <label class="btn" id="pickbtn" style="display:none">Pick<input type="file" accept="image/*" style="display:none" onchange="pickRef(this)"></label>
+      <input type="text" id="text" placeholder="e.g. Keep every screen calm and plain">
+      <button>Add</button>
+    </form>
+  </div>
+</section>
+
+<section>
+  <details><summary>Your decisions (<span id="ndec"></span>)</summary><div class="card" id="dec"></div></details>
+  <details><summary>Your references (<span id="nref"></span>)</summary><div class="grid refs" id="refs"></div></details>
+  <details><summary>Your priorities (<span id="nprio"></span>)</summary><div class="card" id="prio"></div></details>
+  <details><summary>Progress by area</summary><div class="card" id="areas"></div></details>
+  <details><summary>Being built now (<span id="nstarted"></span>)</summary><div class="card"><ul class="plain" id="started"></ul></div></details>
+  <details><summary>Next up</summary><div class="card"><ul class="plain" id="ready"></ul></div></details>
+  <details><summary>To check by eye (<span id="nverify"></span>)</summary><div class="card"><div id="verify"></div><p id="vlink" style="margin:10px 0 0"></p></div></details>
+  <details><summary>Agent's rules</summary><div class="card rulebook" id="rulebook"></div></details>
+</section>
+
+</main>
+
+<div class="outbox" id="outbox">
+  <h3>Send to agent</h3>
+  <ul class="plain" id="olist"></ul>
+  <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+    <button class="primary" onclick="saveInbox()">Save to folder</button>
+    <button onclick="copyInbox()">Copy</button>
+    <button onclick="toggleOutbox()">Close</button>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const DATA = {"made":"03 Dec 2026, 10:58","director":{"priorities":[],"decisions":[{"id":"D2","text":"\"Only the module is Ember.\" The threads, the chat and the usage pane are one module, **Ember**, for agentic coding; the UI around it is a separate thing, the **Bench** shell. · chat 2026-12-03","date":"2026-12-03"}],"references":[],"questions":[],"answers":[],"intro":["Ember is the agentic-coding module of Shell (`GitHub\\Shell`): Claude Code worker threads on two accounts in one chat window, their status, the front door a Master chat uses to start and steer them (the `tandem` skill), and the accounts' usage in the right pane. It is a Rust crate (`core/`, `ember_core`) and Svelte views (`ui/`) that Shell's one build includes; it was the whole of Tandem before Tandem was split into Shell and Ember (2026-12-03). Done means every Make Alive, Shell and Ember worker runs in it, and a Master never has to look at a terminal.","Nez directs; the agent builds. Everything under Priorities, Decisions, References and Answers is Nez's: the agent never changes or removes those lines, only adds the ones Nez sends, from the page's inbox (`ws inbox`) or said in chat (then marked `· chat`). Entries: `- **D1** · 2026-12-03 · text`, with `  - supersedes: D3` when a decision replaces another; references `- **R1** · ` + a path in backticks + ` · what to take from it`; answers keep the question's id, `- **Q2** · date · the answer`.","These entries came from Tandem's SPECS when it was split (2026-12-03), with their ids; the others are in Shell's and Breeze's SPECS. The decision to split and to carry the threads over by hand is in Shell's SPECS."],"rulebook":"<h3>Every session<\/h3>\n<ol>\n<li>Read this file and the brief (<code>ws brief<\/code>). Merge the inbox first if one is waiting (<code>ws inbox<\/code>).<\/li>\n<li>Pick one item that can start now (<code>ws progress --next<\/code>), write it on the plan's <code><b>Now:<\/b><\/code> line.<\/li>\n<li>A new decision is checked against the others as it is written (<code>ws conflicts --new<\/code>); a contradiction becomes a question for Nez.<\/li>\n<li>Close: tick the item and its details, add what Nez must judge to <code>VERIFY.md<\/code>, redraw the pages, commit.<\/li>\n<li>Report to Nez in plain words, no code: what changed, what to look at, any new question.<\/li>\n<\/ol>\n<h3>Done means<\/h3>\n<ul>\n<li>It works: the tests that cover it were written first, watched fail, and pass.<\/li>\n<li>It was seen: anything to look at, listen to or play has its check in <code>VERIFY.md<\/code>, with a path for every check.<\/li>\n<li>Nothing settles a question that is Nez's to answer.<\/li>\n<\/ul>","questions_intro":["The agent adds a question here when a choice is not settled by the entries above, or when two entries disagree: `- **Q1** · the question`, then `  - options: A / B / C`, `  - picked meanwhile: A`, `  - asked: date`, and `  - from: conflict with D2` for a conflict. It keeps working with what it picked and never settles a conflict alone."]},"plan":[{"num":"1","name":"Ember as a module of Shell","meaning":"The threads, the chat and the usage pane as one module (D2).","areas":[{"num":"1.1","name":"The module","q":"","done":1,"started":0,"total":1}],"done":1,"started":0,"total":1}],"started":[],"ready":[],"verify":[{"name":"Threads and chat","open":["One line per thread","The message box","Archiving","Ember's icon","Ember as before (S002)"],"passed":0},{"name":"Thread status as data","open":["A Master's thread list","The limit's reset","A thread's output","The default model"],"passed":0},{"name":"Usage pane","open":["The usage pane's look","The limit bars","The refresh button","The dollars","Smooth with many threads"],"passed":0}],"commits":[{"date":"2026-12-03","text":"Merge bench-modules: a shell of modules, Ember moved in, Breeze added"},{"date":"2026-12-03","text":"Bench modules: a shell with a module switch, Ember moved in, Breeze added"},{"date":"2026-12-03","text":"Merge usage-panel: the right pane shows both accounts' usage"},{"date":"2026-12-03","text":"Usage pane: limits, tokens, API price and a 16-week heatmap per account"},{"date":"2026-12-03","text":"The app is Bench with its own icon; the burst is Ember's"},{"date":"2026-12-03","text":"The burst icon in Claude orange, and the name Kiln"},{"date":"2026-12-03","text":"Thread status as data from the front door"},{"date":"2026-12-03","text":"Duet 0.4: Obsidian's layout, frameless window, archiving, new name"}],"has_verify_page":true,"has_plan_page":true};
+const KEY = 'ember-specs-outbox';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt = s => esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+const D = DATA.director;
+
+function load(){ try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch(e){ return []; } }
+function store(list){ localStorage.setItem(KEY, JSON.stringify(list)); render(); }
+// An entry the agent has already copied into SPECS.md drops out of the outbox by itself.
+const known = new Set([].concat(D.priorities, D.decisions, D.references, D.answers).map(e => (e.text||'').trim()));
+function pending(){
+  const list = load();
+  const left = list.filter(e => !known.has((e.text||'').trim()));
+  if (left.length !== list.length) localStorage.setItem(KEY, JSON.stringify(left));
+  return left;
+}
+function today(){ return new Date().toISOString().slice(0,10); }
+function toast(t){ const el = document.getElementById('toast'); el.textContent = t; el.style.display='block'; setTimeout(()=>el.style.display='none', 2000); }
+
+function kindChanged(){
+  const ref = document.getElementById('kind').value === 'reference';
+  document.getElementById('path').style.display = ref ? '' : 'none';
+  document.getElementById('pickbtn').style.display = ref ? '' : 'none';
+  document.getElementById('text').placeholder = ref ? 'What to take from it' : document.getElementById('kind').value === 'priority' ? 'e.g. Finish the first screen first' : 'e.g. Keep every screen calm and plain';
+}
+function pickRef(input){ if (input.files.length) document.getElementById('path').value = 'references/' + input.files[0].name; }
+function addAny(ev){
+  ev.preventDefault();
+  const kind = document.getElementById('kind').value, t = document.getElementById('text'), p = document.getElementById('path');
+  const e = {kind, text: t.value.trim(), date: today()};
+  if (kind === 'reference'){ if (!p.value.trim()) return false; e.path = p.value.trim(); e.text = e.text || '(no note)'; p.value=''; }
+  else if (!e.text) return false;
+  const list = load(); list.push(e); t.value=''; store(list); toast('Added');
+  return false;
+}
+function answer(qid, text){
+  if (!text.trim()) return;
+  const list = load().filter(e => !(e.kind==='answer' && e.question===qid));
+  list.push({kind:'answer', question:qid, text:text.trim(), date: today()}); store(list); toast('Answer kept');
+}
+function removeAt(i){ const list = pending(); list.splice(i,1); store(list); }
+
+function inboxText(){
+  const list = pending();
+  const by = k => list.filter(e => e.kind===k);
+  let out = '# Ember inbox\n\nNew from Nez, written in Ember.html. Agent: copy each into its section of SPECS.md with the next free id, then delete this file.\n';
+  const sec = (title, items, f) => { if (items.length) out += '\n## ' + title + '\n\n' + items.map(f).join('\n') + '\n'; };
+  sec('Priorities', by('priority'), e => '- ' + e.date + ' · ' + e.text);
+  sec('Decisions', by('decision'), e => '- ' + e.date + ' · ' + e.text);
+  sec('References', by('reference'), e => '- `' + e.path + '` · ' + e.text);
+  sec('Answers', by('answer'), e => '- ' + e.question + ' · ' + e.text);
+  return out;
+}
+async function saveInbox(){
+  const text = inboxText();
+  if (!pending().length){ toast('Nothing new'); return; }
+  if (window.showSaveFilePicker){
+    try {
+      const h = await showSaveFilePicker({id:'ember', suggestedName:'inbox.md', types:[{description:'Markdown', accept:{'text/markdown':['.md']}}]});
+      const w = await h.createWritable(); await w.write(text); await w.close();
+      toast('Saved'); return;
+    } catch(e){ if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type:'text/markdown'}));
+  a.download = 'inbox.md'; a.click();
+  toast('Downloaded: move it into the Ember folder');
+}
+async function copyInbox(){
+  const text = inboxText();
+  try { await navigator.clipboard.writeText(text); }
+  catch(e){ const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  toast('Copied: paste it to the agent');
+}
+function toggleOutbox(){ document.getElementById('outbox').classList.toggle('show'); }
+
+function bar(done, started, total){
+  const d = total ? 100*done/total : 0, s = total ? 100*started/total : 0;
+  return '<div class="bar"><i class="d" style="width:'+d+'%"></i><i class="s" style="width:'+s+'%"></i></div>';
+}
+function entryRow(e, isNew){
+  return '<div class="entry"><div class="id">' + (isNew ? '<span class="new">NEW</span>' : esc(e.id)) + '</div><div>' + fmt(e.text) + '</div></div>';
+}
+function refCard(r, isNew){
+  const p = r.path || '';
+  const pic = /\.(png|jpe?g|webp|gif)$/i.test(p) ? '<img src="' + esc(p) + '" alt="" onerror="this.outerHTML=\'<div class=ph>not found</div>\'">' : '<div class="ph">link</div>';
+  const inner = pic + '<p>' + (isNew ? '<span class="new">NEW</span> ' : '') + fmt(r.text) + '</p>';
+  return '<div class="card ref">' + (/^https?:/.test(p) ? '<a href="' + esc(p) + '" target="_blank">' + inner + '</a>' : inner) + '</div>';
+}
+
+function render(){
+  const list = pending();
+  const mine = k => list.filter(e=>e.kind===k);
+  document.getElementById('obtn').textContent = 'Send to agent (' + list.length + ')';
+  document.getElementById('olist').innerHTML = list.length ? list.map((e,i) => '<li><span class="x" onclick="removeAt('+i+')">✕</span><span class="tag">' + esc(e.kind) + '</span>' +
+    (e.question ? esc(e.question) + ': ' : '') + (e.path ? esc(e.path) + ' · ' : '') + esc(e.text) + '</li>').join('') : '<li>Nothing new yet.</li>';
+  document.getElementById('prio').innerHTML = D.priorities.map(e => entryRow(e)).join('') + mine('priority').map(e => entryRow(e, true)).join('');
+  document.getElementById('dec').innerHTML = mine('decision').map(e => entryRow(e, true)).join('') + D.decisions.slice().reverse().map(e => entryRow(e)).join('');
+  document.getElementById('refs').innerHTML = mine('reference').map(r => refCard(r, true)).join('') + D.references.map(r => refCard(r)).join('');
+  document.getElementById('ndec').textContent = D.decisions.length + mine('decision').length;
+  document.getElementById('nref').textContent = D.references.length + mine('reference').length;
+  document.getElementById('nprio').textContent = D.priorities.length + mine('priority').length;
+  const answered = {}; D.answers.forEach(a => answered[a.question] = a.text);
+  const local = {}; mine('answer').forEach(a => local[a.question] = a.text);
+  document.getElementById('qwrap').style.display = D.questions.length ? '' : 'none';
+  document.getElementById('qs').innerHTML = D.questions.map(q => {
+    const got = local[q.id] || answered[q.id];
+    return '<div class="entry q"><div style="flex:1">' + fmt(q.text) +
+      '<div>' + (q.options||[]).map(o => '<button class="opt' + (got===o ? ' picked' : '') + '" onclick="answer(\'' + q.id + '\', this.textContent)">' + esc(o) + '</button>').join('') + '</div>' +
+      (got ? '<div class="picked-note">Answered: ' + esc(got) + '</div>' : '') + '</div></div>';
+  }).join('');
+}
+
+function init(){
+  document.getElementById('made').textContent = DATA.made;
+  const P = DATA.plan, done = P.reduce((n,p)=>n+p.done,0), started = P.reduce((n,p)=>n+p.started,0), total = P.reduce((n,p)=>n+p.total,0);
+  document.getElementById('total').innerHTML = '<b>' + done + '</b> of ' + total + ' done · <b>' + started + '</b> in progress' + bar(done, started, total);
+  document.getElementById('phases').innerHTML = P.map(p => '<div><span>' + esc(p.name) + '</span>' + bar(p.done, p.started, p.total) + '</div>').join('');
+  document.getElementById('areas').innerHTML = P.map(p => p.areas.map(a =>
+    '<div class="area"><div>' + esc(a.name) + '</div><div>' + bar(a.done, a.started, a.total) + '</div><div class="count">' + a.done + '/' + a.total + '</div></div>').join('')).join('');
+  const item = it => '<li>' + esc(it.name) + ' <span class="date">' + esc(it.area) + '</span></li>';
+  document.getElementById('started').innerHTML = DATA.started.map(item).join('') || '<li>Nothing</li>';
+  document.getElementById('nstarted').textContent = DATA.started.length;
+  document.getElementById('ready').innerHTML = DATA.ready.slice(0,8).map(item).join('');
+  const open = DATA.verify.reduce((n,s)=>n+s.open.length, 0);
+  document.getElementById('nverify').textContent = open;
+  document.getElementById('verify').innerHTML = DATA.verify.map(s => '<details class="vsec"><summary>' + esc(s.name) + ' · ' + s.open.length +
+    '</summary><ul>' + s.open.map(t => '<li>' + fmt(t) + '</li>').join('') + '</ul></details>').join('');
+  document.getElementById('vlink').innerHTML = DATA.has_verify_page ? '<a class="btn" href=".ws/verify.html">Open the check page</a>' : '<span class="help">Ask the agent to "make the verification page".</span>';
+  document.getElementById('rulebook').innerHTML = D.rulebook;
+  render();
+}
+init();
+</script>
+</body>
+</html>
