@@ -211,9 +211,17 @@ fn bare_title(title: &str) -> &str {
 
 /// Where an old thread belongs: its item (the id in its title, else the one given to it by hand,
 /// else the first in its first prompt, else none: Unsorted) and its new title. A short old name is
-/// kept; a long one or "New thread" gives way to the first prompt's heading.
-pub fn sort(title: &str, prompt: Option<&str>, given: Option<&str>) -> (Option<String>, String) {
+/// kept; a long one or "New thread" gives way to the first prompt's heading. A name written by hand
+/// (`named`) wins over all of those.
+pub fn sort(title: &str, prompt: Option<&str>, given: Option<&str>, named: Option<&str>) -> (Option<String>, String) {
     let item = find_item(title).or_else(|| given.map(String::from)).or_else(|| prompt.and_then(find_item));
+    if let Some(name) = named.map(str::trim).filter(|n| !n.is_empty()) {
+        let new = match &item {
+            Some(i) => format!("{i} {name}"),
+            None => name.to_string(),
+        };
+        return (item, new);
+    }
     let old = bare_title(title);
     let short = !old.is_empty() && old != "New thread" && old.split_whitespace().count() <= NAME_WORDS && old.chars().count() <= NAME_CHARS;
     let mut name = if short { old.to_string() } else { prompt.and_then(heading).map(short_name).unwrap_or_default() };
@@ -308,7 +316,7 @@ mod tests {
 
     #[test]
     fn items_old_threads_sort_once_and_the_same_way() {
-        let s = |title, prompt| sort(title, prompt, None);
+        let s = |title, prompt| sort(title, prompt, None, None);
         let to = |item: &str, title: &str| (Some(item.to_string()), title.to_string());
         // A title already in the new form is kept.
         assert_eq!(s("S007 Building lots and specs", Some("# S009 Other")), to("S007", "S007 Building lots and specs"));
@@ -327,8 +335,8 @@ for S014")), to("S014", "S014 Roof access"));
         // Long and no heading: the title, trimmed.
         assert_eq!(s("S001 one two three four five", Some("no heading")), to("S001", "S001 One two three four"));
         // An item given by hand: used when the title has none, before the prompt's.
-        assert_eq!(sort("1.1 Finish Bench modules", Some("S004"), Some("S001")), to("S001", "S001 Finish Bench modules"));
-        assert_eq!(sort("S006 Split", None, Some("S001")), to("S006", "S006 Split"));
+        assert_eq!(sort("1.1 Finish Bench modules", Some("S004"), Some("S001"), None), to("S001", "S001 Finish Bench modules"));
+        assert_eq!(sort("S006 Split", None, Some("S001"), None), to("S006", "S006 Split"));
         // Nothing: Unsorted.
         assert_eq!(s("New thread", None), (None, "New thread".into()));
         assert_eq!(s("Mouse look debug", Some("The mouse does not work")), (None, "Mouse look debug".into()));

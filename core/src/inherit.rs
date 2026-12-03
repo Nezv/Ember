@@ -24,6 +24,9 @@ pub struct Inherited {
     /// The item of that project it worked under, when its title names none.
     #[serde(default)]
     pub item: Option<String>,
+    /// The short name written for it by hand, used when its saved thread is first sorted.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 pub(crate) fn norm(p: &str) -> String {
@@ -48,6 +51,11 @@ impl Inheritance {
     /// The item it was given, when it was given one.
     pub fn item_of(&self, id: u32, cwd: &str) -> Option<String> {
         self.entry(id, cwd).and_then(|t| t.item.clone())
+    }
+
+    /// The name it was given, when it was given one.
+    pub fn title_of(&self, id: u32, cwd: &str) -> Option<String> {
+        self.entry(id, cwd).and_then(|t| t.title.clone())
     }
 
     fn entry(&self, id: u32, cwd: &str) -> Option<&Inherited> {

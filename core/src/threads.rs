@@ -466,7 +466,7 @@ impl Core {
     }
 
     /// Threads saved before threads had items: each sorted once, from its title, the inheritance
-    /// list and its first prompt. Run before the saved list is first read (the list is in by then).
+    /// list (which may name it) and its first prompt. Run before the saved list is first read (the list is in by then).
     fn sort_saved(&self) {
         let settings = self.settings();
         for t in self.saved.lock().unwrap().iter_mut().filter(|t| !t.sorted) {
@@ -474,8 +474,11 @@ impl Core {
                 let config = settings.account(&t.account)?.config_path();
                 accounts::first_prompt(&accounts::find_transcript(&config, &t.session_id)?)
             });
-            let given = self.inherited.lock().unwrap().item_of(t.id, &t.cwd);
-            let (item, title) = items::sort(&t.title, prompt.as_deref(), given.as_deref());
+            let (given, named) = {
+                let list = self.inherited.lock().unwrap();
+                (list.item_of(t.id, &t.cwd), list.title_of(t.id, &t.cwd))
+            };
+            let (item, title) = items::sort(&t.title, prompt.as_deref(), given.as_deref(), named.as_deref());
             if title != t.title {
                 t.old_title = Some(std::mem::replace(&mut t.title, title));
             }
@@ -1932,6 +1935,37 @@ mod tests {
         drop(core);
         let t = open().saved().into_iter().find(|t| t.id == 3).unwrap();
         assert_eq!((t.item, t.title.as_str()), (None, "S001 by hand"));
+    }
+
+    #[test]
+    fn items_a_listed_name_wins_once() {
+        let (core, _s, d) = core();
+        let old = |id: u32, title: &str| {
+            serde_json::json!({ "id": id, "number": id, "role": "worker", "account": "main", "title": title, "cwd": "C:/G/A", "task": "# Street lamps",
+                "sessionId": "none", "status": "idle", "startedAt": 1, "statusAt": 1 })
+        };
+        let list = serde_json::json!({ "threads": [ old(1, "New thread"), old(2, "New thread"), old(3, "New thread") ] });
+        std::fs::write(d.path().join("threads.json"), list.to_string()).unwrap();
+        drop(core);
+        let inherit = serde_json::json!({ "threads": [
+            { "id": 1, "oldFolder": "C:/G/A", "project": "C:/G/A", "title": "Mouse look fix" },
+            { "id": 3, "oldFolder": "C:/G/A", "project": "C:/G/A", "title": "Shop facade test", "item": "S009" },
+            { "id": 2, "oldFolder": "C:/G/Other", "project": "C:/G/Other", "title": "Not this one" } ] });
+        let open = || {
+            let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
+            core.set_inheritance(crate::inherit::Inheritance::parse(&inherit.to_string()).unwrap());
+            core
+        };
+        let core = open();
+        let got: Vec<_> = core.saved().into_iter().map(|t| (t.item, t.title, t.old_title)).collect();
+        assert_eq!(got[0], (None, "Mouse look fix".into(), Some("New thread".into())), "the listed name, not the prompt's heading");
+        assert_eq!(got[1], (None, "Street lamps".into(), Some("New thread".into())), "listed for another folder: untouched");
+        assert_eq!(got[2], (Some("S009".into()), "S009 Shop facade test".into(), Some("New thread".into())));
+        // Sorted once: renamed by hand afterwards, the list doesn't rename it again.
+        core.restore_saved(&[]).unwrap();
+        core.rename(1, "By hand");
+        drop(core);
+        assert_eq!(open().saved().into_iter().find(|t| t.id == 1).unwrap().title, "By hand");
     }
 
     #[test]
