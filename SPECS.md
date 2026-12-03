@@ -15,6 +15,7 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
 - **D8** · 2026-12-03 · About the threads: "...list all threads that worked under it, their names should be short, contain the S### tag... check the instructions sent during thread creation and sort, it should always belong somewhere and have a short name." · chat 2026-12-03
 - **D9** · 2026-12-03 · "Project goes in the middle, project changes under the bottom left button, it also changes root, and swaps sessions accordingly, a project will never touch another one and the Projects button should show what projects have active sessions." · chat 2026-12-03
 - **D10** · 2026-12-03 · "Can we have a feature in Ember that opens the project like this? The diagram would go where the chat stays. It should be fast and be generated from PROGRESS.md, which I expect to be deterministically structured. Clicking the boxes shall expand it and list all threads that worked under it; their names should be short, contain the S### tag and open their final report in the left panel on click." (the picture: R1) · chat 2026-12-03
+- **D11** · 2026-12-03 · "If a thread is a fix then it's not a step, it's F### and doesn't count to the project bigger picture, hotfixes can't appear in the project graph." A fix is listed in its project's FIXES.md, not PROGRESS.md; its thread is titled `F### Short name`; the map leaves it out (extends D8 and D10, which are about the plan's items). · chat 2026-12-03
 
 ## References
 

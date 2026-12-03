@@ -51,3 +51,10 @@ Every thread belongs to an item of its project; each project is its own world; t
 > id: S005 | needs: S003 | size: S | tags: #ember | test: npm test in Shell
 - [x] 2.1.3.1 · Every thread titled "New thread" (and #20's clumsy name) gets a short name from what it did, written by hand into Shell's inheritance list
 - [x] 2.1.3.2 · The list can give a thread its name; applied once at the first start, like its item
+
+### [ ] 2.1.4 · Fix threads, outside the plan
+> id: S006 | needs: S004 | size: S | tags: #ember | test: npm test in Ember, then in Shell; Workstation's unit tests | from: D11
+- [ ] 2.1.4.1 · A thread may work under a fix `F###` of its project's FIXES.md instead of an item: tandem.py and the front door accept it, titled `F### Short name`; an F### not in FIXES.md is refused
+- [ ] 2.1.4.2 · The project map leaves fix threads out entirely (not in an area, not in Unsorted); the thread list still shows them
+- [ ] 2.1.4.3 · Old threads whose title starts with F### are sorted as fixes, not Unsorted
+- [ ] 2.1.4.4 · Threads #34 and #36 (Make Alive) are renamed `F001 Ragdolls rest` and `F002 City textured`, with their fixes as items, through Shell's inheritance list at the new build's first start
