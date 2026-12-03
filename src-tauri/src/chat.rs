@@ -46,6 +46,8 @@ pub enum ProcEvent {
     TurnEnded { error: bool },
     /// The account's usage limit was hit; when it resets (ms since the epoch), when it says.
     Limited { resets_at: Option<u64> },
+    /// The account's 5-hour and weekly windows, as the CLI reported them.
+    Windows(crate::usage::Limits),
     /// How full the context is (tokens), how big it is, what the session has cost so far.
     Usage { context: Option<u64>, window: Option<u64>, cost: Option<f64> },
 }
@@ -223,6 +225,9 @@ impl ChatLog {
             }
             "rate_limit_event" => {
                 let info = &v["rate_limit_info"];
+                if let Some(l) = crate::usage::limits_from(info, crate::threads::now_ms()) {
+                    found.push(ProcEvent::Windows(l));
+                }
                 if info["status"] == "rejected" {
                     // `resetsAt`: seconds since the epoch (milliseconds accepted too).
                     let resets_at = info["resetsAt"].as_f64().filter(|t| *t > 0.0).map(|t| if t < 1e11 { (t * 1000.0) as u64 } else { t as u64 });
@@ -715,6 +720,15 @@ mod tests {
         assert_eq!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1764800000}}"#), [ProcEvent::Limited { resets_at: Some(1_764_800_000_000) }]);
         assert_eq!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#), [ProcEvent::Limited { resets_at: None }]);
         assert!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#).is_empty());
+    }
+
+    #[test]
+    fn rate_limit_windows_are_passed_on() {
+        let mut log = ChatLog::new(vec![]);
+        let found = log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796304600,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.53,"resetsAt":1796304600,"status":"allowed"},"seven_day":{"utilization":0.14,"resetsAt":1796814000,"status":"allowed"}}}}"#);
+        let [ProcEvent::Windows(l)] = &found[..] else { panic!("{found:?}") };
+        assert_eq!(l.five_hour.as_ref().unwrap().utilization, 0.53);
+        assert_eq!(l.seven_day.as_ref().unwrap().resets_at, 1_796_814_000_000);
     }
 
     #[test]

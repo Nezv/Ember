@@ -106,6 +106,53 @@ export interface InitData {
   dataDir: string;
 }
 
+/** Token counts and their price at the API's rates (USD). */
+export interface Totals {
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  cost: number;
+}
+
+export interface LimitWindow {
+  /** 0..1; 0 once its reset has passed. */
+  utilization: number;
+  resetsAt: number;
+}
+
+export interface Limits {
+  fiveHour: LimitWindow | null;
+  sevenDay: LimitWindow | null;
+  /** When the CLI reported them (ms). */
+  seenAt: number;
+}
+
+export interface UsageDay {
+  date: string;
+  tokens: number;
+  cost: number;
+}
+
+export interface AccountUsage {
+  id: string;
+  label: string;
+  limits: Limits | null;
+  sessionFrom: number;
+  session: Totals;
+  month: Totals;
+  /** The last 16 weeks, oldest first; days with nothing left out. */
+  days: UsageDay[];
+}
+
+export interface UsageView {
+  accounts: AccountUsage[];
+  /** Accounts whose limits are being asked for. */
+  refreshing: string[];
+  /** The first reading of the transcripts is still going. */
+  scanning: boolean;
+}
+
 export const api = {
   init: () => invoke<InitData>("init"),
   resumeSaved: (start: number[]) => invoke<void>("resume_saved", { start }),
@@ -126,7 +173,14 @@ export const api = {
   move: (id: number) => invoke<string>("move_thread", { id }),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
   setProject: (dir: string) => invoke<void>("set_project", { dir }),
+  usageView: () => invoke<UsageView>("usage_view"),
+  /** One tiny call on the account for its limits (uses a little of its usage). */
+  usageRefresh: (account: string) => invoke<void>("usage_refresh", { account }),
 };
+
+export function onUsage(cb: (v: UsageView) => void): Promise<UnlistenFn> {
+  return listen<UsageView>("usage", (e) => cb(e.payload));
+}
 
 export function onThreads(cb: (list: ThreadInfo[]) => void): Promise<UnlistenFn> {
   return listen<ThreadInfo[]>("threads", (e) => cb(e.payload));
