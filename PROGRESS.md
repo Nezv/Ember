@@ -46,3 +46,8 @@ Every thread belongs to an item of its project; each project is its own world; t
 - [x] 2.1.2.3 · Click an area: its items and their threads; click a thread: its final report in the left pane
 - [x] 2.1.2.4 · Opens in well under 100 ms after the data is cached; light and dark; Esc collapses
 - Measured in headless Edge with Make Alive's plan and the real thread list: 3 to 18 ms to open again, 22 ms the first time, 16 to 24 ms to open an area; the layout alone 0.1 ms. The core reads the plan in about 70 ms, then 0.2 ms from its cache.
+
+### [ ] 2.1.3 · Names for the unnamed threads
+> id: S005 | needs: S003 | size: S | tags: #ember | test: npm test in Shell
+- [ ] 2.1.3.1 · Every thread titled "New thread" (and #20's clumsy name) gets a short name from what it did, written by hand into Shell's inheritance list
+- [ ] 2.1.3.2 · The list can give a thread its name; applied once at the first start, like its item
