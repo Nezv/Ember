@@ -24,3 +24,24 @@ The threads, the chat and the usage pane as one module (D2).
 ### [x] 1.1.1 · Ember as a module, unchanged
 > id: S002 | needs: none | size: M | tags: #ember | test: cargo test --manifest-path core/Cargo.toml | see: ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/shell-ember-dark.png
 - [x] 1.1.1.1 · Everything thread-related in Ember's own views and core; every test passes; the screenshots look the same
+
+# 2 · Projects and their map
+Every thread belongs to an item of its project; each project is its own world; the project opens as a map built from its PROGRESS.md.
+
+## 2.1 · Threads and projects
+> tags: #ember
+
+### [ ] 2.1.1 · Every thread belongs to an item; projects apart
+> id: S003 | needs: S002 | size: L | tags: #ember | test: npm test in Shell; Workstation's unit tests | see: ../Shell/.probe/shot/projects.png
+- [ ] 2.1.1.1 · A thread has an item (S### of its project) and a short title `S### Short name`; tandem.py and the front door require it
+- [ ] 2.1.1.2 · New thread from the window picks the item and a short name
+- [ ] 2.1.1.3 · Existing threads sorted once, deterministically, by S### in title or first prompt, else Unsorted; old titles kept
+- [ ] 2.1.1.4 · The project switcher changes the root, the list, tabs and history; a thread shows only in its own project
+- [ ] 2.1.1.5 · The switcher shows which projects have working threads, and one waiting for Nez
+
+### [ ] 2.1.2 · The project map
+> id: S004 | needs: S003 | size: L | tags: #ember | test: npm test in Shell | see: library/reference/ref_project_map.png, ../Shell/.probe/shot/map.png
+- [ ] 2.1.2.1 · The project in the middle as a diagram from PROGRESS.md (`ws progress --json`), cached by the file's time
+- [ ] 2.1.2.2 · Areas as boxes around the project, done/started/open bars, `needs` lines with short labels; same input, same picture
+- [ ] 2.1.2.3 · Click an area: its items and their threads; click a thread: its final report in the left pane
+- [ ] 2.1.2.4 · Opens in well under 100 ms after the data is cached; light and dark; Esc collapses
