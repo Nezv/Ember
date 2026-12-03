@@ -339,6 +339,8 @@ pub struct WaitItem {
     pub report: Option<Report>,
 }
 
+pub type MapRunner = Arc<dyn Fn(&Path) -> Result<String, String> + Send + Sync>;
+
 pub type ChangeListener = Box<dyn Fn(Vec<ThreadInfo>) + Send + Sync>;
 
 pub struct Core {
@@ -349,6 +351,9 @@ pub struct Core {
     inherited: Mutex<crate::inherit::Inheritance>,
     /// Reads a project's plan (`ws progress --json`).
     plans: Mutex<Arc<dyn PlanReader>>,
+    /// The project map's plans, kept until their file changes, and the parser that reads them.
+    maps: crate::map::MapCache,
+    map_runner: Mutex<MapRunner>,
     reg: Mutex<Registry>,
     /// Threads saved when the app last closed, waiting to be resumed or dropped.
     saved: Mutex<Vec<ThreadInfo>>,
@@ -387,6 +392,8 @@ impl Core {
             settings_file,
             inherited: Mutex::new(Default::default()),
             plans: Mutex::new(Arc::new(WsPlans::default())),
+            maps: Default::default(),
+            map_runner: Mutex::new(Arc::new(crate::map::ws_runner(WsPlans::default().script))),
             reg: Mutex::new(Registry { next_id: 1, next_number: 1, ..Default::default() }),
             saved: Mutex::new(saved),
             version,
@@ -403,6 +410,17 @@ impl Core {
 
     pub fn set_plans(&self, reader: Arc<dyn PlanReader>) {
         *self.plans.lock().unwrap() = reader;
+    }
+
+    pub fn set_map_runner(&self, run: MapRunner) {
+        *self.map_runner.lock().unwrap() = run;
+    }
+
+    /// The project map's data for the project `folder` is in (its message when the plan can't be
+    /// read); the parser runs again only when the plan file changed.
+    pub fn plan_map(&self, folder: &str) -> Arc<crate::map::PlanMap> {
+        let run = self.map_runner.lock().unwrap().clone();
+        self.maps.get(Path::new(folder), |d: &Path| run(d))
     }
 
     /// The items of the plan of the folder's project; empty when it has none.

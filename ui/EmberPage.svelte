@@ -1,7 +1,9 @@
 <script lang="ts">
-  // Ember's page: the tabs, the page header and the open thread's chat (or the empty page).
+  // Ember's page: the tabs, the page header and the open thread's chat, or the project's map (the
+  // project's page when no thread is open, and the Map tab).
   import BurstIcon from "./BurstIcon.svelte";
   import ChatView from "./ChatView.svelte";
+  import MapView from "./MapView.svelte";
   import { untrack } from "svelte";
   import { settings } from "./ipc";
   import NewThreadDialog from "./NewThreadDialog.svelte";
@@ -20,9 +22,11 @@
 
 {#if ember.picking}<NewThreadDialog />{/if}
 <TabBar />
-<ViewHeader thread={current} />
-{#if current}
+<ViewHeader thread={app.view.map ? undefined : current} />
+{#if current && !app.view.map}
   <ChatView thread={current} />
+{:else if app.ready}
+  <MapView />
 {:else}
   <div class="empty">
     <BurstIcon size={48} />

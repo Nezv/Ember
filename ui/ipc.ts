@@ -3,6 +3,7 @@
 // the thread list and the usage come as events.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { MapData } from "./map";
 import { moduleCall, saveSettings, shell, type Settings } from "@shell/shell.svelte";
 
 export type Status =
@@ -192,6 +193,8 @@ export const api = {
   newThread: (account: string, cwd: string | null, item: string | null = null, title: string | null = null) =>
     call<number>("new_thread", { account, cwd, item, title }),
   planItems: (dir: string) => call<PlanItem[]>("plan_items", { dir }),
+  /** The project map's data: the plan as `ws progress --json` reads it (core/src/map.rs). */
+  planMap: (dir: string) => call<MapData>("plan_map", { dir }),
   stop: (id: number) => call("stop_thread", { id }),
   close: (id: number) => call("close_thread", { id }),
   resume: (id: number) => call("resume_thread", { id }),

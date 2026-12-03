@@ -6,9 +6,10 @@
   import Icon from "@shell/Icon.svelte";
   import { api, settings, type ThreadInfo } from "./ipc";
   import * as rules from "./projects";
-  import { accountLabel, app, baseName, fixSelection, keep, listed, newOn, newThread, openThread, projectName, projects, root, showError, tree } from "./store.svelte";
+  import { accountLabel, app, baseName, ember, fixSelection, keep, listed, newOn, newThread, openThread, projectName, projects, root, showError, tree } from "./store.svelte";
   import { shell, flipTheme } from "@shell/shell.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
+  import ReportPane from "./ReportPane.svelte";
 
 
   let accounts = $derived(settings()?.accounts ?? []);
@@ -19,6 +20,8 @@
   let project = $derived(settings()?.projectDir ?? null);
   let name = $derived(project ? projectName(project) : null);
   let away = $derived(rules.elsewhere(app.threads, root()));
+  /** A thread's final report, opened from the map: it takes the list's place until closed. */
+  let reported = $derived(ember.report === null ? undefined : app.threads.find((t) => t.id === ember.report));
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
   let pop = $state<{ kind: "account" | "filter" | "project"; x: number; y: number } | null>(null);
@@ -112,7 +115,7 @@
 {#snippet row(t: ThreadInfo, depth: number)}
   <div
     class="row"
-    class:active={app.view.selected === t.id}
+    class:active={!app.view.map && app.view.selected === t.id}
     style:padding-left="{depth ? 2 : 4}px"
     role="tab"
     tabindex="0"
@@ -164,6 +167,9 @@
     <input class="field search" placeholder="Search threads…" bind:value={app.query} autofocus onkeydown={(e) => e.key === "Escape" && ((app.query = ""), (app.searching = false))} />
   {/if}
 
+  {#if reported}
+    <ReportPane thread={reported} />
+  {:else}
   <div class="list">
     {#each live.folders as f (f.name)}{@render folder(f.name, f.items)}{/each}
     {#each live.root as t (t.id)}{@render row(t, 0)}{/each}
@@ -172,6 +178,7 @@
     {/if}
     {#if archivedList.length}{@render folder("Archived", archivedList)}{/if}
   </div>
+  {/if}
 
   <div class="bottom">
     <button class="project" title={project ?? "Choose a project"} onclick={(e) => popAt("project", e, true)}>

@@ -87,3 +87,17 @@ test("the item picker: Now first, then started, open, done; a name to start with
   assert.equal(p.shortNameError("one two three four five"), "At most 4 words and 40 characters");
   assert.equal(p.shortNameError("Map data"), "");
 });
+
+test("the map is the project's page: showing it keeps the tabs, opening a thread leaves it", () => {
+  const v = p.emptyView();
+  p.openIn(v, 3);
+  p.showMapIn(v);
+  assert.equal(v.map, true);
+  assert.deepEqual([v.tabs, v.selected], [[3], 3], "the tabs stay as they were");
+  p.openIn(v, 4);
+  assert.equal(v.map, false);
+  p.showMapIn(v);
+  const kept = p.switchRoot({}, "a", v, "b");
+  assert.equal(kept.map, undefined, "another project opens as it was left");
+  assert.equal(p.switchRoot({ a: v }, "b", kept, "a").map, true);
+});

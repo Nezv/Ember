@@ -13,6 +13,8 @@ export const ember = $state({
   dataDir: "",
   home: "",
   pickSaved: {} as Record<number, boolean>,
+  /** The thread whose final report the left pane shows (from the map). */
+  report: null as number | null,
   /** The new-thread picker, while it is open. */
   picking: null as { account: string; dir: string; items: PlanItem[] } | null,
 });
@@ -118,6 +120,7 @@ export function fixSelection() {
     app.view = rules.switchRoot(app.views, app.root, $state.snapshot(app.view), key);
     app.renaming = null;
     app.query = "";
+    ember.report = null;
   }
   app.root = key;
   // Not while saved threads wait to be brought back: their tabs come back with them.
@@ -130,6 +133,12 @@ export function openThread(id: number) {
   const t = app.threads.find((t) => t.id === id);
   if (t && rules.norm(t.project) !== rules.norm(root())) return;
   rules.openIn(app.view, id);
+  keepViews();
+}
+
+/** Shows the current project's map in the middle. */
+export function showMap() {
+  rules.showMapIn(app.view);
   keepViews();
 }
 

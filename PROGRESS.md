@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** nothing started (S003 done on branch thread-items, to be merged); Ember's checks wait on Nez (VERIFY.md).
+**Now:** nothing started (S004 done on branch project-map, to be merged); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -39,9 +39,10 @@ Every thread belongs to an item of its project; each project is its own world; t
 - [x] 2.1.1.4 · The project switcher changes the root, the list, tabs and history; a thread shows only in its own project
 - [x] 2.1.1.5 · The switcher shows which projects have working threads, and one waiting for Nez
 
-### [ ] 2.1.2 · The project map
-> id: S004 | needs: S003 | size: L | tags: #ember | test: npm test in Shell | see: library/reference/ref_project_map.png, ../Shell/.probe/shot/map.png
-- [ ] 2.1.2.1 · The project in the middle as a diagram from PROGRESS.md (`ws progress --json`), cached by the file's time
-- [ ] 2.1.2.2 · Areas as boxes around the project, done/started/open bars, `needs` lines with short labels; same input, same picture
-- [ ] 2.1.2.3 · Click an area: its items and their threads; click a thread: its final report in the left pane
-- [ ] 2.1.2.4 · Opens in well under 100 ms after the data is cached; light and dark; Esc collapses
+### [x] 2.1.2 · The project map
+> id: S004 | needs: S003 | size: L | tags: #ember | test: npm test in Shell | see: library/reference/ref_project_map.png, ../Shell/.probe/shot/map.png, ../Shell/.probe/shot/map-area.png, ../Shell/.probe/shot/map-report.png
+- [x] 2.1.2.1 · The project in the middle as a diagram from PROGRESS.md (`ws progress --json`), cached by the file's time
+- [x] 2.1.2.2 · Areas as boxes around the project, done/started/open bars, `needs` lines with short labels; same input, same picture
+- [x] 2.1.2.3 · Click an area: its items and their threads; click a thread: its final report in the left pane
+- [x] 2.1.2.4 · Opens in well under 100 ms after the data is cached; light and dark; Esc collapses
+- Measured in headless Edge with Make Alive's plan and the real thread list: 3 to 18 ms to open again, 22 ms the first time, 16 to 24 ms to open an area; the layout alone 0.1 ms. The core reads the plan in about 70 ms, then 0.2 ms from its cache.

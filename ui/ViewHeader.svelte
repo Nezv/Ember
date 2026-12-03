@@ -3,7 +3,7 @@
   // account), and on the right renaming and the thread's menu.
   import Icon from "@shell/Icon.svelte";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, go, projectName, showError } from "./store.svelte";
+  import { accountLabel, app, go, projectName, root, showError } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { thread }: { thread: ThreadInfo | undefined } = $props();
@@ -62,7 +62,7 @@
       }}><Icon name="dots" size={16} /></button
     >
   {:else}
-    <span class="crumbs"></span>
+    <span class="crumbs"><span class="folder">{projectName(root())}</span><span class="sep">/</span><span class="name">Map</span></span>
   {/if}
 </div>
 

@@ -80,6 +80,8 @@ export interface View {
   forward: number[];
   /** Never shown with threads: it opens the newest one. */
   fresh: boolean;
+  /** The project's map is shown instead of the selected thread. */
+  map?: boolean;
 }
 
 export function emptyView(): View {
@@ -105,6 +107,13 @@ export function openIn(view: View, id: number) {
   }
   view.selected = id;
   view.fresh = false;
+  view.map = false;
+}
+
+/** Shows the project's map; the tabs stay as they are. */
+export function showMapIn(view: View) {
+  view.map = true;
+  view.fresh = false;
 }
 
 export function closeIn(view: View, id: number) {
@@ -123,6 +132,7 @@ export function goIn(view: View, dir: "back" | "forward", exists: (id: number) =
     if (view.selected !== null) to.push(view.selected);
     if (!view.tabs.includes(id)) view.tabs.push(id);
     view.selected = id;
+    view.map = false;
     break;
   }
 }

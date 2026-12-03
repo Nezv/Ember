@@ -130,6 +130,8 @@ impl Module for Ember {
             }
             // The plan's items, for the new-thread picker.
             "plan_items" => serde_json::to_value(core.plan_items(a["dir"].as_str().unwrap_or_default()).map_err(err)?).map_err(err),
+            // The project map: the plan as `ws progress --json` reads it, kept until the file changes.
+            "plan_map" => serde_json::to_value(&*core.plan_map(a["dir"].as_str().unwrap_or_default())).map_err(err),
             "stop_thread" => {
                 core.stop(id_of(a)?);
                 done
@@ -275,6 +277,46 @@ mod tests {
         assert_eq!(core.list(), before);
         assert_eq!(*told.lock().unwrap(), 1);
         assert!(ember.init()["home"].as_str().is_some_and(|h| !h.is_empty()));
+    }
+
+    #[test]
+    fn map_the_window_gets_the_plan_or_its_message() {
+        let (core, _s, d) = threads::testing::core();
+        let a = d.path().join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("PROGRESS.md"), "**Now:** S001
+").unwrap();
+        let ember = Ember::new(core.clone());
+        core.set_map_runner(Arc::new(|_: &std::path::Path| Ok("[{\"num\":\"1\",\"areas\":[]}]".to_string())));
+        let m = ember.call("plan_map", json!({ "dir": a.to_string_lossy() })).unwrap();
+        assert_eq!((m["name"].as_str(), m["now"].as_str(), m["phases"][0]["num"].as_str()), (Some("A"), Some("S001"), Some("1")));
+        assert!(m["error"].is_null() && m["stamp"].as_u64().unwrap() > 0);
+        let none = d.path().join("B");
+        std::fs::create_dir_all(&none).unwrap();
+        let m = ember.call("plan_map", json!({ "dir": none.to_string_lossy() })).unwrap();
+        assert!(m["error"].as_str().unwrap().contains("no plan yet"));
+    }
+
+    /// This PC's saved thread list, sorted and dressed as the window would get it, read from a
+    /// copy (`MAP_THREADS_OUT` writes it as JSON; for the map's screenshots). Not run by default.
+    #[test]
+    #[ignore]
+    fn real_threads_for_the_map() {
+        let app = std::path::PathBuf::from(std::env::var("APPDATA").unwrap()).join("Tandem");
+        let d = tempfile::tempdir().unwrap();
+        for f in ["threads.json", "settings.json"] {
+            std::fs::copy(app.join(f), d.path().join(f)).unwrap();
+        }
+        let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(threads::testing::FakeSpawner::default())));
+        let inheritance = std::fs::read_to_string(crate::accounts::home().join("Desktop/GitHub/Shell/data/inheritance.json")).unwrap();
+        let ember = Ember::new(core.clone()).inherit(&inheritance).unwrap();
+        let list = ember.init()["saved"].clone();
+        for t in list.as_array().unwrap() {
+            println!("#{} {} | {} | {}", t["number"], t["title"], t["item"], t["project"]);
+        }
+        if let Some(out) = std::env::var_os("MAP_THREADS_OUT") {
+            std::fs::write(out, serde_json::to_string(&list).unwrap()).unwrap();
+        }
     }
 
     #[test]

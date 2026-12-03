@@ -74,3 +74,21 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
   - see: core/src/items.rs
   - make: cargo test --manifest-path C:\Users\Nez\Desktop\GitHub\Ember\core\Cargo.toml --target-dir C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target real_threads -- --ignored --nocapture
 
+## The project map
+
+- [ ] **map-overview** · The project map (S004) — with no thread open, or on the Map tab (first in the tab strip), the middle shows the project: its name and the Now line in the middle, its areas around it in colour, each with its number, done/total and a thin done/started/open bar; lines between areas say which items one needs from the other. It reads like the reference picture, in light and dark.
+  - see: ../Shell/.probe/shot/map.png, ../Shell/.probe/shot/map-dark.png
+  - ref: library/reference/ref_project_map.png
+  - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/map.png light ember .probe/shot/map/map.js
+  - src: ui/map.ts, ui/MapView.svelte
+- [ ] **map-area** · An area opened (S004) — clicking an area shows its items (id, name, a status square) with the threads that worked under each (`#5 S007 Building lots and specs`); lines show which item needs which; Unsorted has its own box. Esc goes back to the whole map.
+  - see: ../Shell/.probe/shot/map-area.png
+  - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/map-area.png light ember .probe/shot/map/map-area.js
+  - src: ui/map.ts, ui/MapView.svelte
+- [ ] **map-report** · A thread's final report (S004) — clicking a thread on the map shows its last report in the left pane (status, time, the text as Markdown), with "Open the chat"; × gives the thread list back.
+  - see: ../Shell/.probe/shot/map-report.png
+  - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/map-report.png light ember .probe/shot/map/map-report.js
+  - src: ui/ReportPane.svelte
+- [ ] **map-live** · The map in the app (S004) — in the installed Shell, the map opens at once, follows the project switcher, and redraws within a few seconds of PROGRESS.md being saved; a broken PROGRESS.md shows the parser's message, never a blank page.
+  - see: ../Shell/.probe/shot/map.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"

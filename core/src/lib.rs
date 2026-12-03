@@ -9,6 +9,7 @@ pub mod chat;
 pub mod hooks;
 pub mod inherit;
 pub mod items;
+pub mod map;
 pub mod mcp;
 mod module;
 pub mod persist;

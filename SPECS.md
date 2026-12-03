@@ -14,8 +14,11 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
   - note (agent): Shell's SPECS rename Bench to Shell ("About the name, it's Shell everywhere", chat 2026-12-03).
 - **D8** · 2026-12-03 · About the threads: "...list all threads that worked under it, their names should be short, contain the S### tag... check the instructions sent during thread creation and sort, it should always belong somewhere and have a short name." · chat 2026-12-03
 - **D9** · 2026-12-03 · "Project goes in the middle, project changes under the bottom left button, it also changes root, and swaps sessions accordingly, a project will never touch another one and the Projects button should show what projects have active sessions." · chat 2026-12-03
+- **D10** · 2026-12-03 · "Can we have a feature in Ember that opens the project like this? The diagram would go where the chat stays. It should be fast and be generated from PROGRESS.md, which I expect to be deterministically structured. Clicking the boxes shall expand it and list all threads that worked under it; their names should be short, contain the S### tag and open their final report in the left panel on click." (the picture: R1) · chat 2026-12-03
 
 ## References
+
+- **R1** · `library/reference/ref_project_map.png` · the project map's look: a central box with the system, coloured boxes around it, orthogonal connector lines with short labels (D10)
 
 ## Questions for Nez
 

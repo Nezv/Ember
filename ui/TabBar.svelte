@@ -3,7 +3,7 @@
   // thread, the list of tabs and the right pane's button. Empty space drags the window; a
   // double click there maximises it.
   import Icon from "@shell/Icon.svelte";
-  import { app, shell, closeTab, newThread, openThread, toggle } from "./store.svelte";
+  import { app, shell, closeTab, newThread, openThread, showMap, toggle } from "./store.svelte";
   import WindowControls from "@shell/WindowControls.svelte";
 
   let tabs = $derived(app.view.tabs.map((id) => app.threads.find((t) => t.id === id)).filter((t) => t !== undefined));
@@ -14,10 +14,21 @@
 
 <div class="strip" data-tauri-drag-region>
   <div class="tabs" data-tauri-drag-region>
+    <button
+      class="tab map"
+      class:active={app.view.map || app.view.selected === null}
+      role="tab"
+      aria-selected={app.view.map || app.view.selected === null}
+      title="The project's map"
+      onclick={showMap}
+      ><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"
+        ><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" /></svg
+      ><span class="name">Map</span></button
+    >
     {#each tabs as t (t.id)}
       <div
         class="tab"
-        class:active={app.view.selected === t.id}
+        class:active={!app.view.map && app.view.selected === t.id}
         role="tab"
         tabindex="0"
         aria-selected={app.view.selected === t.id}
@@ -154,6 +165,21 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* The Map tab: always first, never closed. */
+  .tab.map {
+    flex: none;
+    min-width: 0;
+    padding: 0 12px;
+    border: none;
+    background: none;
+    font: inherit;
+  }
+  .tab.map.active {
+    background: var(--paper);
+  }
+  .tab.map svg {
+    position: relative;
   }
   .x {
     position: relative;
