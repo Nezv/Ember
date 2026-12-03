@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** nothing started (S004 done on branch project-map, to be merged); Ember's checks wait on Nez (VERIFY.md).
+**Now:** nothing started (S005 done on branch thread-names in Ember and Shell, to be merged); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -47,7 +47,7 @@ Every thread belongs to an item of its project; each project is its own world; t
 - [x] 2.1.2.4 · Opens in well under 100 ms after the data is cached; light and dark; Esc collapses
 - Measured in headless Edge with Make Alive's plan and the real thread list: 3 to 18 ms to open again, 22 ms the first time, 16 to 24 ms to open an area; the layout alone 0.1 ms. The core reads the plan in about 70 ms, then 0.2 ms from its cache.
 
-### [ ] 2.1.3 · Names for the unnamed threads
+### [x] 2.1.3 · Names for the unnamed threads
 > id: S005 | needs: S003 | size: S | tags: #ember | test: npm test in Shell
-- [ ] 2.1.3.1 · Every thread titled "New thread" (and #20's clumsy name) gets a short name from what it did, written by hand into Shell's inheritance list
-- [ ] 2.1.3.2 · The list can give a thread its name; applied once at the first start, like its item
+- [x] 2.1.3.1 · Every thread titled "New thread" (and #20's clumsy name) gets a short name from what it did, written by hand into Shell's inheritance list
+- [x] 2.1.3.2 · The list can give a thread its name; applied once at the first start, like its item

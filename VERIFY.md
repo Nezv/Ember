@@ -74,6 +74,10 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
   - see: core/src/items.rs
   - make: cargo test --manifest-path C:\Users\Nez\Desktop\GitHub\Ember\core\Cargo.toml --target-dir C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target real_threads -- --ignored --nocapture
 
+- [ ] **threads-named** · Names for the unnamed threads (S005) — after installing, Make Alive shows "Chat redesign and models" (#10), "S009 Finish building models" (#11), "Plan generated street" (#13), "Empty thread" (#14) and "Obsidian-style layout" (#16), and Shell shows "Bench icon and name" (#20); none is "New thread". #10 and #16 were Tandem's work run in Make Alive's folder, so they stay under Make Alive.
+  - see: ../Shell/data/inheritance.json (in the app: the sidebar)
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+
 ## The project map
 
 - [ ] **map-overview** · The project map (S004) — with no thread open, or on the Map tab (first in the tab strip), the middle shows the project: its name and the Now line in the middle, its areas around it in colour, each with its number, done/total and a thin done/started/open bar; lines between areas say which items one needs from the other. It reads like the reference picture, in light and dark.
