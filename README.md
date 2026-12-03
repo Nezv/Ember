@@ -8,6 +8,8 @@ Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell
 
 ## What you see
 
+- **Items**: every thread belongs to an item of its project's PROGRESS.md and is titled `S023 Short name`. New thread (+ or Ctrl+N) asks for the item (the Now and started ones on top) and a short name. Threads from before are sorted once from their title or first prompt; the rest sit under **Unsorted**.
+- **Projects are separate**: the project switcher at the bottom left changes the thread list, the tabs, the selection, back/forward and where new threads start; each project comes back as you left it. It shows each project's working threads and those waiting for you; closed, the total for the others. Switching never touches a thread.
 - **Left pane**: the current project's threads, one line each: a status square with its word under it, the name, the account. Worktree threads sit in a folder per worktree; archived ones in **Archived**. Tools on top: new thread, the account new threads start on, which accounts to show, fold all; a search tab. At the bottom the **project switcher** (like Obsidian's vault switcher: new threads start in that folder; "Open another folder…" adds one) and settings.
 - **Tabs**: each open thread is a tab; + starts a thread; Ctrl+W closes a tab, Ctrl+Tab moves between them.
 - **Page header**: back and forward, project / thread name and account, rename (or double-click the name), ⋮ for the thread's menu: rename, stop the turn, end, resume, move to the other account, copy the session id, **archive** (ends the session, keeps the conversation) or take out of the archive, close.
@@ -28,7 +30,7 @@ Each thread is launched with:
 - `--mcp-config <mcp.json>`: Ember's own MCP server at `http://127.0.0.1:<port>/mcp` with the thread's bearer token, which decides its tools;
 - `--append-system-prompt-file`: `prompts/worker.md`.
 
-**The front door**: at startup Ember writes `%APPDATA%\Tandem\external.json` (`port`, `key`, `url`; the port and key are kept between runs). That key, as a bearer token on `POST /mcp`, may only call: `list_threads`, `spawn_thread(task, account, title?, cwd?)`, `send_to_thread(thread_id, message)` (one user message), `get_thread_result(thread_id)` (the report and the last assistant message) and `read_thread_output(thread_id, lines?)` (the conversation as text). Nothing else: no stop, move or report.
+**The front door**: at startup Ember writes `%APPDATA%\Tandem\external.json` (`port`, `key`, `url`; the port and key are kept between runs). That key, as a bearer token on `POST /mcp`, may only call: `list_threads`, `spawn_thread(task, account, item?, title?, cwd?)` (a folder with a plan needs an `item` of it), `send_to_thread(thread_id, message)` (one user message), `get_thread_result(thread_id)` (the report and the last assistant message) and `read_thread_output(thread_id, lines?)` (the conversation as text). Nothing else: no stop, move or report.
 
 **Worker tool**: `report_result(status: done | blocked | failed, summary, details?)`.
 
@@ -63,6 +65,6 @@ Each thread is launched with:
 Ember is built with Shell (`..\Shell`, `npm run tauri dev` or `npm run tauri build` there). Here:
 
 ```powershell
-npm test         # Ember's core: registry, hooks, MCP server, inheritance, the module's commands
+npm test         # Ember's core (registry, hooks, MCP server, items, inheritance, commands) and the project rules
 npm run check    # the views' types (through Shell)
 ```

@@ -5,7 +5,8 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "@shell/Icon.svelte";
   import { api, settings, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, baseName, keep, listed, newOn, newThread, openThread, folderOf, projectOf, projects, showError, tree } from "./store.svelte";
+  import * as rules from "./projects";
+  import { accountLabel, app, baseName, fixSelection, keep, listed, newOn, newThread, openThread, projectName, projects, root, showError, tree } from "./store.svelte";
   import { shell, flipTheme } from "@shell/shell.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
@@ -16,7 +17,8 @@
   let archived = $derived(tree(all.filter((t) => t.archived)));
   let archivedList = $derived([...archived.root, ...archived.folders.flatMap((f) => f.items)]);
   let project = $derived(settings()?.projectDir ?? null);
-  let projectName = $derived(project ? (projectOf(project)?.name ?? baseName(project)) : null);
+  let name = $derived(project ? projectName(project) : null);
+  let away = $derived(rules.elsewhere(app.threads, root()));
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
   let pop = $state<{ kind: "account" | "filter" | "project"; x: number; y: number } | null>(null);
@@ -74,11 +76,13 @@
 
   async function switchProject(dir: string) {
     pop = null;
-    if (dir === project) return;
+    if (project && rules.norm(dir) === rules.norm(project)) return;
     try {
-      await api.setProject(dir);
+      // The view moves first, so the list the core sends back lands in the new project.
       const s = settings();
       if (s) s.projectDir = dir;
+      fixSelection();
+      await api.setProject(dir);
     } catch (e) {
       showError(e);
     }
@@ -89,29 +93,30 @@
     const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Open a project folder" });
     const s = settings();
     if (typeof dir !== "string" || !s) return;
-    if (!projects().some((p) => p.path.toLowerCase() === dir.toLowerCase())) {
+    if (!(s.projects ?? []).some((p) => rules.norm(p.path) === rules.norm(dir))) {
       s.projects = [...(s.projects ?? []), { name: baseName(dir), path: dir }];
       await api.saveSettings($state.snapshot(s)).catch(showError);
     }
     await switchProject(dir);
   }
 
-  /** How many of a project's threads wait for you. */
-  function waiting(path: string): number {
-    return app.threads.filter((t) => !t.archived && ["attention", "blocked", "limited"].includes(t.status) && projectOf(folderOf(t))?.path === path).length;
-  }
 </script>
+
+{#snippet marks(c: rules.Counts)}
+  {#if c.working}<span class="busy" title="{c.working} working"><span class="sq running"></span>{c.working}</span>{/if}
+  {#if c.waiting}<span class="wait" title="{c.waiting} waiting for you">{c.waiting}</span>{/if}
+{/snippet}
 
 <svelte:window onclick={() => (pop = null)} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
 
 {#snippet row(t: ThreadInfo, depth: number)}
   <div
     class="row"
-    class:active={app.selected === t.id}
+    class:active={app.view.selected === t.id}
     style:padding-left="{depth ? 2 : 4}px"
     role="tab"
     tabindex="0"
-    aria-selected={app.selected === t.id}
+    aria-selected={app.view.selected === t.id}
     title="Thread #{t.number} · {t.title}"
     onclick={() => openThread(t.id)}
     onkeydown={(e) => e.key === "Enter" && openThread(t.id)}
@@ -171,8 +176,13 @@
   <div class="bottom">
     <button class="project" title={project ?? "Choose a project"} onclick={(e) => popAt("project", e, true)}>
       <Icon name="updown" size={15} />
-      <span>{projectName ?? "Choose a project"}</span>
+      <span>{name ?? "Choose a project"}</span>
     </button>
+    {#if away.working || away.waiting}
+      <button class="away" title="In the other projects: {away.working} working, {away.waiting} waiting for you" onclick={(e) => popAt("project", e, true)}>
+        {@render marks(away)}
+      </button>
+    {/if}
     <span class="grow"></span>
     <button class="tool" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={17} /></button>
     <button class="tool" title="Settings" onclick={() => (shell.showSettings = true)}><Icon name="gear" size={17} /></button>
@@ -206,14 +216,15 @@
 {:else if pop?.kind === "project"}
   <div class="menu up" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
     <div class="label">Projects</div>
-    {#each projects() as p (p.path)}
-      {@const n = waiting(p.path)}
-      <button title={p.path} onclick={() => switchProject(p.path)}>
-        <span class="check">{#if p.path === project}<Icon name="check" size={14} />{/if}</span>
-        <span class="grow">{p.name}</span>
-        {#if n}<span class="wait" title="{n} waiting for you">{n}</span>{/if}
-      </button>
-    {/each}
+    <div class="projects">
+      {#each projects() as p (p.path)}
+        <button title={p.path} onclick={() => switchProject(p.path)}>
+          <span class="check">{#if rules.norm(p.path) === rules.norm(root())}<Icon name="check" size={14} />{/if}</span>
+          <span class="grow">{p.name}</span>
+          {@render marks(rules.counts(app.threads, p.path))}
+        </button>
+      {/each}
+    </div>
     <hr />
     <button onclick={addProject}><span class="check"></span>Open another folder…</button>
   </div>
@@ -391,6 +402,32 @@
   }
   .menu.up {
     transform: translateY(-100%);
+    min-width: 230px;
+  }
+  .projects {
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  .away {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    border: none;
+    background: none;
+    padding: 3px 4px;
+    border-radius: 6px;
+    cursor: default;
+  }
+  .away:hover {
+    background: var(--sunken);
+  }
+  .busy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--ink-2);
   }
   .wait {
     background: var(--warning);

@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod chat;
 pub mod hooks;
 pub mod inherit;
+pub mod items;
 pub mod mcp;
 mod module;
 pub mod persist;

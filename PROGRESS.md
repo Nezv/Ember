@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** nothing started; Ember's checks wait on Nez (VERIFY.md).
+**Now:** nothing started (S003 done on branch thread-items, to be merged); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -31,13 +31,13 @@ Every thread belongs to an item of its project; each project is its own world; t
 ## 2.1 · Threads and projects
 > tags: #ember
 
-### [ ] 2.1.1 · Every thread belongs to an item; projects apart
-> id: S003 | needs: S002 | size: L | tags: #ember | test: npm test in Shell; Workstation's unit tests | see: ../Shell/.probe/shot/projects.png
-- [ ] 2.1.1.1 · A thread has an item (S### of its project) and a short title `S### Short name`; tandem.py and the front door require it
-- [ ] 2.1.1.2 · New thread from the window picks the item and a short name
-- [ ] 2.1.1.3 · Existing threads sorted once, deterministically, by S### in title or first prompt, else Unsorted; old titles kept
-- [ ] 2.1.1.4 · The project switcher changes the root, the list, tabs and history; a thread shows only in its own project
-- [ ] 2.1.1.5 · The switcher shows which projects have working threads, and one waiting for Nez
+### [x] 2.1.1 · Every thread belongs to an item; projects apart
+> id: S003 | needs: S002 | size: L | tags: #ember | test: npm test in Shell; Workstation's unit tests | see: ../Shell/.probe/shot/projects.png, ../Shell/.probe/shot/new-thread.png
+- [x] 2.1.1.1 · A thread has an item (S### of its project) and a short title `S### Short name`; tandem.py and the front door require it
+- [x] 2.1.1.2 · New thread from the window picks the item and a short name
+- [x] 2.1.1.3 · Existing threads sorted once, deterministically, by S### in title or first prompt, else Unsorted; old titles kept
+- [x] 2.1.1.4 · The project switcher changes the root, the list, tabs and history; a thread shows only in its own project
+- [x] 2.1.1.5 · The switcher shows which projects have working threads, and one waiting for Nez
 
 ### [ ] 2.1.2 · The project map
 > id: S004 | needs: S003 | size: L | tags: #ember | test: npm test in Shell | see: library/reference/ref_project_map.png, ../Shell/.probe/shot/map.png

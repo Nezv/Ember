@@ -2,13 +2,23 @@
   // Ember's page: the tabs, the page header and the open thread's chat (or the empty page).
   import BurstIcon from "./BurstIcon.svelte";
   import ChatView from "./ChatView.svelte";
-  import { app, newThread } from "./store.svelte";
+  import { untrack } from "svelte";
+  import { settings } from "./ipc";
+  import NewThreadDialog from "./NewThreadDialog.svelte";
+  import { app, ember, fixSelection, newThread } from "./store.svelte";
   import TabBar from "./TabBar.svelte";
   import ViewHeader from "./ViewHeader.svelte";
 
-  let current = $derived(app.threads.find((t) => t.id === app.selected));
+  let current = $derived(app.threads.find((t) => t.id === app.view.selected));
+
+  // The project can change anywhere the settings can: the view follows it.
+  $effect(() => {
+    settings()?.projectDir;
+    untrack(fixSelection);
+  });
 </script>
 
+{#if ember.picking}<NewThreadDialog />{/if}
 <TabBar />
 <ViewHeader thread={current} />
 {#if current}

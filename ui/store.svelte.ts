@@ -1,26 +1,36 @@
 // Ember's state: threads from the core, plus what the person chose (kept in localStorage).
 // The shell's part (settings, panes, theme, the error toast) is in shell/shell.svelte.ts.
 import type { Chat } from "./chat.svelte";
-import { api, settings, type Project, type ThreadInfo } from "./ipc";
+import { api, settings, type PlanItem, type Project, type ThreadInfo } from "./ipc";
+import * as rules from "./projects";
 import { shell, keep, saved, showError, toggle } from "@shell/shell.svelte";
 
 export { shell, keep, showError, toggle };
 
 /** What init brought and the resume dialog's ticks. */
-export const ember = $state({ port: 0, dataDir: "", pickSaved: {} as Record<number, boolean> });
+export const ember = $state({
+  port: 0,
+  dataDir: "",
+  home: "",
+  pickSaved: {} as Record<number, boolean>,
+  /** The new-thread picker, while it is open. */
+  picking: null as { account: string; dir: string; items: PlanItem[] } | null,
+});
 
 export const app = $state({
   ready: false,
   threads: [] as ThreadInfo[],
   saved: [] as ThreadInfo[],
-  /** The thread the chat shows. */
-  selected: null as number | null,
   /** Which threads the list shows: every account's, or one account's. */
   filter: saved<string>("filter", "all"),
   /** The account "New thread" starts on. */
   newOn: saved<string>("newOn", ""),
-  /** The threads open as tabs, in order. */
-  tabs: saved<number[]>("tabs", []),
+  /** The current project's tabs, selected thread and history; the other projects' wait in
+   * `views`, as each was left. */
+  view: rules.emptyView(),
+  /** The project `view` belongs to (its folder, normalised); null before the first look. */
+  root: null as string | null,
+  views: saved<Record<string, rules.View>>("views", {}),
   /** The left pane's search, and the folders folded in its tree. */
   query: "",
   /** The thread whose name is being edited (in the page's header). */
@@ -53,10 +63,20 @@ export function accountLabel(id: string): string {
   return settings()?.accounts.find((a) => a.id === id)?.label ?? id;
 }
 
-/** The list's threads (the account filter and the search), newest first. */
+/** The current project's folder: where new threads start, and whose threads show. */
+export function root(): string {
+  return settings()?.projectDir || ember.home;
+}
+
+/** The current project's threads. */
+export function mine(): ThreadInfo[] {
+  return rules.inProject(app.threads, root());
+}
+
+/** The list's threads (the current project's, the account filter and the search), newest first. */
 export function listed(): ThreadInfo[] {
   const q = app.query.trim().toLowerCase();
-  const list = app.threads.filter(
+  const list = mine().filter(
     (t) =>
       (app.filter === "all" || t.account === app.filter) &&
       (!q || t.title.toLowerCase().includes(q) || `#${t.number}` === q || String(t.number) === q),
@@ -64,130 +84,63 @@ export function listed(): ThreadInfo[] {
   return list.sort((a, b) => b.number - a.number);
 }
 
-// --- Projects ------------------------------------------------------------------------------
+export const baseName = rules.baseName;
 
-function norm(p: string): string {
-  return p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
-}
-
-export function baseName(p: string): string {
-  return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
-}
-
-/** The folder a thread belongs to: the project it was assigned to by hand when it ran in an old
- * folder (Tandem's, before the split: Shell's data/inheritance.json), else the folder it ran in. */
-export function folderOf(t: ThreadInfo): string {
-  return t.project ?? t.cwd;
-}
-
-/** The projects the switcher offers: the saved list, the current folder and the projects threads
- * were assigned to, when they aren't in it. */
+/** The projects the switcher offers. */
 export function projects(): Project[] {
-  const list = [...(settings()?.projects ?? [])];
-  const add = (dir: string) => {
-    if (!list.some((p) => norm(p.path) === norm(dir))) list.push({ name: baseName(dir), path: dir });
-  };
-  const dir = settings()?.projectDir;
-  if (dir && !list.some((p) => norm(p.path) === norm(dir))) list.unshift({ name: baseName(dir), path: dir });
-  for (const t of app.threads) if (t.project) add(t.project);
-  return list;
+  return rules.projectList(settings()?.projects ?? [], settings()?.projectDir ?? null, app.threads);
 }
 
-/** The project a folder is in (the longest match), or none. */
-export function projectOf(cwd: string): Project | undefined {
-  const c = norm(cwd);
-  let best: Project | undefined;
-  for (const p of projects()) {
-    const n = norm(p.path);
-    if ((c === n || c.startsWith(n + "\\")) && (!best || n.length > norm(best.path).length)) best = p;
-  }
-  return best;
+export function projectName(dir: string): string {
+  return projects().find((p) => rules.norm(p.path) === rules.norm(dir))?.name ?? baseName(dir);
 }
 
-/** The current project's threads, in the tree's groups: worktrees as folders, the rest at the root.
- * Threads in no known project are listed under "Other folders" in every project. */
-export function tree(list: ThreadInfo[]): { root: ThreadInfo[]; folders: { name: string; items: ThreadInfo[] }[] } {
-  const dir = settings()?.projectDir;
-  const root: ThreadInfo[] = [];
-  const groups = new Map<string, ThreadInfo[]>();
-  const add = (name: string, t: ThreadInfo) => (groups.get(name) ?? groups.set(name, []).get(name)!).push(t);
-  for (const t of list) {
-    const folder = folderOf(t);
-    const p = projectOf(folder);
-    if (!dir || (p && norm(p.path) === norm(dir))) {
-      const segs = dir ? folder.slice(dir.length).split(/[\\/]/).filter(Boolean) : [];
-      if (segs[0]?.toLowerCase() === ".worktrees" && segs[1]) add(segs[1], t);
-      else root.push(t);
-    } else if (!p) add("Other folders", t);
-  }
-  return { root, folders: [...groups].map(([name, items]) => ({ name, items })) };
+export function tree(list: ThreadInfo[]) {
+  return rules.tree(list, root());
 }
 
 // --- Tabs ----------------------------------------------------------------------------------
 
-const history = { back: [] as number[], forward: [] as number[] };
-export const nav = $state({ back: 0, forward: 0 });
-
-function remember(from: number | null) {
-  if (from !== null) history.back.push(from);
-  history.forward = [];
-  nav.back = history.back.length;
-  nav.forward = 0;
+function keepViews() {
+  if (app.root !== null) keep("views", { ...app.views, [app.root]: app.view });
 }
 
-/** Shows a thread in its tab, opening one after the current tab when it has none. */
-export function openThread(id: number) {
-  if (!app.tabs.includes(id)) {
-    const at = app.selected === null ? -1 : app.tabs.indexOf(app.selected);
-    app.tabs.splice(at < 0 ? app.tabs.length : at + 1, 0, id);
-    keep("tabs", app.tabs);
+/** Keeps the view on the current project (putting the last one's away) and on threads it has. */
+export function fixSelection() {
+  if (!app.ready) return;
+  const key = rules.norm(root());
+  if (app.root === null) {
+    // The one list of tabs kept before projects were apart.
+    const old = saved<number[]>("tabs", []);
+    if (!Object.keys(app.views).length && old.length && app.threads.length) app.views = rules.viewsFromTabs(old, app.threads);
+    app.view = { ...rules.emptyView(), ...app.views[key] };
+  } else if (app.root !== key) {
+    app.view = rules.switchRoot(app.views, app.root, $state.snapshot(app.view), key);
+    app.renaming = null;
+    app.query = "";
   }
-  if (app.selected !== id) remember(app.selected);
-  app.selected = id;
+  app.root = key;
+  // Not while saved threads wait to be brought back: their tabs come back with them.
+  rules.fixView(app.view, mine(), app.saved.length > 0);
+  keepViews();
+}
+
+/** Shows one of the current project's threads in its tab. */
+export function openThread(id: number) {
+  const t = app.threads.find((t) => t.id === id);
+  if (t && rules.norm(t.project) !== rules.norm(root())) return;
+  rules.openIn(app.view, id);
+  keepViews();
 }
 
 export function closeTab(id: number) {
-  const i = app.tabs.indexOf(id);
-  if (i < 0) return;
-  app.tabs.splice(i, 1);
-  keep("tabs", app.tabs);
-  if (app.selected === id) app.selected = app.tabs[Math.min(i, app.tabs.length - 1)] ?? null;
+  rules.closeIn(app.view, id);
+  keepViews();
 }
 
 export function go(dir: "back" | "forward") {
-  const from = dir === "back" ? history.back : history.forward;
-  const to = dir === "back" ? history.forward : history.back;
-  while (from.length) {
-    const id = from.pop()!;
-    if (!app.threads.some((t) => t.id === id)) continue;
-    if (app.selected !== null) to.push(app.selected);
-    if (!app.tabs.includes(id)) {
-      app.tabs.push(id);
-      keep("tabs", app.tabs);
-    }
-    app.selected = id;
-    break;
-  }
-  nav.back = history.back.length;
-  nav.forward = history.forward.length;
-}
-
-/** Keeps tabs and the selection on threads that exist (a tab of the newest by default). */
-export function fixSelection() {
-  const ids = new Set(app.threads.map((t) => t.id));
-  // Not while saved threads wait to be brought back: their tabs come back with them.
-  if (app.ready && !app.saved.length && app.tabs.some((id) => !ids.has(id))) {
-    app.tabs = app.tabs.filter((id) => ids.has(id));
-    keep("tabs", app.tabs);
-  }
-  if (app.selected !== null && ids.has(app.selected)) {
-    if (!app.tabs.includes(app.selected)) openThread(app.selected);
-    return;
-  }
-  const open = app.tabs.find((id) => ids.has(id));
-  const first = open ?? [...app.threads].filter((t) => !t.archived).sort((a, b) => b.number - a.number)[0]?.id;
-  app.selected = null;
-  if (first !== undefined) openThread(first);
+  rules.goIn(app.view, dir, (id) => app.threads.some((t) => t.id === id));
+  keepViews();
 }
 
 export function elapsed(ms: number): string {
@@ -218,11 +171,20 @@ export function newOn(): string {
   return accounts.some((a) => a.id === app.newOn) ? app.newOn : (accounts[0]?.id ?? "");
 }
 
-/** Starts a thread in the current project and opens it in a tab. */
+/** A new thread in the current project: asks which item it works under and a short name; a
+ * folder with no plan gets one at once. */
 export async function newThread(account = newOn()) {
   try {
-    openThread(await api.newThread(account, settings()?.projectDir ?? null));
+    const dir = root();
+    const items = await api.planItems(dir);
+    if (items.length) ember.picking = { account, dir, items };
+    else await startThread(account, dir);
   } catch (e) {
     showError(e);
   }
+}
+
+/** Starts it and opens it in a tab. */
+export async function startThread(account: string, dir: string, item: string | null = null, name: string | null = null) {
+  openThread(await api.newThread(account, dir, item, name));
 }

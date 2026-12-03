@@ -8,7 +8,7 @@
     "./*": "./ui/*"
   },
   "scripts": {
-    "test": "cargo test --manifest-path core/Cargo.toml",
+    "test": "cargo test --manifest-path core/Cargo.toml && node --test test/*.test.ts",
     "check": "npm --prefix ../Shell run check"
   }
 }

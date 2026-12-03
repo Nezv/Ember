@@ -61,3 +61,16 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **usage-smooth** · Smooth with many threads — with several threads working, the chat stays as smooth as before (the pane updates at most every 15 seconds; the first start after installing reads all transcripts once, in the background).
   - see: core/src/usage.rs
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+
+## Items and projects
+
+- [ ] **projects-switcher** · Projects apart (S003) — the button at the bottom left lists the projects with a count of working threads (clay square) and a mark for ones waiting for you; closed, it shows the total for the other projects. Switching changes the thread list, tabs, selection and back/forward, each as that project last had them.
+  - see: ../Shell/.probe/shot/projects.png, ../Shell/.probe/shot/projects-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **new-thread-item** · New thread picks an item (S003) — Ctrl+N or + asks which item of the project's plan the thread works under (the Now and started ones on top) and a short name; a folder with no plan starts a thread at once.
+  - see: ../Shell/.probe/shot/new-thread.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **threads-sorted** · The old threads, sorted (S003) — after installing, each old thread is titled `S### Short name` under its item, or sits in Unsorted; some new names come from the first prompt's heading and may read worse than the old ones (rename them by hand; the old title is kept).
+  - see: core/src/items.rs
+  - make: cargo test --manifest-path C:\Users\Nez\Desktop\GitHub\Ember\core\Cargo.toml --target-dir C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target real_threads -- --ignored --nocapture
+

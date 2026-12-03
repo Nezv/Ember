@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Settings};
 use shell_contract::SettingsFile;
 use crate::hooks::{self, HookEvent};
+use crate::items::{self, Item, PlanReader, WsPlans};
 use crate::persist;
 use crate::usage;
 use crate::chat::{self, EventSinkUi, LaunchSpec, Proc, ProcEvent, Spawner};
@@ -78,6 +79,15 @@ pub struct ThreadInfo {
     #[serde(default)]
     pub parent: Option<u32>,
     pub title: String,
+    /// The item of its project's plan it works under (`S023`); none = Unsorted, or no plan.
+    #[serde(default)]
+    pub item: Option<String>,
+    /// The title it had before it was sorted into an item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_title: Option<String>,
+    /// Sorted already (new threads are born sorted): never worked out again.
+    #[serde(default)]
+    pub sorted: bool,
     pub cwd: String,
     /// The first prompt, kept to start it again when it never got a transcript.
     #[serde(default)]
@@ -115,8 +125,9 @@ pub struct ThreadInfo {
     /// When it was last given a message (ms): a report older than this is not this work's.
     #[serde(default)]
     pub prompt_at: u64,
-    /// The project it belongs to when that isn't the folder it ran in: a thread that ran in an old
-    /// folder (Tandem's) assigned by hand (`inherit.rs`). Worked out again on every list.
+    /// The project it belongs to: the one it was assigned to by hand when it ran in an old folder
+    /// (Tandem's, `inherit.rs`), else the known project its folder is in, else its own folder
+    /// (`items::project_for`). Worked out again on every list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
 }
@@ -213,6 +224,8 @@ pub fn status_json(info: &ThreadInfo, alive: bool, now: u64) -> serde_json::Valu
         "id": info.id,
         "number": info.number,
         "title": info.title,
+        "item": info.item,
+        "project": info.project,
         "account": info.account,
         "state": state_of(info, alive, now),
         "status": info.status,
@@ -299,6 +312,8 @@ pub struct SpawnReq {
     pub origin: Option<String>,
     pub parent: Option<u32>,
     pub title: Option<String>,
+    /// The item of the folder's plan; checked by the caller (`item_title`).
+    pub item: Option<String>,
     pub task: Option<String>,
     pub cwd: Option<String>,
     /// None: the defaults (the last model and effort chosen in the window).
@@ -332,6 +347,8 @@ pub struct Core {
     pub settings_file: Arc<SettingsFile>,
     /// Threads that ran in an old folder, and the project each belongs to now (`inherit.rs`).
     inherited: Mutex<crate::inherit::Inheritance>,
+    /// Reads a project's plan (`ws progress --json`).
+    plans: Mutex<Arc<dyn PlanReader>>,
     reg: Mutex<Registry>,
     /// Threads saved when the app last closed, waiting to be resumed or dropped.
     saved: Mutex<Vec<ThreadInfo>>,
@@ -366,9 +383,10 @@ impl Core {
         settings_file.defaults(&serde_json::Value::Object(Settings::default().own_fields()));
         let saved = persist::load(&data_dir.join("threads.json"));
         let (version, _) = tokio::sync::watch::channel(0u64);
-        Arc::new_cyclic(|me| Core {
+        let core = Arc::new_cyclic(|me| Core {
             settings_file,
             inherited: Mutex::new(Default::default()),
+            plans: Mutex::new(Arc::new(WsPlans::default())),
             reg: Mutex::new(Registry { next_id: 1, next_number: 1, ..Default::default() }),
             saved: Mutex::new(saved),
             version,
@@ -380,7 +398,72 @@ impl Core {
             closing: std::sync::atomic::AtomicBool::new(false),
             usage: Arc::new(usage::Tracker::new(data_dir.join("usage.json"))),
             data_dir,
-        })
+        });
+        core.sort_saved();
+        core
+    }
+
+    pub fn set_plans(&self, reader: Arc<dyn PlanReader>) {
+        *self.plans.lock().unwrap() = reader;
+    }
+
+    /// The items of the plan of the folder's project; empty when it has none.
+    pub fn plan_items(&self, folder: &str) -> anyhow::Result<Vec<Item>> {
+        let reader = self.plans.lock().unwrap().clone();
+        reader.items(folder)
+    }
+
+    /// A new thread's item and title, checked against the plan of the folder it starts in (a
+    /// worktree also counts its project's plan, which may be newer). With a plan, an item is
+    /// required and the title is `S023 Short name` (`name`, else taken from the task).
+    pub fn item_title(&self, folder: &str, item: Option<&str>, name: Option<&str>, task: Option<&str>) -> anyhow::Result<(Option<String>, Option<String>)> {
+        let item = item.map(str::trim).filter(|s| !s.is_empty());
+        let name = name.map(str::trim).filter(|s| !s.is_empty());
+        let base = items::base_folder(folder);
+        let mut plan = self.plan_items(folder)?;
+        if plan.is_empty() && base != folder {
+            plan = self.plan_items(&base)?;
+        }
+        if plan.is_empty() {
+            if let Some(i) = item {
+                anyhow::bail!("{folder} has no plan (PROGRESS.md) with items, so there is no item {i}");
+            }
+            return Ok((None, name.map(String::from)));
+        }
+        let Some(item) = item else {
+            anyhow::bail!("{folder} has a plan: name the item the thread works under (item, e.g. {})", plan[0].id);
+        };
+        if !plan.iter().any(|i| i.id == item) && base != folder {
+            plan = self.plan_items(&base)?;
+        }
+        let Some(found) = plan.iter().find(|i| i.id == item) else {
+            anyhow::bail!("{item} is not an item of the plan in {folder}; add it to PROGRESS.md first");
+        };
+        let name = match name {
+            Some(n) => n.to_string(),
+            None => {
+                let from = task.map(|t| items::heading(t).unwrap_or_else(|| t.lines().find(|l| !l.trim().is_empty()).unwrap_or("")));
+                Some(items::short_name(from.unwrap_or_default())).filter(|n| !n.is_empty()).unwrap_or_else(|| items::short_name(&found.name))
+            }
+        };
+        Ok((Some(item.to_string()), Some(items::titled(item, &name)?)))
+    }
+
+    /// Threads saved before threads had items: each sorted once, from its title and first prompt.
+    fn sort_saved(&self) {
+        let settings = self.settings();
+        for t in self.saved.lock().unwrap().iter_mut().filter(|t| !t.sorted) {
+            let prompt = t.task.clone().filter(|p| !p.trim().is_empty()).or_else(|| {
+                let config = settings.account(&t.account)?.config_path();
+                accounts::first_prompt(&accounts::find_transcript(&config, &t.session_id)?)
+            });
+            let (item, title) = items::sort(&t.title, prompt.as_deref());
+            if title != t.title {
+                t.old_title = Some(std::mem::replace(&mut t.title, title));
+            }
+            t.item = item;
+            t.sorted = true;
+        }
     }
 
     pub fn set_port(&self, port: u16) {
@@ -419,25 +502,36 @@ impl Core {
         *self.inherited.lock().unwrap() = list;
     }
 
-    /// A thread as the window and the front door see it: with its inherited project, if any.
-    fn dressed(&self, mut info: ThreadInfo) -> ThreadInfo {
-        info.project = self.inherited.lock().unwrap().project_of(info.id, &info.cwd);
-        info
+    /// Threads as the window and the front door see them: each with the project it belongs to.
+    fn dressed(&self, mut list: Vec<ThreadInfo>) -> Vec<ThreadInfo> {
+        let settings = self.settings();
+        let inherited = self.inherited.lock().unwrap();
+        let saved = settings.extra.get("projects").and_then(|p| p.as_array());
+        let known: Vec<String> = saved
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["path"].as_str().map(String::from))
+            .chain(inherited.threads.iter().map(|t| t.project.clone()))
+            .collect();
+        for t in &mut list {
+            t.project = Some(inherited.project_of(t.id, &t.cwd).unwrap_or_else(|| items::project_for(&known, &t.cwd)));
+        }
+        list
     }
 
     pub fn list(&self) -> Vec<ThreadInfo> {
         let list: Vec<ThreadInfo> = self.reg.lock().unwrap().threads.values().map(|e| e.info.clone()).collect();
-        list.into_iter().map(|i| self.dressed(i)).collect()
+        self.dressed(list)
     }
 
     pub fn get(&self, id: u32) -> Option<ThreadInfo> {
         let info = self.reg.lock().unwrap().threads.get(&id).map(|e| e.info.clone());
-        info.map(|i| self.dressed(i))
+        info.and_then(|i| self.dressed(vec![i]).pop())
     }
 
     pub fn saved(&self) -> Vec<ThreadInfo> {
         let list = self.saved.lock().unwrap().clone();
-        list.into_iter().map(|i| self.dressed(i)).collect()
+        self.dressed(list)
     }
 
     /// The thread a token belongs to.
@@ -451,7 +545,7 @@ impl Core {
     }
 
     /// Something changed: wake waiters, save, tell the UI.
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         self.version.send_modify(|v| *v += 1);
         let list = self.list();
         if !self.closing.load(Ordering::SeqCst) {
@@ -532,6 +626,9 @@ impl Core {
                 origin: req.origin.clone().filter(|o| *o != req.account),
                 parent: req.parent,
                 title,
+                item: req.item.clone(),
+                old_title: None,
+                sorted: true,
                 cwd,
                 task: req.task.clone(),
                 session_id: uuid::Uuid::new_v4().to_string(),
@@ -866,10 +963,16 @@ impl Core {
         });
     }
 
+    /// Renames a thread; one with an item keeps its id in front.
     pub fn rename(&self, id: u32, title: &str) {
         let title = title.trim().to_string();
         if !title.is_empty() {
-            self.update(id, |i| i.title = title);
+            self.update(id, |i| {
+                i.title = match &i.item {
+                    Some(item) if items::find_item(&title).as_ref() != Some(item) => format!("{item} {title}"),
+                    _ => title,
+                }
+            });
         }
     }
 
@@ -1168,17 +1271,16 @@ impl Core {
     pub fn statuses(&self) -> Vec<serde_json::Value> {
         let now = now_ms();
         self.expire_limits(now);
-        let reg = self.reg.lock().unwrap();
-        reg.threads.values().map(|e| status_json(&e.info, e.proc.is_some(), now)).collect()
+        let (list, alive): (Vec<_>, Vec<_>) = self.reg.lock().unwrap().threads.values().map(|e| (e.info.clone(), e.proc.is_some())).unzip();
+        self.dressed(list).iter().zip(alive).map(|(i, a)| status_json(i, a, now)).collect()
     }
 
     /// One thread's state, as the front door hands it out.
     pub fn status(&self, id: u32) -> anyhow::Result<serde_json::Value> {
         let now = now_ms();
         self.expire_limits(now);
-        let reg = self.reg.lock().unwrap();
-        let e = reg.threads.get(&id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
-        Ok(status_json(&e.info, e.proc.is_some(), now))
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        Ok(status_json(&info, self.proc_of(id).is_some(), now))
     }
 
     /// The thread's last report and the last thing it said, from its transcript.
@@ -1281,6 +1383,17 @@ pub mod testing {
         }
     }
 
+    /// Plans by folder name: a folder whose last part is listed has those item ids.
+    #[derive(Default)]
+    pub struct FakePlans(pub Vec<(String, Vec<&'static str>)>);
+
+    impl crate::items::PlanReader for FakePlans {
+        fn items(&self, folder: &str) -> anyhow::Result<Vec<crate::items::Item>> {
+            let name = folder.rsplit(['/', '\\']).find(|p| !p.is_empty()).unwrap_or("");
+            Ok(self.0.iter().filter(|(n, _)| n == name).flat_map(|(_, ids)| ids.iter().map(|i| crate::items::Item { id: i.to_string(), name: format!("Item {i}"), status: " ".into(), ..Default::default() })).collect())
+        }
+    }
+
     pub fn core() -> (Arc<Core>, Arc<FakeSpawner>, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
         let spawner = Arc::new(FakeSpawner::default());
@@ -1293,6 +1406,7 @@ pub mod testing {
         s.accounts[1].config_dir = Some(dir.path().join("cfg-sub").to_string_lossy().into_owned());
         core.save_settings(s).unwrap();
         core.set_port(4321);
+        core.set_plans(Arc::new(FakePlans::default()));
         (core, spawner, dir)
     }
 
@@ -1719,6 +1833,95 @@ mod tests {
         core.close(id);
         assert!(*p.killed.lock().unwrap());
         assert!(core.get(id).is_none());
+    }
+
+    #[test]
+    fn items_a_new_thread_belongs_to_an_item_of_its_folders_plan() {
+        let (core, _s, d) = core();
+        let a = d.path().join("A");
+        let wt = a.join(".worktrees").join("w");
+        let plain = d.path().join("Plain");
+        for f in [&wt, &plain] {
+            std::fs::create_dir_all(f).unwrap();
+        }
+        core.set_plans(Arc::new(FakePlans(vec![("A".into(), vec!["S001", "S003"])])));
+        let (a, wt, plain) = (a.to_string_lossy().into_owned(), wt.to_string_lossy().into_owned(), plain.to_string_lossy().into_owned());
+        let check = |f: &str, i: Option<&str>, n: Option<&str>| core.item_title(f, i, n, Some("# S003: thread items, projects\nbody"));
+        assert_eq!(check(&a, Some("S003"), Some("Projects")).unwrap(), (Some("S003".into()), Some("S003 Projects".into())));
+        assert_eq!(check(&a, Some("S003"), None).unwrap().1.as_deref(), Some("S003 Thread items"), "named from the task");
+        assert!(check(&a, None, Some("x")).unwrap_err().to_string().contains("item"));
+        assert!(check(&a, Some("S002"), Some("x")).unwrap_err().to_string().contains("S002"));
+        assert!(check(&a, Some("S003"), Some("a b c d e")).is_err());
+        assert_eq!(check(&wt, Some("S001"), Some("x")).unwrap().0.as_deref(), Some("S001"), "a worktree counts its project's plan");
+        assert_eq!(check(&plain, None, Some("any title at all, long")).unwrap(), (None, Some("any title at all, long".into())));
+        assert!(check(&plain, Some("S001"), Some("x")).is_err());
+
+        let id = core.spawn(SpawnReq { account: "main".into(), cwd: Some(wt), item: Some("S001".into()), title: Some("S001 Kit".into()), ..Default::default() }).unwrap();
+        let t = core.get(id).unwrap();
+        assert_eq!((t.item.as_deref(), t.project.as_deref().map(|p| p.ends_with("A"))), (Some("S001"), Some(true)));
+        core.rename(id, "Better kit");
+        assert_eq!(core.get(id).unwrap().title, "S001 Better kit", "a rename keeps the item");
+        let st = core.status(id).unwrap();
+        assert_eq!(st["item"], "S001");
+        assert!(st["project"].as_str().unwrap().ends_with("A"));
+    }
+
+    #[test]
+    fn items_saved_threads_are_sorted_once_with_the_old_title_kept() {
+        let (core, _s, d) = core();
+        let sid = "11111111-0000-0000-0000-000000000001";
+        let proj = d.path().join("cfg-main").join("projects").join("C--p");
+        std::fs::create_dir_all(&proj).unwrap();
+        let lines = [
+            r#"{"type":"user","isMeta":true,"message":{"role":"user","content":"S999"}}"#,
+            r##"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"# Roof access\nfor S014"}]}}"##,
+        ];
+        std::fs::write(proj.join(format!("{sid}.jsonl")), lines.join("\n")).unwrap();
+        let old = |id: u32, title: &str, task: serde_json::Value, session: &str| {
+            serde_json::json!({ "id": id, "number": id, "role": "worker", "account": "main", "title": title, "cwd": "C:\\G\\A", "task": task,
+                "sessionId": session, "status": "idle", "startedAt": 1, "statusAt": 1 })
+        };
+        let list = serde_json::json!({ "threads": [
+            old(1, "New thread", serde_json::Value::Null, sid),
+            old(2, "Lamps", serde_json::json!("# Street lamps for S007"), "none"),
+            old(3, "Mouse look", serde_json::json!("fix it"), "none"),
+        ] });
+        std::fs::write(d.path().join("threads.json"), list.to_string()).unwrap();
+        drop(core);
+        let open = || Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
+        let core = open();
+        let got: Vec<_> = core.saved().into_iter().map(|t| (t.item, t.title, t.old_title)).collect();
+        assert_eq!(got[0], (Some("S014".into()), "S014 Roof access".into(), Some("New thread".into())));
+        assert_eq!(got[1], (Some("S007".into()), "S007 Street lamps".into(), Some("Lamps".into())));
+        assert_eq!(got[2], (None, "Mouse look".into(), None), "Unsorted");
+        // Once: renamed by hand afterwards, the next start leaves it.
+        core.restore_saved(&[]).unwrap();
+        core.rename(3, "S001 by hand");
+        drop(core);
+        let t = open().saved().into_iter().find(|t| t.id == 3).unwrap();
+        assert_eq!((t.item, t.title.as_str()), (None, "S001 by hand"));
+    }
+
+    #[test]
+    fn items_a_thread_shows_in_one_project() {
+        let (core, _s, d) = core();
+        let dirs: Vec<String> = ["A", "B", "Tandem", "Loose"].iter().map(|n| {
+            let p = d.path().join(n);
+            std::fs::create_dir_all(&p).unwrap();
+            p.to_string_lossy().into_owned()
+        }).collect();
+        core.settings_file.update(|m| { m.insert("projects".into(), serde_json::json!([{ "name": "A", "path": dirs[0] }])); }).unwrap();
+        core.set_inheritance(crate::inherit::Inheritance::parse(&serde_json::json!({ "threads": [ { "id": 2, "oldFolder": dirs[2], "project": dirs[1] } ] }).to_string()).unwrap());
+        let spawn = |c: &str| core.spawn(SpawnReq { account: "main".into(), cwd: Some(c.into()), ..Default::default() }).unwrap();
+        let sub = std::path::Path::new(&dirs[0]).join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let a = spawn(&sub.to_string_lossy());
+        let b = spawn(&dirs[2]);
+        let c = spawn(&dirs[3]);
+        let of = |id| core.get(id).unwrap().project.unwrap();
+        assert_eq!(of(a), dirs[0]);
+        assert_eq!(of(b), dirs[1], "inherited");
+        assert_eq!(of(c), dirs[3], "its own folder");
     }
 
     #[test]

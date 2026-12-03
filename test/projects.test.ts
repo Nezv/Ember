@@ -1,0 +1,89 @@
+// Projects are separate worlds: what each lists, opens, restores and counts (ui/projects.ts).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import * as p from "../ui/projects.ts";
+
+const A = "C:\\G\\Make Alive";
+const B = "C:\\G\\Ember";
+const t = (id: number, project: string, status = "idle", extra: Record<string, unknown> = {}) =>
+  ({ id, number: id, project, cwd: project, status, item: "S001", archived: false, ...extra }) as any;
+const threads = [t(1, A, "running"), t(2, A, "attention"), t(3, B, "starting"), t(4, B, "idle", { item: null }), t(5, B, "running", { archived: true })];
+
+test("a thread of one project never appears in another's list", () => {
+  assert.deepEqual(p.inProject(threads, A).map((x) => x.id), [1, 2]);
+  assert.deepEqual(p.inProject(threads, "c:/g/ember/").map((x) => x.id), [3, 4, 5]);
+  assert.deepEqual(p.inProject(threads, "C:\\G"), [], "a parent folder is not its children's project");
+});
+
+test("the tree groups worktrees and Unsorted, of this project only", () => {
+  const list = [t(1, A), t(2, A, "idle", { cwd: "C:/G/Make Alive/.worktrees/stairs" }), t(4, A, "idle", { item: null })];
+  const tr = p.tree(list, A);
+  assert.deepEqual(tr.root.map((x) => x.id), [1]);
+  assert.deepEqual(tr.folders.map((f) => [f.name, f.items.map((x) => x.id)]), [["stairs", [2]], ["Unsorted", [4]]]);
+  // Where no thread has an item (a folder with no plan) there is no Unsorted folder.
+  assert.deepEqual(p.tree([t(4, A, "idle", { item: null })], A).folders, []);
+  // An inherited thread ran in an old folder: at the root of the project it was given.
+  assert.deepEqual(p.tree([t(7, B, "idle", { cwd: "C:\\G\\Tandem\\.worktrees\\x" })], B).root.map((x) => x.id), [7]);
+});
+
+test("the switcher offers the saved projects, the current folder and every thread's", () => {
+  const list = p.projectList([{ name: "MA", path: "C:/G/Make Alive" }], "C:\\G\\Vox", threads);
+  assert.deepEqual(list.map((x) => x.name), ["Vox", "MA", "Ember"]);
+});
+
+test("each project's working and waiting threads are counted, and the others' total", () => {
+  assert.deepEqual(p.counts(threads, A), { working: 1, waiting: 1 });
+  assert.deepEqual(p.counts(threads, B), { working: 1, waiting: 0 });
+  assert.deepEqual(p.elsewhere(threads, A), { working: 1, waiting: 0 });
+  assert.deepEqual(p.elsewhere(threads, "C:\\G\\Vox"), { working: 2, waiting: 1 });
+});
+
+test("switching restores each project's own tabs, selection and history", () => {
+  const views: Record<string, p.View> = {};
+  let view = p.emptyView();
+  p.openIn(view, 1);
+  p.openIn(view, 2);
+  const a = structuredClone(view);
+  view = p.switchRoot(views, p.norm(A), view, p.norm(B));
+  assert.deepEqual(view, p.emptyView());
+  p.fixView(view, p.inProject(threads, B), false);
+  assert.equal(view.selected, 4, "a project opened for the first time shows its newest thread");
+  p.openIn(view, 3);
+  view = p.switchRoot(views, p.norm(B), view, p.norm(A));
+  p.fixView(view, p.inProject(threads, A), false);
+  assert.deepEqual([view.tabs, view.selected, view.back], [a.tabs, a.selected, a.back]);
+  view = p.switchRoot(views, p.norm(A), view, p.norm(B));
+  assert.deepEqual([view.tabs, view.selected, view.back], [[4, 3], 3, [4]]);
+});
+
+test("a view only ever holds its project's threads", () => {
+  const view = { ...p.emptyView(), tabs: [1, 3], selected: 3, back: [3, 1], fresh: false };
+  p.fixView(view, p.inProject(threads, A), false);
+  assert.deepEqual([view.tabs, view.selected], [[1], 1]);
+  p.goIn(view, "back", (id) => id !== 3);
+  assert.equal(view.selected, 1);
+  // While saved threads wait to be brought back, their tabs are kept.
+  const waiting = { ...p.emptyView(), tabs: [9], selected: null };
+  p.fixView(waiting, [], true);
+  assert.deepEqual(waiting.tabs, [9]);
+  // Closing every tab stays closed.
+  const closed = { ...p.emptyView(), tabs: [1], selected: 1, fresh: false };
+  p.closeIn(closed, 1);
+  p.fixView(closed, p.inProject(threads, A), false);
+  assert.deepEqual([closed.tabs, closed.selected], [[], null]);
+});
+
+test("the tabs kept before projects were apart go to their threads' projects", () => {
+  const views = p.viewsFromTabs([3, 1, 99, 2], threads);
+  assert.deepEqual([views[p.norm(A)].tabs, views[p.norm(B)].tabs], [[1, 2], [3]]);
+});
+
+test("the item picker: Now first, then started, open, done; a name to start with", () => {
+  const item = (id: string, status: string, now = false) => ({ id, name: "Item " + id, status, now, area: "Map" });
+  const items = [item("S001", "x"), item("S002", " "), item("S003", "~"), item("S004", " ", true)];
+  assert.deepEqual(p.pickerItems(items, "").map((i) => i.id), ["S004", "S003", "S002", "S001"]);
+  assert.deepEqual(p.pickerItems(items, "s002").map((i) => i.id), ["S002"]);
+  assert.equal(p.suggestName("Every thread belongs to an item; projects apart"), "Every thread belongs");
+  assert.equal(p.shortNameError("one two three four five"), "At most 4 words and 40 characters");
+  assert.equal(p.shortNameError("Map data"), "");
+});

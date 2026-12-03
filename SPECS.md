@@ -12,6 +12,8 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
 
 - **D2** · 2026-12-03 · "Only the module is Ember." The threads, the chat and the usage pane are one module, **Ember**, for agentic coding; the UI around it is a separate thing, the **Bench** shell. · chat 2026-12-03
   - note (agent): Shell's SPECS rename Bench to Shell ("About the name, it's Shell everywhere", chat 2026-12-03).
+- **D8** · 2026-12-03 · About the threads: "...list all threads that worked under it, their names should be short, contain the S### tag... check the instructions sent during thread creation and sort, it should always belong somewhere and have a short name." · chat 2026-12-03
+- **D9** · 2026-12-03 · "Project goes in the middle, project changes under the bottom left button, it also changes root, and swaps sessions accordingly, a project will never touch another one and the Projects button should show what projects have active sessions." · chat 2026-12-03
 
 ## References
 

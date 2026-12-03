@@ -143,7 +143,8 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
           "description": "Start a worker thread: a new Claude Code session that gets `task` as its first prompt and starts working at once. It shows in the app's sidebar of its account. It ends by calling report_result. Returns its id.",
           "inputSchema": { "type": "object", "properties": {
               "task": { "type": "string", "description": "The whole brief: goal, files, constraints, how to check it. The worker knows nothing else." },
-              "title": { "type": "string", "description": "A short name for the sidebar (a few words)." },
+              "item": { "type": "string", "description": "The item of the folder's PROGRESS.md the thread works under, like S023. Required when the folder has a plan." },
+              "title": { "type": "string", "description": "A short name, at most 4 words; the title becomes 'S023 Short name'. Default: from the task." },
               "account": { "type": "string", "enum": accounts, "description": "Which account runs it." },
               "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." },
               "model": model,
@@ -200,13 +201,18 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
         "spawn_thread" => {
             let task = args["task"].as_str().filter(|t| !t.trim().is_empty()).ok_or_else(|| anyhow::anyhow!("task is required"))?;
             let account = args["account"].as_str().unwrap_or("").to_string();
+            // Reading the plan runs Python: off the server's own threads.
+            let (c, cwd) = (core.clone(), args["cwd"].as_str().map(String::from).filter(|c| !c.is_empty()).unwrap_or_else(|| core.default_cwd()));
+            let (item, name, text, folder) = (args["item"].as_str().map(String::from), args["title"].as_str().map(String::from), task.to_string(), cwd.clone());
+            let (item, title) = tokio::task::spawn_blocking(move || c.item_title(&folder, item.as_deref(), name.as_deref(), Some(&text))).await??;
             let id = core.spawn(SpawnReq {
                 role: Some(Role::Worker),
                 origin: Some(account.clone()),
                 account,
-                title: args["title"].as_str().map(String::from),
+                title,
+                item,
                 task: Some(task.to_string()),
-                cwd: args["cwd"].as_str().map(String::from),
+                cwd: Some(cwd),
                 config: config_of(args),
                 ..Default::default()
             })?;
@@ -383,6 +389,29 @@ mod tests {
         assert!(st["lastActivity"].as_str().unwrap().contains('T'), "ISO time: {}", st["lastActivity"]);
         let (_, err) = x.call("thread_status", json!({ "thread_id": 999 })).await;
         assert!(err);
+    }
+
+    #[tokio::test]
+    async fn items_spawn_thread_takes_an_item_of_the_folders_plan() {
+        let (core, _s, d, port, _w) = setup().await;
+        let a = d.path().join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        core.set_plans(Arc::new(testing::FakePlans(vec![("A".into(), vec!["S003"])])));
+        let mut x = client(port, KEY.into());
+        let base = json!({ "task": "do it", "account": "sub", "cwd": a.to_string_lossy(), "title": "Projects" });
+        let (text, err) = x.call("spawn_thread", base.clone()).await;
+        assert!(err && text.contains("item"), "{text}");
+        let mut with = base.clone();
+        with["item"] = "S009".into();
+        let (text, err) = x.call("spawn_thread", with.clone()).await;
+        assert!(err && text.contains("S009"), "{text}");
+        with["item"] = "S003".into();
+        let (text, err) = x.call("spawn_thread", with).await;
+        assert!(!err && text.contains("S003 Projects"), "{text}");
+        let tools = x.rpc("tools/list", json!({})).await;
+        assert!(tools["result"]["tools"][2]["inputSchema"]["properties"]["item"].is_object());
+        let (text, _) = x.call("list_threads", json!({})).await;
+        assert!(text.contains("\"item\": \"S003\""), "{text}");
     }
 
     #[tokio::test]

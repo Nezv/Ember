@@ -30,8 +30,13 @@ export interface ThreadInfo {
   number: number;
   role: Role;
   account: string;
-  /** The project it belongs to when it ran in an old folder (Tandem's), assigned by hand. */
-  project?: string;
+  /** The project it belongs to: the known project its folder is in (or the one it was assigned
+   * to by hand when it ran in Tandem's), else its own folder. */
+  project: string;
+  /** The item of the project's plan it works under; null = Unsorted, or no plan. */
+  item: string | null;
+  /** The title it had before it was sorted into an item. */
+  oldTitle?: string;
   origin: string | null;
   parent: number | null;
   title: string;
@@ -111,6 +116,19 @@ export interface InitData {
   saved: ThreadInfo[];
   port: number;
   dataDir: string;
+  /** Where threads start when no project is chosen. */
+  home: string;
+}
+
+/** One item of a project's plan (`ws progress --json`). */
+export interface PlanItem {
+  id: string;
+  name: string;
+  /** "x" done, "~" started, " " open. */
+  status: string;
+  /** On the plan's Now line. */
+  now: boolean;
+  area: string;
 }
 
 /** Token counts and their price at the API's rates (USD). */
@@ -171,8 +189,9 @@ export const api = {
   discardSaved: () => call("discard_saved"),
   send: (id: number, text: string) => call("chat_send", { id, text }),
   interrupt: (id: number) => call("chat_interrupt", { id }),
-  newThread: (account: string, cwd: string | null, title: string | null = null) =>
-    call<number>("new_thread", { account, cwd, title }),
+  newThread: (account: string, cwd: string | null, item: string | null = null, title: string | null = null) =>
+    call<number>("new_thread", { account, cwd, item, title }),
+  planItems: (dir: string) => call<PlanItem[]>("plan_items", { dir }),
   stop: (id: number) => call("stop_thread", { id }),
   close: (id: number) => call("close_thread", { id }),
   resume: (id: number) => call("resume_thread", { id }),

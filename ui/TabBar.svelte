@@ -6,7 +6,7 @@
   import { app, shell, closeTab, newThread, openThread, toggle } from "./store.svelte";
   import WindowControls from "@shell/WindowControls.svelte";
 
-  let tabs = $derived(app.tabs.map((id) => app.threads.find((t) => t.id === id)).filter((t) => t !== undefined));
+  let tabs = $derived(app.view.tabs.map((id) => app.threads.find((t) => t.id === id)).filter((t) => t !== undefined));
   let list = $state<{ x: number; y: number } | null>(null);
 </script>
 
@@ -17,10 +17,10 @@
     {#each tabs as t (t.id)}
       <div
         class="tab"
-        class:active={app.selected === t.id}
+        class:active={app.view.selected === t.id}
         role="tab"
         tabindex="0"
-        aria-selected={app.selected === t.id}
+        aria-selected={app.view.selected === t.id}
         title="Thread #{t.number} · {t.title}"
         onclick={() => openThread(t.id)}
         onauxclick={(e) => e.button === 1 && closeTab(t.id)}
@@ -57,7 +57,7 @@
   <div class="menu" style="left:{list.x}px; top:{list.y}px; width:240px" role="menu" tabindex="-1">
     {#each tabs as t (t.id)}
       <button onclick={() => openThread(t.id)}>
-        <span class="check">{#if app.selected === t.id}<Icon name="check" size={14} />{/if}</span>
+        <span class="check">{#if app.view.selected === t.id}<Icon name="check" size={14} />{/if}</span>
         <span class="ell">{t.title}</span>
       </button>
     {:else}
@@ -65,7 +65,7 @@
     {/each}
     {#if tabs.length}
       <hr />
-      <button onclick={() => [...app.tabs].forEach(closeTab)}><span class="check"></span>Close all tabs</button>
+      <button onclick={() => [...app.view.tabs].forEach(closeTab)}><span class="check"></span>Close all tabs</button>
     {/if}
   </div>
 {/if}

@@ -182,6 +182,25 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// The first message a person (or whoever started the thread) put into a transcript.
+pub fn first_prompt(transcript: &Path) -> Option<String> {
+    use std::io::BufRead;
+    let file = std::fs::File::open(transcript).ok()?;
+    std::io::BufReader::new(file).lines().map_while(Result::ok).find_map(|line| {
+        let v = serde_json::from_str::<serde_json::Value>(&line).ok()?;
+        if v["type"] != "user" || v["isMeta"] == true || v["isSidechain"] == true {
+            return None;
+        }
+        let c = &v["message"]["content"];
+        let text = c.as_str().map(String::from).unwrap_or_else(|| {
+            c.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n")
+        });
+        // What the CLI itself puts in (commands, reminders) starts with a tag.
+        let t = text.trim();
+        (!t.is_empty() && !t.starts_with('<') && !t.starts_with("[Request interrupted")).then(|| t.to_string())
+    })
+}
+
 /// The text of the last assistant message in a transcript (subagents' lines skipped).
 pub fn last_assistant_text(transcript: &Path) -> Option<String> {
     let text = std::fs::read_to_string(transcript).ok()?;

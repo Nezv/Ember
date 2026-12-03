@@ -23,11 +23,11 @@ pub struct Inherited {
     pub project: String,
 }
 
-fn norm(p: &str) -> String {
+pub(crate) fn norm(p: &str) -> String {
     p.replace('\\', "/").trim_end_matches('/').to_lowercase()
 }
 
-fn under(path: &str, dir: &str) -> bool {
+pub(crate) fn under(path: &str, dir: &str) -> bool {
     let (p, d) = (norm(path), norm(dir));
     !d.is_empty() && (p == d || p.starts_with(&format!("{d}/")))
 }
@@ -76,9 +76,9 @@ mod tests {
             { "id": b, "oldFolder": old.to_string_lossy(), "project": "C:\\GitHub\\Shell" } ] });
         core.set_inheritance(Inheritance::parse(&json.to_string()).unwrap());
         assert_eq!(core.get(a).unwrap().project.as_deref(), Some("C:\\GitHub\\Ember"));
-        assert_eq!(core.get(b).unwrap().project, None, "ran in the project folder, not the old one");
+        assert_eq!(core.get(b).unwrap().project.as_deref(), Some(dir.path().to_string_lossy().as_ref()), "ran in the project folder, not the old one");
         let list = serde_json::to_value(core.list()).unwrap();
         assert_eq!(list[0]["project"], "C:\\GitHub\\Ember");
-        assert!(list[1].get("project").is_none());
+        assert_ne!(list[1]["project"], "C:\\GitHub\\Shell");
     }
 }

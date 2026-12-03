@@ -18,9 +18,10 @@ function setThreads(list: ThreadInfo[]) {
 }
 
 function cycleTab(step: number) {
-  if (!app.tabs.length) return;
-  const i = app.selected === null ? -1 : app.tabs.indexOf(app.selected);
-  openThread(app.tabs[(i + step + app.tabs.length) % app.tabs.length]);
+  const { tabs, selected } = app.view;
+  if (!tabs.length) return;
+  const i = selected === null ? -1 : tabs.indexOf(selected);
+  openThread(tabs[(i + step + tabs.length) % tabs.length]);
 }
 
 export const emberModule: ShellModule = {
@@ -37,6 +38,7 @@ export const emberModule: ShellModule = {
   init(d: InitData) {
     ember.port = d.port;
     ember.dataDir = d.dataDir;
+    ember.home = d.home;
     app.saved = d.saved;
     app.ready = true;
     setThreads(d.threads);
@@ -49,7 +51,7 @@ export const emberModule: ShellModule = {
     const k = e.key.toLowerCase();
     if (k === "n" && !e.shiftKey) newThread();
     else if (k === "w" && !e.shiftKey) {
-      if (app.selected !== null) closeTab(app.selected);
+      if (app.view.selected !== null) closeTab(app.view.selected);
     } else if (k === "tab") cycleTab(e.shiftKey ? -1 : 1);
     else return false;
     return true;

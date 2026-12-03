@@ -54,6 +54,8 @@ impl Module for Ember {
             "saved": core.saved(),
             "port": core.port(),
             "dataDir": core.data_dir.to_string_lossy(),
+            // Where new threads start when no project is chosen: the window's root then.
+            "home": crate::accounts::home().to_string_lossy(),
         })
     }
 
@@ -121,9 +123,13 @@ impl Module for Ember {
             "screen_text" => Ok(json!(core.screen(id_of(a)?, a["lines"].as_u64().unwrap_or(40) as usize).map_err(err)?)),
             "new_thread" => {
                 let account = str_of(a, "account").ok_or("an account is needed")?;
-                let req = SpawnReq { role: Some(Role::Manual), origin: Some(account.clone()), account, cwd: str_of(a, "cwd"), title: str_of(a, "title"), ..Default::default() };
+                let cwd = str_of(a, "cwd").filter(|c| !c.is_empty()).unwrap_or_else(|| core.default_cwd());
+                let (item, title) = core.item_title(&cwd, a["item"].as_str(), a["title"].as_str(), None).map_err(err)?;
+                let req = SpawnReq { role: Some(Role::Manual), origin: Some(account.clone()), account, cwd: Some(cwd), item, title, ..Default::default() };
                 Ok(json!(core.spawn(req).map_err(err)?))
             }
+            // The plan's items, for the new-thread picker.
+            "plan_items" => serde_json::to_value(core.plan_items(a["dir"].as_str().unwrap_or_default()).map_err(err)?).map_err(err),
             "stop_thread" => {
                 core.stop(id_of(a)?);
                 done
@@ -150,6 +156,8 @@ impl Module for Ember {
                 let mut s = core.settings();
                 s.project_dir = Some(str_of(a, "dir").ok_or("a folder is needed")?);
                 core.save_settings(s).map_err(err)?;
+                // The known projects may have changed with it; no thread is touched.
+                core.changed();
                 done
             }
             // What the usage pane shows (the `usage` event sends it again when it changes).
@@ -243,6 +251,30 @@ mod tests {
         }))
         .unwrap();
         assert!(ember.stream("terminal", json!({ "id": id }), Box::new(|_| {})).is_err());
+    }
+
+    #[test]
+    fn items_the_window_picks_an_item_and_a_name() {
+        let (core, _s, d) = threads::testing::core();
+        let a = d.path().join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        let a = a.to_string_lossy().into_owned();
+        core.set_plans(Arc::new(threads::testing::FakePlans(vec![("A".into(), vec!["S003"])])));
+        let ember = Ember::new(core.clone());
+        let l = ember.call("plan_items", json!({ "dir": a })).unwrap();
+        assert_eq!(l[0]["id"], "S003");
+        assert!(ember.call("new_thread", json!({ "account": "main", "cwd": a })).is_err());
+        let id = ember.call("new_thread", json!({ "account": "main", "cwd": a, "item": "S003", "title": "Map data" })).unwrap().as_u64().unwrap() as u32;
+        assert_eq!(core.get(id).unwrap().title, "S003 Map data");
+        // Switching project only tells the window: no thread is touched.
+        let before = core.list();
+        let told = Arc::new(std::sync::Mutex::new(0));
+        let t = told.clone();
+        core.set_listener(Box::new(move |_| *t.lock().unwrap() += 1));
+        ember.call("set_project", json!({ "dir": a })).unwrap();
+        assert_eq!(core.list(), before);
+        assert_eq!(*told.lock().unwrap(), 1);
+        assert!(ember.init()["home"].as_str().is_some_and(|h| !h.is_empty()));
     }
 
     #[test]

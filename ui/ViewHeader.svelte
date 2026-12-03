@@ -3,14 +3,14 @@
   // account), and on the right renaming and the thread's menu.
   import Icon from "@shell/Icon.svelte";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, go, nav, projectOf, showError } from "./store.svelte";
+  import { accountLabel, app, go, projectName, showError } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { thread }: { thread: ThreadInfo | undefined } = $props();
 
   let menu = $state<{ x: number; y: number } | null>(null);
   let text = $state("");
-  let project = $derived(thread ? (projectOf(thread.cwd)?.name ?? thread.cwd.split(/[\\/]/).filter(Boolean).pop()) : null);
+  let project = $derived(thread ? projectName(thread.project) : null);
   let editing = $derived(thread !== undefined && app.renaming === thread.id);
 
   $effect(() => {
@@ -29,8 +29,8 @@
 </script>
 
 <div class="head">
-  <button class="tool" title="Back" disabled={!nav.back} onclick={() => go("back")}><Icon name="back" size={17} /></button>
-  <button class="tool" title="Forward" disabled={!nav.forward} onclick={() => go("forward")}><Icon name="forward" size={17} /></button>
+  <button class="tool" title="Back" disabled={!app.view.back.length} onclick={() => go("back")}><Icon name="back" size={17} /></button>
+  <button class="tool" title="Forward" disabled={!app.view.forward.length} onclick={() => go("forward")}><Icon name="forward" size={17} /></button>
 
   {#if thread}
     <div class="crumbs">

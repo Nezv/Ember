@@ -1,7 +1,7 @@
 <script lang="ts">
   // At start, the threads saved at the last close: the ticked ones run again, the rest come back ended.
   import { api } from "./ipc";
-  import { app, ember, showError } from "./store.svelte";
+  import { app, ember, projectName, showError } from "./store.svelte";
 
   let saved = $derived(app.saved.filter((t) => !t.archived));
 
@@ -27,7 +27,7 @@
           <li>
             <label>
               <input type="checkbox" bind:checked={ember.pickSaved[t.id]} />
-              {t.title} <span class="muted">({t.account}{t.busy ? ", was working" : ""})</span>
+              {t.title} <span class="muted">({projectName(t.project)}, {t.account}{t.busy ? ", was working" : ""})</span>
             </label>
           </li>
         {/each}
