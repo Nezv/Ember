@@ -27,22 +27,36 @@ export function projectList(saved: Project[], current: string | null, threads: T
   return list;
 }
 
-/** A project's threads in the list's groups: worktrees as folders, those with no item under
- * Unsorted (when others have one), the rest at the root. */
-export function tree(list: ThreadInfo[], dir: string): { root: ThreadInfo[]; folders: { name: string; items: ThreadInfo[] }[] } {
+/** A thread working under a fix (`F002`, the project's FIXES.md), not an item of the plan. */
+export function isFix(t: ThreadInfo): boolean {
+  return /^F\d{3}\b/.test(t.item ?? t.title);
+}
+
+/** The folders listed above the root rows (worktrees) and below them (Fixes, Unsorted). */
+export function groups(tr: ReturnType<typeof tree>) {
+  const after = tr.folders.filter((f) => f.last);
+  return { before: tr.folders.filter((f) => !f.last), after };
+}
+
+/** A project's threads in the list's groups: worktrees as folders, fix threads under Fixes, those
+ * with no item under Unsorted (when others have one), the rest at the root. */
+export function tree(list: ThreadInfo[], dir: string): { root: ThreadInfo[]; folders: { name: string; items: ThreadInfo[]; last?: boolean }[] } {
   const root: ThreadInfo[] = [];
   const unsorted: ThreadInfo[] = [];
-  const groups = new Map<string, ThreadInfo[]>();
+  const fixes: ThreadInfo[] = [];
+  const byWorktree = new Map<string, ThreadInfo[]>();
   const sorted = list.some((t) => t.item);
   for (const t of list) {
     const inside = norm(t.cwd).startsWith(norm(dir) + "\\");
     const segs = inside ? t.cwd.replace(/\//g, "\\").slice(norm(dir).length).split("\\").filter(Boolean) : [];
-    if (sorted && !t.item) unsorted.push(t);
-    else if (segs[0]?.toLowerCase() === ".worktrees" && segs[1]) (groups.get(segs[1]) ?? groups.set(segs[1], []).get(segs[1])!).push(t);
+    if (isFix(t)) fixes.push(t);
+    else if (sorted && !t.item) unsorted.push(t);
+    else if (segs[0]?.toLowerCase() === ".worktrees" && segs[1]) (byWorktree.get(segs[1]) ?? byWorktree.set(segs[1], []).get(segs[1])!).push(t);
     else root.push(t);
   }
-  const folders = [...groups].map(([name, items]) => ({ name, items }));
-  if (unsorted.length) folders.push({ name: "Unsorted", items: unsorted });
+  const folders: { name: string; items: ThreadInfo[]; last?: boolean }[] = [...byWorktree].map(([name, items]) => ({ name, items }));
+  if (fixes.length) folders.push({ name: "Fixes", items: fixes, last: true });
+  if (unsorted.length) folders.push({ name: "Unsorted", items: unsorted, last: true });
   return { root, folders };
 }
 

@@ -88,6 +88,9 @@ pub struct ThreadInfo {
     /// Sorted already (new threads are born sorted): never worked out again.
     #[serde(default)]
     pub sorted: bool,
+    /// Filed again by the inheritance list: once, so a later rename stays.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub refiled: bool,
     pub cwd: String,
     /// The first prompt, kept to start it again when it never got a transcript.
     #[serde(default)]
@@ -431,10 +434,24 @@ impl Core {
 
     /// A new thread's item and title, checked against the plan of the folder it starts in (a
     /// worktree also counts its project's plan, which may be newer). With a plan, an item is
-    /// required and the title is `S023 Short name` (`name`, else taken from the task).
+    /// required and the title is `S023 Short name` (`name`, else taken from the task). A fix of the
+    /// project's FIXES.md (`F002`) may be named instead, and is titled the same way.
     pub fn item_title(&self, folder: &str, item: Option<&str>, name: Option<&str>, task: Option<&str>) -> anyhow::Result<(Option<String>, Option<String>)> {
         let item = item.map(str::trim).filter(|s| !s.is_empty());
         let name = name.map(str::trim).filter(|s| !s.is_empty());
+        let named = |found: &Item| match name {
+            Some(n) => n.to_string(),
+            None => {
+                let from = task.map(|t| items::heading(t).unwrap_or_else(|| t.lines().find(|l| !l.trim().is_empty()).unwrap_or("")));
+                Some(items::short_name(from.unwrap_or_default())).filter(|n| !n.is_empty()).unwrap_or_else(|| items::short_name(&found.name))
+            }
+        };
+        if let Some(fix) = item.filter(|i| items::is_fix(i)) {
+            let Some(found) = items::fixes_of(folder).into_iter().find(|f| f.id == fix) else {
+                anyhow::bail!("{fix} is not a fix of the project in {folder}: add it to FIXES.md first");
+            };
+            return Ok((Some(fix.to_string()), Some(items::titled(fix, &named(&found))?)));
+        }
         let base = items::base_folder(folder);
         let mut plan = self.plan_items(folder)?;
         if plan.is_empty() && base != folder {
@@ -455,18 +472,12 @@ impl Core {
         let Some(found) = plan.iter().find(|i| i.id == item) else {
             anyhow::bail!("{item} is not an item of the plan in {folder}; add it to PROGRESS.md first");
         };
-        let name = match name {
-            Some(n) => n.to_string(),
-            None => {
-                let from = task.map(|t| items::heading(t).unwrap_or_else(|| t.lines().find(|l| !l.trim().is_empty()).unwrap_or("")));
-                Some(items::short_name(from.unwrap_or_default())).filter(|n| !n.is_empty()).unwrap_or_else(|| items::short_name(&found.name))
-            }
-        };
-        Ok((Some(item.to_string()), Some(items::titled(item, &name)?)))
+        Ok((Some(item.to_string()), Some(items::titled(item, &named(found))?)))
     }
 
     /// Threads saved before threads had items: each sorted once, from its title, the inheritance
     /// list (which may name it) and its first prompt. Run before the saved list is first read (the list is in by then).
+    /// Then the list's re-filings: a thread already filed gets the item and name written for it, once.
     fn sort_saved(&self) {
         let settings = self.settings();
         for t in self.saved.lock().unwrap().iter_mut().filter(|t| !t.sorted) {
@@ -484,6 +495,17 @@ impl Core {
             }
             t.item = item;
             t.sorted = true;
+        }
+        let list = self.inherited.lock().unwrap();
+        for t in self.saved.lock().unwrap().iter_mut().filter(|t| !t.refiled) {
+            let Some((item, name)) = list.refile_of(t.id, &t.cwd, &t.session_id) else { continue };
+            let title = format!("{item} {name}");
+            if title != t.title {
+                let old = std::mem::replace(&mut t.title, title);
+                t.old_title.get_or_insert(old);
+            }
+            t.item = Some(item);
+            t.refiled = true;
         }
     }
 
@@ -651,6 +673,7 @@ impl Core {
                 item: req.item.clone(),
                 old_title: None,
                 sorted: true,
+                refiled: false,
                 cwd,
                 task: req.task.clone(),
                 session_id: uuid::Uuid::new_v4().to_string(),
@@ -1887,6 +1910,56 @@ mod tests {
         let st = core.status(id).unwrap();
         assert_eq!(st["item"], "S001");
         assert!(st["project"].as_str().unwrap().ends_with("A"));
+    }
+
+    #[test]
+    fn fixes_a_new_thread_may_work_under_one() {
+        let (core, _s, d) = core();
+        let a = d.path().join("A");
+        let wt = a.join(".worktrees").join("w");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(a.join("project.toml"), "name = \"A\"\n").unwrap();
+        std::fs::write(a.join("FIXES.md"), "## [~] F002 · City textured\n").unwrap();
+        core.set_plans(Arc::new(FakePlans(vec![("A".into(), vec!["S001"])])));
+        let (a, wt) = (a.to_string_lossy().into_owned(), wt.to_string_lossy().into_owned());
+        let check = |f: &str, i: &str, n: Option<&str>| core.item_title(f, Some(i), n, Some("no heading here"));
+        assert_eq!(check(&a, "F002", Some("City textured")).unwrap(), (Some("F002".into()), Some("F002 City textured".into())));
+        assert_eq!(check(&wt, "F002", Some("F002 City")).unwrap().1.as_deref(), Some("F002 City"), "a worktree counts its project's fixes");
+        assert!(check(&a, "F002", None).unwrap().1.unwrap().starts_with("F002 "));
+        let e = check(&a, "F009", Some("x")).unwrap_err().to_string();
+        assert!(e.contains("F009") && e.contains("add it to FIXES.md first"), "{e}");
+        assert!(check(&a, "F002", Some("a b c d e")).is_err());
+    }
+
+    #[test]
+    fn fixes_the_list_files_an_already_filed_thread_again_once() {
+        let (core, _s, d) = core();
+        let old = |id: u32, title: &str, item: &str, session: &str| {
+            serde_json::json!({ "id": id, "number": id, "role": "worker", "account": "main", "title": title, "item": item, "sorted": true,
+                "cwd": "C:/G/A", "sessionId": session, "status": "idle", "startedAt": 1, "statusAt": 1 })
+        };
+        let list = serde_json::json!({ "threads": [ old(34, "S025 Combat feel", "S025", "aaa"), old(36, "S028 City fully textured", "S028", "bbb"), old(37, "S028 Reused id", "S028", "ccc") ] });
+        std::fs::write(d.path().join("threads.json"), list.to_string()).unwrap();
+        drop(core);
+        let entry = |id: u32, session: &str, item: &str, title: &str| {
+            serde_json::json!({ "id": id, "sessionId": session, "oldFolder": "C:/G/A", "project": "C:/G/A", "item": item, "title": title, "refile": true })
+        };
+        let inherit = serde_json::json!({ "threads": [ entry(34, "aaa", "F001", "Ragdolls rest"), entry(36, "bbb", "F002", "City textured"), entry(37, "other", "F003", "Not it") ] });
+        let open = || {
+            let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
+            core.set_inheritance(crate::inherit::Inheritance::parse(&inherit.to_string()).unwrap());
+            core
+        };
+        let core = open();
+        let got: Vec<_> = core.saved().into_iter().map(|t| (t.item.unwrap(), t.title, t.old_title)).collect();
+        assert_eq!(got[0], ("F001".into(), "F001 Ragdolls rest".into(), Some("S025 Combat feel".into())));
+        assert_eq!(got[1], ("F002".into(), "F002 City textured".into(), Some("S028 City fully textured".into())));
+        assert_eq!(got[2], ("S028".into(), "S028 Reused id".into(), None), "another conversation: untouched");
+        // Once: renamed by hand afterwards, the next start leaves it.
+        core.restore_saved(&[]).unwrap();
+        core.rename(34, "F001 By hand");
+        drop(core);
+        assert_eq!(open().saved().into_iter().find(|t| t.id == 34).unwrap().title, "F001 By hand");
     }
 
     #[test]

@@ -96,3 +96,7 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **map-live** · The map in the app (S004) — in the installed Shell, the map opens at once, follows the project switcher, and redraws within a few seconds of PROGRESS.md being saved; a broken PROGRESS.md shows the parser's message, never a blank page.
   - see: ../Shell/.probe/shot/map.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **fix-threads** · Fix threads (S006) — Make Alive's #34 and #36 are listed as `F001 Ragdolls rest` and `F002 City textured` in their own group, Fixes, between the other threads and Unsorted; the map shows neither of them anywhere (S025 has only #31, Unsorted still counts only the threads with no item). In the installed Shell, after the new build's first start, the two have their new names, and a rename by hand stays.
+  - see: ../Shell/.probe/shot/fix-threads.png, ../Shell/.probe/shot/fix-threads-area.png
+  - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/fix-threads.png light ember .probe/shot/map/fix-threads.js; python .probe/shot/shot.py dist .probe/shot/fix-threads-area.png light ember .probe/shot/map/fix-threads-area.js
+  - src: ui/map.ts, ui/projects.ts, core/src/items.rs

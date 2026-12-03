@@ -171,8 +171,9 @@
     <ReportPane thread={reported} />
   {:else}
   <div class="list">
-    {#each live.folders as f (f.name)}{@render folder(f.name, f.items)}{/each}
+    {#each rules.groups(live).before as f (f.name)}{@render folder(f.name, f.items)}{/each}
     {#each live.root as t (t.id)}{@render row(t, 0)}{/each}
+    {#each rules.groups(live).after as f (f.name)}{@render folder(f.name, f.items)}{/each}
     {#if !live.root.length && !live.folders.length}
       <p class="empty">{app.query ? "No thread by that name." : "No threads here yet."}</p>
     {/if}

@@ -308,7 +308,7 @@ mod tests {
             std::fs::copy(app.join(f), d.path().join(f)).unwrap();
         }
         let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(threads::testing::FakeSpawner::default())));
-        let inheritance = std::fs::read_to_string(crate::accounts::home().join("Desktop/GitHub/Shell/data/inheritance.json")).unwrap();
+        let inheritance = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Shell/data/inheritance.json")).unwrap();
         let ember = Ember::new(core.clone()).inherit(&inheritance).unwrap();
         let list = ember.init()["saved"].clone();
         for t in list.as_array().unwrap() {

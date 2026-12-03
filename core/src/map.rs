@@ -42,7 +42,7 @@ pub fn project_root(folder: &Path) -> PathBuf {
 
 /// A `key = "value"` of project.toml, in its `[section]` ("" = the top). Enough for the two keys
 /// read here; no TOML crate for it.
-fn toml_value(text: &str, section: &str, key: &str) -> Option<String> {
+pub(crate) fn toml_value(text: &str, section: &str, key: &str) -> Option<String> {
     let mut current = String::new();
     for line in text.lines() {
         let l = line.trim();

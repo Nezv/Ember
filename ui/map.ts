@@ -155,10 +155,16 @@ function norm(p: string): string {
   return (p ?? "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
-/** The project's threads, by item (by number), and those under no item of the plan. */
+/** A thread working under a fix (`F002`, the project's FIXES.md): outside the plan. */
+function isFix(t: ThreadInfo): boolean {
+  return /^F\d{3}\b/.test(t.item ?? t.title);
+}
+
+/** The project's threads, by item (by number), and those under no item of the plan. Fix threads
+ * are left out of the map altogether. */
 function threadsBy(areas: PArea[], threads: ThreadInfo[], root: string) {
   const ids = new Set(areas.flatMap((a) => a.items.map((i) => i.id).filter(Boolean)));
-  const mine = threads.filter((t) => norm(t.project) === norm(root)).sort((a, b) => a.number - b.number);
+  const mine = threads.filter((t) => norm(t.project) === norm(root) && !isFix(t)).sort((a, b) => a.number - b.number);
   const by = new Map<string, ThreadInfo[]>();
   const unsorted: ThreadInfo[] = [];
   for (const t of mine) {
