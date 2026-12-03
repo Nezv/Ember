@@ -72,8 +72,8 @@ impl Default for Settings {
 
 /// The app's name: `productName` in `tauri.conf.json`, the one place it is written (see `build.rs`).
 pub const APP_NAME: &str = env!("APP_NAME");
-/// Names the app has had or was offered. Settings saved under one of them take the current one.
-const OLD_APP_NAMES: [&str; 4] = ["Tandem", "Duet", "Kiln", "Relay"];
+/// Names the app has had. Settings saved under one of them take the current one.
+const OLD_APP_NAMES: [&str; 2] = ["Tandem", "Duet"];
 
 pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
@@ -294,7 +294,7 @@ mod tests {
         std::fs::write(&p, r#"{"appName":"Tandem"}"#).unwrap();
         assert_eq!(Settings::load(&p).app_name, APP_NAME);
         // Every name the app has had or may take, so a switch carries over.
-        for old in ["Duet", "Kiln", "Relay"] {
+        for old in OLD_APP_NAMES {
             std::fs::write(&p, format!(r#"{{"appName":"{old}"}}"#)).unwrap();
             assert_eq!(Settings::load(&p).app_name, APP_NAME);
         }

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The app's mark: a burst of rounded rays in the clay accent, each a little uneven, as drawn by hand.
-  // The geometry is in burst.json, which tools/icon.py draws the icon files from too.
+  // The mark of Ember, the agentic-coding module (threads and chat): a burst of rounded rays in the clay accent, each a little uneven, as drawn by hand.
+  // The geometry is in burst.json, which tools/icon.py draws its close-up from too.
   import burst from "./burst.json";
 
   let { size = 18, color = "var(--accent)" }: { size?: number; color?: string } = $props();
