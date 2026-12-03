@@ -44,8 +44,8 @@ pub enum ProcEvent {
     Working,
     /// A turn ended (`result`), with whether it failed.
     TurnEnded { error: bool },
-    /// The account's usage limit was hit.
-    Limited,
+    /// The account's usage limit was hit; when it resets (ms since the epoch), when it says.
+    Limited { resets_at: Option<u64> },
     /// How full the context is (tokens), how big it is, what the session has cost so far.
     Usage { context: Option<u64>, window: Option<u64>, cost: Option<f64> },
 }
@@ -173,8 +173,9 @@ impl ChatLog {
             },
             "assistant" => {
                 let m = &v["message"];
-                if m["model"] == "<synthetic>" && is_limit_text(&message_text(m)) {
-                    found.push(ProcEvent::Limited);
+                let synthetic = m["model"] == "<synthetic>";
+                if synthetic && is_limit_text(&message_text(m)) {
+                    found.push(ProcEvent::Limited { resets_at: reset_from_text(&message_text(m), chrono::Local::now()) });
                 }
                 if nested {
                     // A subagent's step: one line under its Task call, not its whole message.
@@ -190,7 +191,10 @@ impl ChatLog {
                     }
                     return found;
                 }
-                found.push(ProcEvent::Working);
+                // Claude Code's own messages (a usage limit, an error) are not work.
+                if !synthetic {
+                    found.push(ProcEvent::Working);
+                }
                 if let Some(model) = m["model"].as_str().filter(|m| !m.starts_with('<')) {
                     self.model = model.to_string();
                 }
@@ -206,8 +210,9 @@ impl ChatLog {
             "user" => {}
             "result" => {
                 let error = v["is_error"] == true;
-                if error && is_limit_text(v["result"].as_str().unwrap_or("")) {
-                    found.push(ProcEvent::Limited);
+                let text = v["result"].as_str().unwrap_or("");
+                if error && is_limit_text(text) {
+                    found.push(ProcEvent::Limited { resets_at: reset_from_text(text, chrono::Local::now()) });
                 }
                 let usage = &v["modelUsage"];
                 let window = usage[self.model.as_str()]["contextWindow"]
@@ -217,8 +222,11 @@ impl ChatLog {
                 found.push(ProcEvent::TurnEnded { error });
             }
             "rate_limit_event" => {
-                if v["rate_limit_info"]["status"] == "rejected" {
-                    found.push(ProcEvent::Limited);
+                let info = &v["rate_limit_info"];
+                if info["status"] == "rejected" {
+                    // `resetsAt`: seconds since the epoch (milliseconds accepted too).
+                    let resets_at = info["resetsAt"].as_f64().filter(|t| *t > 0.0).map(|t| if t < 1e11 { (t * 1000.0) as u64 } else { t as u64 });
+                    found.push(ProcEvent::Limited { resets_at });
                 }
                 return found;
             }
@@ -245,7 +253,14 @@ impl ChatLog {
     /// `● ` before a tool call, `  ⎿ ` before its result.
     pub fn text(&self, want: usize) -> String {
         let mut out: Vec<String> = vec![];
+        let mut in_history = false;
         for v in &self.events {
+            // Where the earlier sessions (from the transcript) end and this one starts.
+            let history = v["history"] == true;
+            if in_history && !history {
+                out.push(SESSION_MARK.into());
+            }
+            in_history = history;
             match v["type"].as_str().unwrap_or("") {
                 "user" => {
                     let content = &v["message"]["content"];
@@ -345,6 +360,72 @@ fn tool_summary(input: &Value) -> String {
         }
     }
     String::new()
+}
+
+/// The line `read_thread_output` puts where this session's lines start, after earlier ones.
+pub const SESSION_MARK: &str = "──────── this session starts here (lines above are from earlier sessions) ────────";
+
+/// When a limit message says the limit resets ("resets 10:20pm", "resets 5pm (Europe/Paris)",
+/// "resets Dec 4, 10am", "resets 22:00"): the next such time after `now`, in local time.
+pub fn reset_from_text(text: &str, now: chrono::DateTime<chrono::Local>) -> Option<u64> {
+    use chrono::{Datelike, Duration, NaiveTime, TimeZone};
+    let lower = text.to_lowercase();
+    let rest = &lower[lower.find("resets")? + "resets".len()..];
+    let rest: String = rest.chars().take(40).collect();
+    // The first word that reads as a time of day.
+    let words: Vec<&str> = rest.split(|c: char| c.is_whitespace() || c == ',' || c == '(' || c == ')').filter(|w| !w.is_empty()).collect();
+    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+    let mut date = None;
+    let mut time = None;
+    for (i, w) in words.iter().enumerate() {
+        if let Some(month) = MONTHS.iter().position(|m| w.starts_with(m)) {
+            if let Some(Ok(day)) = words.get(i + 1).map(|d| d.parse::<u32>()) {
+                date = chrono::NaiveDate::from_ymd_opt(now.year(), month as u32 + 1, day);
+            }
+            continue;
+        }
+        let (body, ampm) = if let Some(b) = w.strip_suffix("am") {
+            (b, Some(false))
+        } else if let Some(b) = w.strip_suffix("pm") {
+            (b, Some(true))
+        } else if matches!(words.get(i + 1), Some(&"am") | Some(&"pm")) {
+            (*w, Some(words[i + 1] == "pm"))
+        } else {
+            (*w, None)
+        };
+        let mut parts = body.splitn(2, ':');
+        let Some(Ok(mut h)) = parts.next().map(str::parse::<u32>) else { continue };
+        let m = match parts.next() {
+            Some(m) => match m.parse::<u32>() {
+                Ok(m) => m,
+                Err(_) => continue,
+            },
+            // A bare number is a time only with am / pm ("Dec 4" is not one).
+            None if ampm.is_some() => 0,
+            None => continue,
+        };
+        if let Some(pm) = ampm {
+            if !(1..=12).contains(&h) {
+                continue;
+            }
+            h = h % 12 + if pm { 12 } else { 0 };
+        }
+        if let Some(t) = NaiveTime::from_hms_opt(h, m, 0) {
+            time = Some(t);
+            break;
+        }
+    }
+    let time = time?;
+    let mut at = chrono::Local.from_local_datetime(&date.unwrap_or(now.date_naive()).and_time(time)).earliest()?;
+    // Said a moment ago, so it is the next one (a minute's grace for a reset happening now).
+    if at < now - Duration::minutes(1) {
+        at = match date {
+            // "Jan 2" said in December is next year's.
+            Some(d) => chrono::Local.from_local_datetime(&d.with_year(now.year() + 1)?.and_time(time)).earliest()?,
+            None => at + Duration::days(1),
+        };
+    }
+    Some(at.timestamp_millis() as u64)
 }
 
 /// Phrases Claude Code uses. Kept narrow: a thread *talking about* limits must not trip them.
@@ -627,10 +708,35 @@ mod tests {
     #[test]
     fn usage_limit_is_seen_but_not_when_talked_about() {
         let mut log = ChatLog::default();
-        assert!(!log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"we hit your limit check later"}]},"parent_tool_use_id":null}"#).contains(&ProcEvent::Limited));
-        assert!(log.feed(r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 5pm"}]},"parent_tool_use_id":null}"#).contains(&ProcEvent::Limited));
-        assert!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#).contains(&ProcEvent::Limited));
+        let limited = |f: &[ProcEvent]| f.iter().any(|e| matches!(e, ProcEvent::Limited { .. }));
+        assert!(!limited(&log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"we hit your limit check later"}]},"parent_tool_use_id":null}"#)));
+        let found = log.feed(r#"{"type":"assistant","message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your limit · resets 5pm"}]},"parent_tool_use_id":null}"#);
+        assert!(matches!(found[..], [ProcEvent::Limited { resets_at: Some(_) }]), "a limit message is not work: {found:?}");
+        assert_eq!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1764800000}}"#), [ProcEvent::Limited { resets_at: Some(1_764_800_000_000) }]);
+        assert_eq!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected"}}"#), [ProcEvent::Limited { resets_at: None }]);
         assert!(log.feed(r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}}"#).is_empty());
+    }
+
+    #[test]
+    fn reset_time_is_read_from_the_limit_message() {
+        use chrono::{Local, TimeZone};
+        let now = Local.with_ymd_and_hms(2026, 12, 3, 9, 0, 0).unwrap();
+        let at = |text: &str| reset_from_text(text, now).map(|ms| Local.timestamp_millis_opt(ms as i64).unwrap().format("%m-%d %H:%M").to_string());
+        assert_eq!(at("You've hit your 5-hour limit · resets 10:20pm").as_deref(), Some("12-03 22:20"));
+        assert_eq!(at("You've hit your limit · resets 5pm (Europe/Paris)").as_deref(), Some("12-03 17:00"));
+        assert_eq!(at("limit reached · resets 8am").as_deref(), Some("12-04 08:00"), "a time already past today is tomorrow's");
+        assert_eq!(at("usage limit reached, resets Dec 4, 10am").as_deref(), Some("12-04 10:00"));
+        assert_eq!(at("resets Jan 2, 9am").map(|s| s.len()), Some(11));
+        assert_eq!(at("resets 12am").as_deref(), Some("12-04 00:00"));
+        assert_eq!(at("resets 23:30").as_deref(), Some("12-03 23:30"));
+        assert_eq!(at("You've hit your limit"), None, "no time named");
+    }
+
+    #[test]
+    fn text_marks_where_this_session_starts() {
+        let mut log = ChatLog::new(vec![json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "You've hit your limit · resets 10:20pm" }] }, "history": true })]);
+        log.feed(r#"{"type":"assistant","message":{"model":"m","content":[{"type":"text","text":"back at work"}]},"parent_tool_use_id":null}"#);
+        assert_eq!(log.text(10), format!("You've hit your limit · resets 10:20pm\n{SESSION_MARK}\nback at work"));
     }
 
     #[test]

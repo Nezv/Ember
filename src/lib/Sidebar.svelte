@@ -35,6 +35,14 @@
     exited: "ended",
   };
 
+  /** When a limited thread's limit resets. */
+  function limitText(t: ThreadInfo): string | undefined {
+    if (t.status !== "limited" || !t.limit) return undefined;
+    const at = t.limit.resetsAt ?? t.limit.seenAt + 5 * 3600 * 1000;
+    const time = new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    return `Usage limit: resets ${time}${t.limit.resetsAt ? "" : " (about)"}`;
+  }
+
   function popAt(kind: "account" | "filter" | "project", e: MouseEvent, up = false) {
     e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -117,7 +125,7 @@
       menu = { x: e.clientX, y: e.clientY, t };
     }}
   >
-    <span class="state"><span class="sq {t.status}"></span><span class="word">{SHORT[t.status]}</span></span>
+    <span class="state" title={limitText(t)}><span class="sq {t.status}"></span><span class="word">{SHORT[t.status]}</span></span>
     <span class="name">{t.title}</span>
     <span class="acc" class:first={t.account === accounts[0]?.id}>{accountLabel(t.account)}</span>
   </div>

@@ -44,6 +44,18 @@ export interface ThreadInfo {
   usage: Usage | null;
   /** Put away: its session ended, listed under Archived. */
   archived: boolean;
+  /** The last usage limit it hit (kept, stale, after the reset until it works again). */
+  limit: Limit | null;
+  /** When it last did or said anything (ms). */
+  activityAt: number;
+  /** When it was last given a message (ms). */
+  promptAt: number;
+}
+
+export interface Limit {
+  seenAt: number;
+  /** When it resets (ms), when Claude Code said; else 5 hours after seenAt. */
+  resetsAt: number | null;
 }
 
 export interface Usage {

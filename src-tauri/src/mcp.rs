@@ -134,8 +134,11 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
     let effort = json!({ "type": "string", "enum": crate::threads::EFFORTS, "description": "How hard it thinks. Default: the one last chosen in the app (medium unless changed)." });
     json!([
         { "name": "list_threads",
-          "description": "Every thread in the app: id, number, account, title, status (starting, running, idle, attention = waiting for a person, done, blocked, failed, limited = usage limit hit, exited), model, effort, context (tokens used of the window, cost so far), its last report.",
+          "description": STATUS_TEXT_LIST,
           "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "thread_status",
+          "description": "One thread's state, the same fields as one entry of list_threads.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
         { "name": "spawn_thread",
           "description": "Start a worker thread: a new Claude Code session that gets `task` as its first prompt and starts working at once. It shows in the app's sidebar of its account. It ends by calling report_result. Returns its id.",
           "inputSchema": { "type": "object", "properties": {
@@ -159,6 +162,8 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
           "inputSchema": { "type": "object", "properties": { "thread_id": id, "lines": { "type": "integer", "description": "Default 80, max 400." } }, "required": ["thread_id"] } },
     ])
 }
+
+const STATUS_TEXT_LIST: &str = "Every thread in the app, as data (from what the app tracks, not from its screen): id, number, title, account, state (working; waiting = for a person; done = reported done, blocked or failed and given nothing since, see report; idle = running, its turn over; ended = its process is not running; limited = usage limit hit and its reset not come yet), status (the app's own word), running, busy, limit (when one was hit: resetsAt, ISO with offset; resetKnown = Claude Code named it, else 5 hours after seenAt; passed = the reset has come, so the limit is stale), lastActivity (ISO), model, effort, context (used tokens, window, cost in USD), cwd, worktree, report (status, summary, at), now.";
 
 fn config_of(args: &Value) -> crate::threads::Config {
     let s = |k: &str| args[k].as_str().map(str::trim).filter(|v| !v.is_empty()).map(String::from);
@@ -187,19 +192,10 @@ pub async fn call_tool(core: &Arc<Core>, caller: &Caller, name: &str, args: &Val
 
 async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Result<String> {
     match name {
-        "list_threads" => {
-            let list: Vec<Value> = core
-                .list()
-                .into_iter()
-                .map(|t| {
-                    json!({
-                        "id": t.id, "number": t.number, "account": t.account, "title": t.title,
-                        "status": t.status, "busy": t.busy, "cwd": t.cwd, "report": t.report,
-                        "model": t.model, "effort": t.effort, "usage": t.usage,
-                    })
-                })
-                .collect();
-            Ok(serde_json::to_string_pretty(&list)?)
+        "list_threads" => Ok(serde_json::to_string_pretty(&core.statuses())?),
+        "thread_status" => {
+            let t = target(core, args)?;
+            Ok(serde_json::to_string_pretty(&core.status(t.id)?)?)
         }
         "spawn_thread" => {
             let task = args["task"].as_str().filter(|t| !t.trim().is_empty()).ok_or_else(|| anyhow::anyhow!("task is required"))?;
@@ -311,7 +307,7 @@ mod tests {
         assert_eq!(r.status(), 202);
         let tools = x.rpc("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_threads", "spawn_thread", "send_to_thread", "get_thread_result", "read_thread_output"]);
+        assert_eq!(names, ["list_threads", "thread_status", "spawn_thread", "send_to_thread", "get_thread_result", "read_thread_output"]);
 
         let mut wc = client(port, core.token_of(w).unwrap());
         let tools = wc.rpc("tools/list", json!({})).await;
@@ -353,7 +349,7 @@ mod tests {
 
         // A worker can't use the front-door tools.
         let mut wc = client(port, core.token_of(w).unwrap());
-        for name in ["spawn_thread", "list_threads", "send_to_thread", "get_thread_result", "read_thread_output"] {
+        for name in ["spawn_thread", "list_threads", "thread_status", "send_to_thread", "get_thread_result", "read_thread_output"] {
             let (_, err) = wc.call(name, json!({ "task": "x", "account": "main", "thread_id": t.id, "message": "m" })).await;
             assert!(err, "{name} must be refused to a worker");
         }
@@ -375,6 +371,18 @@ mod tests {
         assert_eq!(proc.sent.lock().unwrap().last().unwrap(), "also handle overflow");
         let (text, _) = x.call("list_threads", json!({})).await;
         assert!(text.contains("\"mul\""));
+        let list: Value = serde_json::from_str(&text).unwrap();
+        let mine = list.as_array().unwrap().iter().find(|e| e["id"] == t.id).unwrap();
+        assert_eq!(mine["state"], "working", "it was just sent a message");
+        assert_eq!(mine["model"], "opus");
+        let (text, err) = x.call("thread_status", json!({ "thread_id": t.id })).await;
+        assert!(!err, "{text}");
+        let st: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((st["id"].as_u64(), st["account"].as_str()), (Some(t.id as u64), Some("sub")));
+        assert_eq!(st["report"]["summary"], "mul() added, 1 test passes");
+        assert!(st["lastActivity"].as_str().unwrap().contains('T'), "ISO time: {}", st["lastActivity"]);
+        let (_, err) = x.call("thread_status", json!({ "thread_id": 999 })).await;
+        assert!(err);
     }
 
     #[tokio::test]

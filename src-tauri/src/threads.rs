@@ -104,6 +104,126 @@ pub struct ThreadInfo {
     /// Put away: its session ended, listed apart until taken out again.
     #[serde(default)]
     pub archived: bool,
+    /// The last usage limit it hit, kept after the reset (then it is stale) until it works again.
+    #[serde(default)]
+    pub limit: Option<Limit>,
+    /// When it last did or said anything (ms); 0 in lists saved before this was kept.
+    #[serde(default)]
+    pub activity_at: u64,
+    /// When it was last given a message (ms): a report older than this is not this work's.
+    #[serde(default)]
+    pub prompt_at: u64,
+}
+
+/// A usage limit a thread hit.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Limit {
+    /// When it was seen (ms).
+    pub seen_at: u64,
+    /// When it resets (ms), when Claude Code said.
+    pub resets_at: Option<u64>,
+}
+
+/// A limit that names no reset is taken to last one 5-hour window from when it was seen.
+pub const LIMIT_GUESS_MS: u64 = 5 * 3600 * 1000;
+
+impl Limit {
+    /// When it resets: the time it named, or the guess.
+    pub fn resets(&self) -> u64 {
+        self.resets_at.unwrap_or(self.seen_at + LIMIT_GUESS_MS)
+    }
+    pub fn passed(&self, now: u64) -> bool {
+        now >= self.resets()
+    }
+}
+
+/// What a thread is doing, for whoever checks on it from outside.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// On a turn (or just started with a task).
+    Working,
+    /// Waiting for a person: a permission prompt, a question in the window.
+    Waiting,
+    /// Reported (done, blocked or failed: see the report) and given nothing since.
+    Done,
+    /// Running, its turn over, nothing reported since its last message.
+    Idle,
+    /// Its process is not running.
+    Ended,
+    /// Hit the usage limit, and the reset has not come yet.
+    Limited,
+}
+
+/// The state of a thread: `alive` = its process runs.
+pub fn state_of(info: &ThreadInfo, alive: bool, now: u64) -> State {
+    let reported = info.report.as_ref().is_some_and(|r| r.at >= info.prompt_at);
+    match info.status {
+        Status::Starting | Status::Running => State::Working,
+        Status::Attention => State::Waiting,
+        Status::Limited if !limit_of(info).passed(now) => State::Limited,
+        Status::Done | Status::Blocked | Status::Failed => State::Done,
+        _ if reported => State::Done,
+        _ if !alive => State::Ended,
+        _ => State::Idle,
+    }
+}
+
+/// The thread's limit; a limited thread from a list saved before limits were kept counts from
+/// when its status last changed.
+fn limit_of(info: &ThreadInfo) -> Limit {
+    info.limit.clone().unwrap_or(Limit { seen_at: info.status_at, resets_at: None })
+}
+
+/// A time as ISO 8601 with the local offset ("2026-12-03T22:20:00+01:00").
+pub fn iso(ms: u64) -> String {
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_millis_opt(ms as i64).single() {
+        Some(t) => t.to_rfc3339_opts(chrono::SecondsFormat::Secs, false),
+        None => String::new(),
+    }
+}
+
+/// The worktree a folder is in (`<project>/.worktrees/<name>/...`), if it is in one.
+pub fn worktree_of(cwd: &str) -> Option<String> {
+    let parts: Vec<&str> = cwd.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
+    parts.iter().position(|p| *p == ".worktrees").and_then(|i| parts.get(i + 1)).map(|s| s.to_string())
+}
+
+/// One thread as the front door hands it out (`list_threads`, `thread_status`): all times ISO.
+pub fn status_json(info: &ThreadInfo, alive: bool, now: u64) -> serde_json::Value {
+    let limit = (info.status == Status::Limited || info.limit.is_some()).then(|| {
+        let l = limit_of(info);
+        serde_json::json!({
+            "resetsAt": iso(l.resets()),
+            "resetKnown": l.resets_at.is_some(),
+            "passed": l.passed(now),
+            "seenAt": iso(l.seen_at),
+        })
+    });
+    let activity = [info.activity_at, info.status_at, info.report.as_ref().map_or(0, |r| r.at)].into_iter().max().unwrap_or(0);
+    serde_json::json!({
+        "id": info.id,
+        "number": info.number,
+        "title": info.title,
+        "account": info.account,
+        "state": state_of(info, alive, now),
+        "status": info.status,
+        "running": alive,
+        "busy": info.busy,
+        "archived": info.archived,
+        "limit": limit,
+        "lastActivity": iso(activity),
+        "model": info.model,
+        "effort": info.effort,
+        "context": info.usage.as_ref().map(|u| serde_json::json!({ "used": u.context, "window": u.window, "cost": u.cost })),
+        "usage": info.usage,
+        "cwd": info.cwd,
+        "worktree": worktree_of(&info.cwd),
+        "report": info.report.as_ref().map(|r| serde_json::json!({ "status": r.status, "summary": r.summary, "at": iso(r.at) })),
+        "now": iso(now),
+    })
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -390,6 +510,9 @@ impl Core {
                 effort,
                 usage: None,
                 archived: false,
+                limit: None,
+                activity_at: now,
+                prompt_at: if req.task.is_some() { now } else { 0 },
             };
             reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             id
@@ -522,9 +645,13 @@ impl Core {
     }
 
     fn on_proc_event(&self, id: u32, generation: u64, ev: ProcEvent) {
-        let current = self.reg.lock().unwrap().threads.get(&id).is_some_and(|e| e.generation == generation);
-        if !current {
-            return;
+        {
+            let mut reg = self.reg.lock().unwrap();
+            match reg.threads.get_mut(&id) {
+                // Kept without a redraw: the front door reads it when asked.
+                Some(e) if e.generation == generation => e.info.activity_at = now_ms(),
+                _ => return,
+            }
         }
         match ev {
             ProcEvent::Exited(_) => {
@@ -539,20 +666,32 @@ impl Core {
                     i.busy = false;
                 });
             }
-            ProcEvent::Limited => {
-                if self.get(id).is_some_and(|i| i.status != Status::Limited) {
+            ProcEvent::Limited { resets_at } => {
+                let Some(old) = self.get(id) else { return };
+                // One limit shows as several events (the rate-limit event, the message, the
+                // turn's end): the first that names its reset wins.
+                let same = old.status == Status::Limited && old.limit.as_ref().is_some_and(|l| !l.passed(now_ms()));
+                let resets_at = if same { old.limit.as_ref().and_then(|l| l.resets_at).or(resets_at) } else { resets_at };
+                let seen_at = if same { old.limit.as_ref().map_or(now_ms(), |l| l.seen_at) } else { now_ms() };
+                let limit = Some(Limit { seen_at, resets_at });
+                if !same || old.limit != limit {
                     self.update(id, |i| {
                         i.status = Status::Limited;
                         i.busy = false;
+                        i.limit = limit;
                     });
                 }
             }
             ProcEvent::Working => {
-                if self.get(id).is_some_and(|i| matches!(i.status, Status::Starting | Status::Idle | Status::Attention)) {
+                // Working again: the limit (if any) is over.
+                if self.get(id).is_some_and(|i| matches!(i.status, Status::Starting | Status::Idle | Status::Attention | Status::Limited)) {
                     self.update(id, |i| {
                         i.status = Status::Running;
                         i.busy = true;
+                        i.limit = None;
                     });
+                } else if self.get(id).is_some_and(|i| i.limit.is_some()) {
+                    self.update(id, |i| i.limit = None);
                 }
             }
             ProcEvent::Usage { context, window, cost } => {
@@ -808,6 +947,9 @@ impl Core {
         }
         p.send(&clean)?;
         self.update(id, |i| {
+            let now = now_ms();
+            i.prompt_at = now;
+            i.activity_at = now;
             i.busy = true;
             if i.status != Status::Starting {
                 i.status = Status::Running;
@@ -842,6 +984,7 @@ impl Core {
             }
             HookEvent::PromptSubmitted => {
                 self.update(id, |i| {
+                    i.activity_at = now_ms();
                     i.status = Status::Running;
                     i.busy = true;
                 });
@@ -871,6 +1014,7 @@ impl Core {
         };
         let report = Report { status: status.into(), summary: summary.into(), details, at: now_ms() };
         self.update(id, |i| {
+            i.activity_at = report.at;
             i.report = Some(report);
             i.status = st;
             i.busy = false;
@@ -910,6 +1054,43 @@ impl Core {
                 None => WaitItem { thread_id: *id, title: "(closed)".into(), account: String::new(), status: Status::Exited, settled: true, report: None },
             })
             .collect()
+    }
+
+    /// A limited thread whose reset time has passed is limited no more: idle when its process
+    /// still runs, ended when not. Run before the front door answers and every minute.
+    pub fn expire_limits(&self, now: u64) {
+        let expired: Vec<(u32, bool)> = {
+            let reg = self.reg.lock().unwrap();
+            reg.threads
+                .values()
+                .filter(|e| e.info.status == Status::Limited && limit_of(&e.info).passed(now))
+                .map(|e| (e.info.id, e.proc.is_some()))
+                .collect()
+        };
+        for (id, alive) in expired {
+            self.update(id, |i| {
+                if i.status == Status::Limited {
+                    i.status = if alive { Status::Idle } else { Status::Exited };
+                }
+            });
+        }
+    }
+
+    /// Every thread's state, as the front door hands it out.
+    pub fn statuses(&self) -> Vec<serde_json::Value> {
+        let now = now_ms();
+        self.expire_limits(now);
+        let reg = self.reg.lock().unwrap();
+        reg.threads.values().map(|e| status_json(&e.info, e.proc.is_some(), now)).collect()
+    }
+
+    /// One thread's state, as the front door hands it out.
+    pub fn status(&self, id: u32) -> anyhow::Result<serde_json::Value> {
+        let now = now_ms();
+        self.expire_limits(now);
+        let reg = self.reg.lock().unwrap();
+        let e = reg.threads.get(&id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        Ok(status_json(&e.info, e.proc.is_some(), now))
     }
 
     /// The thread's last report and the last thing it said, from its transcript.
@@ -1188,7 +1369,7 @@ mod tests {
         let id = worker(&core, "sub", "task");
         let (_, proc) = spawner.last();
         let ev = proc.events.lock().unwrap();
-        ev.as_ref().unwrap()(ProcEvent::Limited);
+        ev.as_ref().unwrap()(ProcEvent::Limited { resets_at: None });
         assert_eq!(core.get(id).unwrap().status, Status::Limited);
         ev.as_ref().unwrap()(ProcEvent::Exited(Some(0)));
         assert_eq!(core.get(id).unwrap().status, Status::Exited);
@@ -1196,6 +1377,99 @@ mod tests {
         // What it said can still be read.
         *proc.screen.lock().unwrap() = "last words".into();
         assert_eq!(core.screen(id, 10).unwrap(), "last words");
+    }
+
+    #[test]
+    fn a_limit_is_current_until_its_reset_then_stale() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "sub", "task");
+        let (_, proc) = spawner.last();
+        let now = now_ms();
+        let in_an_hour = now + 3_600_000;
+        // The rate-limit event names the reset; the message and the turn's end that follow
+        // (with a time read from text, or none) don't replace it.
+        proc.emit(ProcEvent::Limited { resets_at: Some(in_an_hour) });
+        proc.emit(ProcEvent::Limited { resets_at: Some(in_an_hour + 60_000) });
+        proc.emit(ProcEvent::Limited { resets_at: None });
+        let i = core.get(id).unwrap();
+        assert_eq!(i.limit.as_ref().unwrap().resets_at, Some(in_an_hour));
+        assert_eq!(state_of(&i, true, now), State::Limited);
+        let st = core.status(id).unwrap();
+        assert_eq!(st["state"], "limited");
+        assert_eq!(st["limit"]["passed"], false);
+        assert_eq!(st["limit"]["resetKnown"], true);
+        assert_eq!(st["limit"]["resetsAt"], iso(in_an_hour));
+        let t = iso(in_an_hour);
+        assert!(t.len() == 25 && matches!(&t[19..20], "+" | "-"), "with its offset: {t}");
+
+        // Once the reset has passed it is not limited any more, at read time and in the list.
+        assert_eq!(state_of(&i, true, in_an_hour + 1), State::Idle);
+        assert_eq!(state_of(&i, false, in_an_hour + 1), State::Ended);
+        core.expire_limits(in_an_hour + 1);
+        let i = core.get(id).unwrap();
+        assert_eq!(i.status, Status::Idle, "running, so idle");
+        assert!(i.limit.is_some(), "kept, now stale");
+        let j = status_json(&i, true, in_an_hour + 1);
+        assert_eq!((j["state"].as_str(), j["limit"]["passed"].as_bool()), (Some("idle"), Some(true)));
+
+        // A limit that named no reset counts five hours from when it was seen.
+        proc.emit(ProcEvent::Limited { resets_at: None });
+        let i = core.get(id).unwrap();
+        let seen = i.limit.as_ref().unwrap().seen_at;
+        assert_eq!(state_of(&i, true, seen + LIMIT_GUESS_MS - 1), State::Limited);
+        assert_eq!(state_of(&i, true, seen + LIMIT_GUESS_MS), State::Idle);
+        assert_eq!(status_json(&i, true, seen)["limit"]["resetKnown"], false);
+
+        // Working again ends it.
+        proc.emit(ProcEvent::Working);
+        let i = core.get(id).unwrap();
+        assert_eq!((i.status, i.limit.is_none()), (Status::Running, true));
+
+        // A limit with the process gone and the reset past: ended, not limited.
+        proc.emit(ProcEvent::Limited { resets_at: Some(now) });
+        core.stop(id);
+        core.expire_limits(now + 1);
+        assert_eq!(core.status(id).unwrap()["state"], "ended");
+    }
+
+    #[test]
+    fn done_idle_and_ended_are_told_apart() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "sub", "task");
+        let (_, proc) = spawner.last();
+        let state = |c: &Core| c.status(id).unwrap()["state"].as_str().unwrap().to_string();
+        assert_eq!(state(&core), "working", "started with a task");
+        proc.emit(ProcEvent::TurnEnded { error: false });
+        assert_eq!(state(&core), "idle", "turn over, nothing reported");
+        let tok = core.token_of(id).unwrap();
+        core.on_hook(&tok, HookEvent::NeedsYou);
+        assert_eq!(state(&core), "waiting");
+        core.on_hook(&tok, HookEvent::Stopped);
+        std::thread::sleep(Duration::from_millis(2));
+        core.report(id, "blocked", "which name?", None).unwrap();
+        assert_eq!(state(&core), "done");
+        assert_eq!(core.status(id).unwrap()["report"]["status"], "blocked");
+        // Ended after reporting: still done, its work is reported.
+        core.stop(id);
+        assert_eq!(core.get(id).unwrap().status, Status::Exited);
+        assert_eq!(state(&core), "done");
+        // Given more work after the report: no longer done.
+        core.resume(id).unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        core.send(id, "now rename it").unwrap();
+        assert_eq!(state(&core), "working");
+        let (_, proc) = spawner.last();
+        proc.emit(ProcEvent::TurnEnded { error: false });
+        assert_eq!(state(&core), "idle");
+        core.stop(id);
+        assert_eq!(state(&core), "ended", "not running, and the report is older than its last message");
+
+        let other = worker(&core, "sub", "t");
+        let j = core.status(other).unwrap();
+        assert_eq!(j["running"], true);
+        assert!(j["limit"].is_null() && j["report"].is_null());
+        assert_eq!(worktree_of(r"C:\x\Tandem\.worktrees\thread-status\src"), Some("thread-status".into()));
+        assert_eq!(worktree_of("C:/x/Make Alive"), None);
     }
 
     #[tokio::test]
