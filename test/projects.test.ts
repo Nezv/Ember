@@ -26,6 +26,23 @@ test("the tree groups worktrees and Unsorted, of this project only", () => {
   assert.deepEqual(p.tree([t(7, B, "idle", { cwd: "C:\\G\\Tandem\\.worktrees\\x" })], B).root.map((x) => x.id), [7]);
 });
 
+test("fix threads have their own group, after the items and before Unsorted", () => {
+  const list = [
+    t(1, A, "idle"),
+    t(2, A, "idle", { item: "F002", cwd: A + "\\.worktrees\\city" }),
+    t(3, A, "idle", { cwd: A + "\\.worktrees\\stairs" }),
+    t(4, A, "idle", { item: null }),
+    t(5, A, "idle", { item: "F001" }),
+    t(6, A, "idle", { item: null, title: "F003 Old one" }),
+  ];
+  const tr = p.tree(list, A);
+  assert.deepEqual(tr.root.map((x) => x.id), [1]);
+  assert.deepEqual(tr.folders.map((f) => [f.name, f.items.map((x) => x.id)]), [["stairs", [3]], ["Fixes", [2, 5, 6]], ["Unsorted", [4]]]);
+  // In the list: the worktrees, the rest, then Fixes and Unsorted at the end.
+  assert.deepEqual(p.groups(tr).before.map((f) => f.name), ["stairs"]);
+  assert.deepEqual(p.groups(tr).after.map((f) => f.name), ["Fixes", "Unsorted"]);
+});
+
 test("the switcher offers the saved projects, the current folder and every thread's", () => {
   const list = p.projectList([{ name: "MA", path: "C:/G/Make Alive" }], "C:\\G\\Vox", threads);
   assert.deepEqual(list.map((x) => x.name), ["Vox", "MA", "Ember"]);

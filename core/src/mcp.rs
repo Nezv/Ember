@@ -143,7 +143,7 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
           "description": "Start a worker thread: a new Claude Code session that gets `task` as its first prompt and starts working at once. It shows in the app's sidebar of its account. It ends by calling report_result. Returns its id.",
           "inputSchema": { "type": "object", "properties": {
               "task": { "type": "string", "description": "The whole brief: goal, files, constraints, how to check it. The worker knows nothing else." },
-              "item": { "type": "string", "description": "The item of the folder's PROGRESS.md the thread works under, like S023. Required when the folder has a plan." },
+              "item": { "type": "string", "description": "The item of the folder's PROGRESS.md the thread works under, like S023, or a fix of its FIXES.md, like F002. Required when the folder has a plan." },
               "title": { "type": "string", "description": "A short name, at most 4 words; the title becomes 'S023 Short name'. Default: from the task." },
               "account": { "type": "string", "enum": accounts, "description": "Which account runs it." },
               "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." },
@@ -412,6 +412,25 @@ mod tests {
         assert!(tools["result"]["tools"][2]["inputSchema"]["properties"]["item"].is_object());
         let (text, _) = x.call("list_threads", json!({})).await;
         assert!(text.contains("\"item\": \"S003\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn fixes_spawn_thread_takes_a_fix() {
+        let (core, _s, d, port, _w) = setup().await;
+        let a = d.path().join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("project.toml"), "name = \"A\"\n").unwrap();
+        std::fs::write(a.join("FIXES.md"), "## [ ] F002 · City textured\n").unwrap();
+        core.set_plans(Arc::new(testing::FakePlans(vec![("A".into(), vec!["S003"])])));
+        let mut x = client(port, KEY.into());
+        let mut args = json!({ "task": "do it", "account": "sub", "cwd": a.to_string_lossy(), "title": "City textured", "item": "F009" });
+        let (text, err) = x.call("spawn_thread", args.clone()).await;
+        assert!(err && text.contains("add it to FIXES.md first"), "{text}");
+        args["item"] = "F002".into();
+        let (text, err) = x.call("spawn_thread", args).await;
+        assert!(!err && text.contains("F002 City textured"), "{text}");
+        let (text, _) = x.call("list_threads", json!({})).await;
+        assert!(text.contains("\"item\": \"F002\""), "{text}");
     }
 
     #[tokio::test]

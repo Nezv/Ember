@@ -1,6 +1,8 @@
 //! Every thread belongs to an item of its project's plan (`S023`) and is titled `S023 Short name`.
 //! The plan is read through the workstation's own parser (`ws progress --json`); threads saved
 //! before items existed are sorted once, from their title and first prompt, with no model call.
+//! A thread may instead work under a fix (`F002`, listed in the project's `FIXES.md`): a repair to
+//! finished work, outside the plan.
 //! Also here: which project a folder belongs to.
 
 use std::path::{Path, PathBuf};
@@ -90,7 +92,35 @@ pub fn parse_plan(json: &str) -> anyhow::Result<Vec<Item>> {
     Ok(out)
 }
 
-/// The first item id (`S` and three digits, on its own) in a text.
+/// A fix's id: `F` and three digits.
+pub fn is_fix(id: &str) -> bool {
+    id.len() == 4 && id.starts_with('F') && id.bytes().skip(1).all(|c| c.is_ascii_digit())
+}
+
+/// The fixes of the project `folder` is in: `FIXES.md` next to its plan file, headings
+/// `## [ ] F### · name`. A worktree also counts its project's file, its own entries first.
+/// Empty with no project or no file. (`ws` reads the same: `wslib/fixes.py`.)
+pub fn fixes_of(folder: &str) -> Vec<Item> {
+    let base = base_folder(folder);
+    let mut out: Vec<Item> = vec![];
+    for dir in [folder, base.as_str()] {
+        let root = crate::map::project_root(Path::new(dir));
+        let Ok(toml) = std::fs::read_to_string(root.join("project.toml")) else { continue };
+        let plan = root.join(crate::map::toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
+        let Ok(text) = std::fs::read_to_string(plan.with_file_name("FIXES.md")) else { continue };
+        for line in text.trim_start_matches('\u{feff}').lines() {
+            let Some(rest) = line.strip_prefix("## [") else { continue };
+            let Some((status, rest)) = rest.split_once("] ") else { continue };
+            let Some((id, name)) = rest.split_once(" · ") else { continue };
+            if [" ", "x", "~"].contains(&status) && is_fix(id) && !out.iter().any(|f| f.id == id) {
+                out.push(Item { id: id.into(), name: name.trim().into(), status: status.into(), ..Default::default() });
+            }
+        }
+    }
+    out
+}
+
+/// The first item or fix id (`S` or `F` and three digits, on its own) in a text.
 pub fn find_item(text: &str) -> Option<String> {
     ids_in(text).next().map(|(a, b)| text[a..b].to_string())
 }
@@ -156,10 +186,10 @@ pub fn short_name(text: &str) -> String {
     }
 }
 
-/// Where the item ids are in a text: `S` and three digits, not part of a longer word.
+/// Where the item and fix ids are in a text: `S` or `F` and three digits, not part of a longer word.
 fn ids_in(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let b = text.as_bytes();
-    text.match_indices('S').filter_map(move |(i, _)| {
+    text.match_indices(['S', 'F']).filter_map(move |(i, _)| {
         let end = i + 4;
         let digits = b.get(i + 1..end).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
         let alone = !text[..i].chars().next_back().is_some_and(char::is_alphanumeric) && !b.get(end).is_some_and(u8::is_ascii_alphanumeric);
@@ -209,12 +239,14 @@ fn bare_title(title: &str) -> &str {
     t
 }
 
-/// Where an old thread belongs: its item (the id in its title, else the one given to it by hand,
-/// else the first in its first prompt, else none: Unsorted) and its new title. A short old name is
+/// Where an old thread belongs: its item or fix (the id in its title, else the one given to it by
+/// hand, else the first item in its first prompt, else none: Unsorted; a prompt's fix ids don't
+/// count, they are often another thread's) and its new title. A short old name is
 /// kept; a long one or "New thread" gives way to the first prompt's heading. A name written by hand
 /// (`named`) wins over all of those.
 pub fn sort(title: &str, prompt: Option<&str>, given: Option<&str>, named: Option<&str>) -> (Option<String>, String) {
-    let item = find_item(title).or_else(|| given.map(String::from)).or_else(|| prompt.and_then(find_item));
+    let in_prompt = |p: &str| ids_in(p).map(|(a, b)| p[a..b].to_string()).find(|id| !is_fix(id));
+    let item = find_item(title).or_else(|| given.map(String::from)).or_else(|| prompt.and_then(in_prompt));
     if let Some(name) = named.map(str::trim).filter(|n| !n.is_empty()) {
         let new = match &item {
             Some(i) => format!("{i} {name}"),
@@ -284,6 +316,42 @@ mod tests {
         for no in ["RS485 bus", "S12 x", "S1234", "XS003", "s003", ""] {
             assert_eq!(find_item(no), None, "{no}");
         }
+    }
+
+    #[test]
+    fn fixes_ids_are_items_too() {
+        assert_eq!(find_item("F002 City textured").as_deref(), Some("F002"));
+        for no in ["F12 x", "F1234", "XF003", "f003", "0xF000"] {
+            assert_eq!(find_item(no), None, "{no}");
+        }
+        assert!(is_fix("F001"));
+        assert!(!is_fix("S001") && !is_fix("F01") && !is_fix("F001 x"));
+        // A thread titled with a fix is sorted under it, whatever its prompt names.
+        assert_eq!(sort("F002 City textured", Some("# Make Alive S028"), None, None), (Some("F002".into()), "F002 City textured".into()));
+        // A fix only mentioned in a prompt doesn't make an old thread a fix.
+        assert_eq!(sort("Lamps", Some("F001 is another thread's, yours is S007"), None, None).0.as_deref(), Some("S007"));
+    }
+
+    #[test]
+    fn fixes_come_from_fixes_md_next_to_the_plan() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let dir = |q: &std::path::Path| q.to_string_lossy().into_owned();
+        assert!(fixes_of(&dir(p)).is_empty(), "no project");
+        std::fs::write(p.join("project.toml"), "name = \"P\"\n").unwrap();
+        assert!(fixes_of(&dir(p)).is_empty(), "no file");
+        std::fs::write(p.join("FIXES.md"), "# Fixes\n- `## [ ] F### · name` is a fix.\n\n## [x] F001 · Rest\n> fixes: S001\n\n## [~] F002 · City · textured\n").unwrap();
+        let sub = p.join("src");
+        std::fs::create_dir_all(&sub).unwrap();
+        let got: Vec<_> = fixes_of(&dir(&sub)).into_iter().map(|f| (f.id, f.name, f.status)).collect();
+        assert_eq!(got, [("F001".into(), "Rest".into(), "x".into()), ("F002".into(), "City · textured".to_string(), "~".to_string())]);
+        // A worktree also counts its project's file; its own entries come first.
+        let wt = p.join(".worktrees").join("w");
+        std::fs::create_dir_all(&wt).unwrap();
+        std::fs::write(wt.join("project.toml"), "name = \"P\"\n").unwrap();
+        std::fs::write(wt.join("FIXES.md"), "## [ ] F002 · Newer\n## [ ] F009 · Only here\n").unwrap();
+        let got: Vec<_> = fixes_of(&dir(&wt)).into_iter().map(|f| (f.id, f.name)).collect();
+        assert_eq!(got, [("F002".into(), "Newer".to_string()), ("F009".into(), "Only here".into()), ("F001".into(), "Rest".into())]);
     }
 
     #[test]

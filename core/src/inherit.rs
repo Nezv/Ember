@@ -3,6 +3,8 @@
 //! is data, written once (Shell's `data/inheritance.json`), never guessed again. A thread matches
 //! only by its id *and* a folder under the old one, so a later thread that reuses an id elsewhere is
 //! never moved. New threads never need it: they run in their project's folder.
+//! An entry with `refile` also files a thread that already has an item (a plan item that turned out
+//! to be a fix): applied once, and only to the conversation it names (`sessionId`).
 
 use serde::Deserialize;
 
@@ -27,6 +29,11 @@ pub struct Inherited {
     /// The short name written for it by hand, used when its saved thread is first sorted.
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// Give the thread this item and title even though it is already filed.
+    #[serde(default)]
+    pub refile: bool,
 }
 
 pub(crate) fn norm(p: &str) -> String {
@@ -56,6 +63,13 @@ impl Inheritance {
     /// The name it was given, when it was given one.
     pub fn title_of(&self, id: u32, cwd: &str) -> Option<String> {
         self.entry(id, cwd).and_then(|t| t.title.clone())
+    }
+
+    /// The item and name a thread is to be filed under again: the entry must say `refile`, give
+    /// both, and name this conversation.
+    pub fn refile_of(&self, id: u32, cwd: &str, session: &str) -> Option<(String, String)> {
+        let t = self.entry(id, cwd).filter(|t| t.refile && t.session_id.as_deref() == Some(session))?;
+        Some((t.item.clone()?, t.title.clone()?))
     }
 
     fn entry(&self, id: u32, cwd: &str) -> Option<&Inherited> {

@@ -71,6 +71,14 @@ test("threads land under their item; the rest are Unsorted; only this project's"
   assert.equal(m.threadLine(th(5, A, "S007", "S007 Building lots")), "#5 S007 Building lots");
 });
 
+test("fix threads are left off the map: in no area, not in Unsorted", () => {
+  const fixes = [th(40, A, "F001"), th(41, A, "F002", "F002 City textured"), th(42, A, null, "F003 Old one")];
+  const all = [...threads, ...fixes];
+  assert.deepEqual(m.overview(data(), all, A), m.overview(data(), threads, A));
+  for (const num of ["1.1", "1.3", m.UNSORTED]) assert.deepEqual(m.areaView(data(), all, A, num), m.areaView(data(), threads, A, num));
+  assert.equal(m.overview(data(), fixes, A).unsorted, null);
+});
+
 test("a plan with missing fields still draws", () => {
   const thin = [{ areas: [{ items: [{}, { id: "S002", needs: "S001, S999" }] }, {}] }, {}, null];
   const o = m.overview(data(thin), threads, A);
