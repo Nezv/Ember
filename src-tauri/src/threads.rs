@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Settings};
 use crate::hooks::{self, HookEvent};
 use crate::persist;
+use crate::usage;
 use crate::chat::{self, EventSinkUi, LaunchSpec, Proc, ProcEvent, Spawner};
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -335,6 +336,8 @@ pub struct Core {
     external_key: Mutex<Option<String>>,
     /// The app is closing: the list on disk keeps what each thread was doing before the end.
     closing: std::sync::atomic::AtomicBool,
+    /// Usage for the right pane (limits from the stream, tokens from the transcripts).
+    pub usage: Arc<usage::Tracker>,
 }
 
 pub fn now_ms() -> u64 {
@@ -349,7 +352,6 @@ impl Core {
         let saved = persist::load(&data_dir.join("threads.json"));
         let (version, _) = tokio::sync::watch::channel(0u64);
         Arc::new_cyclic(|me| Core {
-            data_dir,
             settings: Mutex::new(settings),
             reg: Mutex::new(Registry { next_id: 1, next_number: 1, ..Default::default() }),
             saved: Mutex::new(saved),
@@ -360,6 +362,8 @@ impl Core {
             me: me.clone(),
             external_key: Mutex::new(None),
             closing: std::sync::atomic::AtomicBool::new(false),
+            usage: Arc::new(usage::Tracker::new(data_dir.join("usage.json"))),
+            data_dir,
         })
     }
 
@@ -633,6 +637,53 @@ impl Core {
         Ok(())
     }
 
+    /// The accounts as the usage pane needs them: (id, config folder) and (id, label).
+    pub fn usage_accounts(&self) -> (Vec<(String, PathBuf)>, Vec<(String, String)>) {
+        let s = self.settings();
+        (
+            s.accounts.iter().map(|a| (a.id.clone(), a.config_path())).collect(),
+            s.accounts.iter().map(|a| (a.id.clone(), a.label.clone())).collect(),
+        )
+    }
+
+    pub fn usage_view(&self) -> usage::UsageView {
+        self.usage.view(&self.usage_accounts().1, now_ms())
+    }
+
+    /// Reads new transcript lines and tells the window what changed (called off the UI thread).
+    pub fn usage_tick(&self, scan: bool, now_please: bool) {
+        let (dirs, labels) = self.usage_accounts();
+        if scan {
+            self.usage.scan(&dirs, now_ms());
+        }
+        self.usage.publish(&labels, now_ms(), now_please);
+    }
+
+    /// Asks the CLI for an account's limits: one tiny call (see `usage::probe_args`), in the
+    /// background. Only when the person asks: it uses a little of the account's usage.
+    pub fn refresh_usage(&self, account: &str) -> anyhow::Result<()> {
+        let settings = self.settings();
+        let acc = settings.account(account).ok_or_else(|| anyhow::anyhow!("no account {account}"))?.clone();
+        let Some(me) = self.me.upgrade() else { return Ok(()) };
+        if me.usage.is_refreshing(account) {
+            return Ok(());
+        }
+        me.usage.set_refreshing(account, true);
+        me.usage_tick(false, true);
+        let program = settings.claude_path.clone();
+        let cwd = std::env::temp_dir();
+        let account = account.to_string();
+        std::thread::Builder::new().name("usage-refresh".into()).spawn(move || {
+            let env = acc.env(std::env::vars());
+            if let Ok(Some(l)) = usage::probe_limits(&program, &env, &cwd, std::time::Duration::from_secs(90)) {
+                me.usage.on_limits(&account, l);
+            }
+            me.usage.set_refreshing(&account, false);
+            me.usage_tick(true, true);
+        })?;
+        Ok(())
+    }
+
     fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
         let other = settings.other_account(&info.account).map(|a| a.id.clone()).unwrap_or_default();
         let accounts = settings.accounts.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ");
@@ -713,6 +764,11 @@ impl Core {
                 } else if let Some(e) = self.reg.lock().unwrap().threads.get_mut(&id) {
                     // Kept, but not worth a redraw or a save.
                     e.info.usage = Some(u);
+                }
+            }
+            ProcEvent::Windows(l) => {
+                if let Some(account) = self.get(id).map(|i| i.account) {
+                    self.usage.on_limits(&account, l);
                 }
             }
             ProcEvent::TurnEnded { .. } => {
@@ -1377,6 +1433,20 @@ mod tests {
         // What it said can still be read.
         *proc.screen.lock().unwrap() = "last words".into();
         assert_eq!(core.screen(id, 10).unwrap(), "last words");
+    }
+
+    #[test]
+    fn rate_limit_windows_go_to_the_threads_account() {
+        let (core, spawner, _d) = core();
+        worker(&core, "sub", "task");
+        let (_, proc) = spawner.last();
+        let now = now_ms();
+        let w = |u| Some(usage::Window { utilization: u, resets_at: now + 3_600_000 });
+        proc.emit(ProcEvent::Windows(usage::Limits { five_hour: w(0.4), seven_day: w(0.1), seen_at: now }));
+        let v = core.usage_view();
+        let sub = v.accounts.iter().find(|a| a.id == "sub").unwrap();
+        assert_eq!(sub.limits.as_ref().unwrap().five_hour.as_ref().unwrap().utilization, 0.4);
+        assert!(v.accounts.iter().find(|a| a.id == "main").unwrap().limits.is_none());
     }
 
     #[test]
