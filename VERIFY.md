@@ -70,7 +70,7 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **new-thread-item** · New thread picks an item (S003) — Ctrl+N or + asks which item of the project's plan the thread works under (the Now and started ones on top) and a short name; a folder with no plan starts a thread at once.
   - see: ../Shell/.probe/shot/new-thread.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **threads-sorted** · The old threads, sorted (S003) — after installing, each old thread is titled `S### Short name` under its item, or sits in Unsorted; some new names come from the first prompt's heading and may read worse than the old ones (rename them by hand; the old title is kept).
+- [ ] **threads-sorted** · The old threads, sorted (S003) — after installing, each old thread is titled `S### Short name` under its item, or sits in Unsorted; short old names are kept; long ones and "New thread" take the first prompt's heading (rename by hand if one reads badly; the old title is kept).
   - see: core/src/items.rs
   - make: cargo test --manifest-path C:\Users\Nez\Desktop\GitHub\Ember\core\Cargo.toml --target-dir C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target real_threads -- --ignored --nocapture
 

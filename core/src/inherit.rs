@@ -21,6 +21,9 @@ pub struct Inherited {
     pub old_folder: String,
     /// The project folder it belongs to now.
     pub project: String,
+    /// The item of that project it worked under, when its title names none.
+    #[serde(default)]
+    pub item: Option<String>,
 }
 
 pub(crate) fn norm(p: &str) -> String {
@@ -39,7 +42,16 @@ impl Inheritance {
 
     /// The project a thread belongs to, when it was assigned one.
     pub fn project_of(&self, id: u32, cwd: &str) -> Option<String> {
-        self.threads.iter().find(|t| t.id == id && under(cwd, &t.old_folder)).map(|t| t.project.clone())
+        self.entry(id, cwd).map(|t| t.project.clone())
+    }
+
+    /// The item it was given, when it was given one.
+    pub fn item_of(&self, id: u32, cwd: &str) -> Option<String> {
+        self.entry(id, cwd).and_then(|t| t.item.clone())
+    }
+
+    fn entry(&self, id: u32, cwd: &str) -> Option<&Inherited> {
+        self.threads.iter().find(|t| t.id == id && under(cwd, &t.old_folder))
     }
 }
 

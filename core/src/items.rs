@@ -193,19 +193,36 @@ pub fn titled(item: &str, name: &str) -> anyhow::Result<String> {
     Ok(format!("{item} {}", name.split_whitespace().collect::<Vec<_>>().join(" ")))
 }
 
-/// Where an old thread belongs: its item (the id in its title, else the first in its first prompt,
-/// else none: Unsorted) and its new title.
-pub fn sort(title: &str, prompt: Option<&str>) -> (Option<String>, String) {
-    // Already `S023 Short name`: nothing to change.
-    if let Some((first, rest)) = title.split_once(' ') {
-        if find_item(first).as_deref() == Some(first) && titled(first, rest).is_ok_and(|t| t == title) {
-            return (Some(first.to_string()), title.to_string());
+/// A title without the ids it starts with: `S023`, a range like `S012-S014`, or "1.1".
+fn bare_title(title: &str) -> &str {
+    let mut t = title.trim();
+    while let Some((first, rest)) = t.split_once(' ') {
+        let ids: Vec<(usize, usize)> = ids_in(first).collect();
+        let range = ids.first().is_some_and(|i| i.0 == 0)
+            && first.char_indices().all(|(n, c)| ids.iter().any(|&(a, b)| n >= a && n < b) || "-–:".contains(c));
+        let numbered = first.contains('.') && first.starts_with(|c: char| c.is_ascii_digit()) && first.chars().all(|c| c.is_ascii_digit() || c == '.');
+        if !range && !numbered {
+            break;
         }
+        t = rest.trim_start_matches(|c: char| !c.is_alphanumeric());
     }
-    let item = find_item(title).or_else(|| prompt.and_then(find_item));
-    let mut name = prompt.and_then(heading).map(short_name).unwrap_or_default();
+    t
+}
+
+/// Where an old thread belongs: its item (the id in its title, else the one given to it by hand,
+/// else the first in its first prompt, else none: Unsorted) and its new title. A short old name is
+/// kept; a long one or "New thread" gives way to the first prompt's heading.
+pub fn sort(title: &str, prompt: Option<&str>, given: Option<&str>) -> (Option<String>, String) {
+    let item = find_item(title).or_else(|| given.map(String::from)).or_else(|| prompt.and_then(find_item));
+    let old = bare_title(title);
+    let short = !old.is_empty() && old != "New thread" && old.split_whitespace().count() <= NAME_WORDS && old.chars().count() <= NAME_CHARS;
+    let mut name = if short { old.to_string() } else { prompt.and_then(heading).map(short_name).unwrap_or_default() };
     if name.is_empty() {
-        name = short_name(title);
+        // An unnamed thread with nothing to go by keeps its words.
+        if item.is_none() && prompt.is_none() {
+            return (None, title.to_string());
+        }
+        name = short_name(old);
     }
     if name.is_empty() {
         name = "Thread".into();
@@ -214,10 +231,6 @@ pub fn sort(title: &str, prompt: Option<&str>) -> (Option<String>, String) {
         Some(i) => format!("{i} {name}"),
         None => name,
     };
-    // An unnamed thread keeps its words.
-    if item.is_none() && prompt.is_none() {
-        return (None, title.to_string());
-    }
     (item, new)
 }
 
@@ -295,17 +308,30 @@ mod tests {
 
     #[test]
     fn items_old_threads_sort_once_and_the_same_way() {
+        let s = |title, prompt| sort(title, prompt, None);
+        let to = |item: &str, title: &str| (Some(item.to_string()), title.to_string());
         // A title already in the new form is kept.
-        assert_eq!(sort("S007 Building lots and specs", Some("# S009 Other")), (Some("S007".into()), "S007 Building lots and specs".into()));
-        // The id in the title wins; the name is the prompt's heading.
-        assert_eq!(sort("S018-S022 Agent tooling", Some("# Make Alive: how the agents work here (S018 to S022)\nS019")), (Some("S018".into()), "S018 How the agents work".into()));
-        // No heading: the title, trimmed.
-        assert_eq!(sort("S012-S014 Street from buildings", Some("New task: S012")), (Some("S012".into()), "S012 Street from buildings".into()));
-        // The id from the first prompt.
-        assert_eq!(sort("Bench work", Some("# Finish the branch\nsee S004 and S001")), (Some("S004".into()), "S004 Finish the branch".into()));
+        assert_eq!(s("S007 Building lots and specs", Some("# S009 Other")), to("S007", "S007 Building lots and specs"));
+        // A short old title stays; a leading range keeps its first id.
+        assert_eq!(s("S018-S022 Agent tooling", Some("# Make Alive: how the agents work here
+S019")), to("S018", "S018 Agent tooling"));
+        assert_eq!(s("S012-S014 Street from buildings", Some("New task: S012")), to("S012", "S012 Street from buildings"));
+        assert_eq!(s("Usage panel", Some("# Tandem: the right pane shows Claude usage")), (None, "Usage panel".into()));
+        // A "1.1"-style id doesn't count, and goes.
+        assert_eq!(s("1.1 Finish Bench modules", Some("# Finish the branch
+see S004")), to("S004", "S004 Finish Bench modules"));
+        // A long title, or "New thread": the first prompt's heading.
+        assert_eq!(s("Burst icon and new name", Some("# Tandem: the burst icon in Claude orange")), (None, "Burst icon in Claude".into()));
+        assert_eq!(s("New thread", Some("# Roof access
+for S014")), to("S014", "S014 Roof access"));
+        // Long and no heading: the title, trimmed.
+        assert_eq!(s("S001 one two three four five", Some("no heading")), to("S001", "S001 One two three four"));
+        // An item given by hand: used when the title has none, before the prompt's.
+        assert_eq!(sort("1.1 Finish Bench modules", Some("S004"), Some("S001")), to("S001", "S001 Finish Bench modules"));
+        assert_eq!(sort("S006 Split", None, Some("S001")), to("S006", "S006 Split"));
         // Nothing: Unsorted.
-        assert_eq!(sort("New thread", None), (None, "New thread".into()));
-        assert_eq!(sort("Mouse look debug", Some("The mouse does not work")), (None, "Mouse look debug".into()));
+        assert_eq!(s("New thread", None), (None, "New thread".into()));
+        assert_eq!(s("Mouse look debug", Some("The mouse does not work")), (None, "Mouse look debug".into()));
     }
 
     #[test]

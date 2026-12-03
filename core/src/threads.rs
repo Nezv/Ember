@@ -383,7 +383,7 @@ impl Core {
         settings_file.defaults(&serde_json::Value::Object(Settings::default().own_fields()));
         let saved = persist::load(&data_dir.join("threads.json"));
         let (version, _) = tokio::sync::watch::channel(0u64);
-        let core = Arc::new_cyclic(|me| Core {
+        Arc::new_cyclic(|me| Core {
             settings_file,
             inherited: Mutex::new(Default::default()),
             plans: Mutex::new(Arc::new(WsPlans::default())),
@@ -398,9 +398,7 @@ impl Core {
             closing: std::sync::atomic::AtomicBool::new(false),
             usage: Arc::new(usage::Tracker::new(data_dir.join("usage.json"))),
             data_dir,
-        });
-        core.sort_saved();
-        core
+        })
     }
 
     pub fn set_plans(&self, reader: Arc<dyn PlanReader>) {
@@ -449,7 +447,8 @@ impl Core {
         Ok((Some(item.to_string()), Some(items::titled(item, &name)?)))
     }
 
-    /// Threads saved before threads had items: each sorted once, from its title and first prompt.
+    /// Threads saved before threads had items: each sorted once, from its title, the inheritance
+    /// list and its first prompt. Run before the saved list is first read (the list is in by then).
     fn sort_saved(&self) {
         let settings = self.settings();
         for t in self.saved.lock().unwrap().iter_mut().filter(|t| !t.sorted) {
@@ -457,7 +456,8 @@ impl Core {
                 let config = settings.account(&t.account)?.config_path();
                 accounts::first_prompt(&accounts::find_transcript(&config, &t.session_id)?)
             });
-            let (item, title) = items::sort(&t.title, prompt.as_deref());
+            let given = self.inherited.lock().unwrap().item_of(t.id, &t.cwd);
+            let (item, title) = items::sort(&t.title, prompt.as_deref(), given.as_deref());
             if title != t.title {
                 t.old_title = Some(std::mem::replace(&mut t.title, title));
             }
@@ -530,6 +530,7 @@ impl Core {
     }
 
     pub fn saved(&self) -> Vec<ThreadInfo> {
+        self.sort_saved();
         let list = self.saved.lock().unwrap().clone();
         self.dressed(list)
     }
@@ -1010,6 +1011,7 @@ impl Core {
     /// Brings back the threads saved when the app last closed: all of them listed (ended, their
     /// conversation readable), and the ones in `start` running again on their conversation.
     pub fn restore_saved(&self, start: &[u32]) -> anyhow::Result<()> {
+        self.sort_saved();
         let saved = std::mem::take(&mut *self.saved.lock().unwrap());
         let settings = self.settings();
         let mut ids = vec![];
@@ -1892,8 +1894,20 @@ mod tests {
         let core = open();
         let got: Vec<_> = core.saved().into_iter().map(|t| (t.item, t.title, t.old_title)).collect();
         assert_eq!(got[0], (Some("S014".into()), "S014 Roof access".into(), Some("New thread".into())));
-        assert_eq!(got[1], (Some("S007".into()), "S007 Street lamps".into(), Some("Lamps".into())));
+        assert_eq!(got[1], (Some("S007".into()), "S007 Lamps".into(), Some("Lamps".into())));
         assert_eq!(got[2], (None, "Mouse look".into(), None), "Unsorted");
+        // An item assigned by hand (the inheritance list) is used when the title names none.
+        let fresh = open();
+        std::fs::write(d.path().join("threads.json"), list.to_string()).unwrap();
+        drop(fresh);
+        let given = open();
+        let inherit = serde_json::json!({ "threads": [ { "id": 3, "oldFolder": "C:/G/A", "project": "C:/G/B", "item": "S001" } ] });
+        given.set_inheritance(crate::inherit::Inheritance::parse(&inherit.to_string()).unwrap());
+        let t = given.saved().into_iter().find(|t| t.id == 3).unwrap();
+        assert_eq!((t.item.as_deref(), t.title.as_str(), t.old_title.as_deref()), (Some("S001"), "S001 Mouse look", Some("Mouse look")));
+        drop(given);
+        std::fs::write(d.path().join("threads.json"), list.to_string()).unwrap();
+        let core = open();
         // Once: renamed by hand afterwards, the next start leaves it.
         core.restore_saved(&[]).unwrap();
         core.rename(3, "S001 by hand");
