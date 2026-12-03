@@ -1,47 +1,73 @@
 <script lang="ts">
-  // The left pane, as a Panel UI mode's page: the mode's name, the project, starting a thread,
-  // every thread (newest first), and at the bottom which accounts' threads to show.
-  import { ask, open } from "@tauri-apps/plugin-dialog";
+  // The left pane, as Obsidian's file explorer: the pane's tabs (threads, search), its tool row,
+  // the current project's threads as a tree (worktrees as folders, archived ones apart), and at
+  // the bottom the project switcher (Obsidian's vault switcher) and settings.
+  import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "./Icon.svelte";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, elapsed, keep, listed, modelLabel, showError, STATUS_TEXT } from "./store.svelte";
+  import { accountLabel, app, baseName, keep, listed, newOn, newThread, openThread, projectOf, projects, showError, tree } from "./store.svelte";
+  import { resolve } from "./theme";
   import ThreadMenu from "./ThreadMenu.svelte";
 
-  let { renaming = $bindable(null) }: { renaming: number | null } = $props();
+  let { onSettings }: { onSettings: () => void } = $props();
 
   let accounts = $derived(app.settings?.accounts ?? []);
-  let threads = $derived(listed());
-  let newOn = $derived(accounts.some((a) => a.id === app.newOn) ? app.newOn : (accounts[0]?.id ?? ""));
+  let all = $derived(listed());
+  let live = $derived(tree(all.filter((t) => !t.archived)));
+  let archived = $derived(tree(all.filter((t) => t.archived)));
+  let archivedList = $derived([...archived.root, ...archived.folders.flatMap((f) => f.items)]);
   let project = $derived(app.settings?.projectDir ?? null);
-  let projectName = $derived(project ? project.split(/[\\/]/).filter(Boolean).pop() : null);
+  let projectName = $derived(project ? (projectOf(project)?.name ?? baseName(project)) : null);
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
-  let pick = $state<{ x: number; y: number } | null>(null);
-  let renameText = $state("");
+  let pop = $state<{ kind: "account" | "filter" | "project"; x: number; y: number } | null>(null);
 
-  export async function newThread(account = newOn) {
-    try {
-      const id = await api.newThread(account, app.settings?.projectDir ?? null);
-      app.selected = id;
-    } catch (e) {
-      showError(e);
-    }
+  /** The word under a thread's square. */
+  const SHORT: Record<string, string> = {
+    starting: "starting",
+    running: "working",
+    idle: "ready",
+    attention: "needs you",
+    done: "done",
+    blocked: "blocked",
+    failed: "failed",
+    limited: "limit",
+    exited: "ended",
+  };
+
+  function popAt(kind: "account" | "filter" | "project", e: MouseEvent, up = false) {
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    pop = pop?.kind === kind ? null : { kind, x: r.left, y: up ? r.top - 6 : r.bottom + 4 };
   }
 
   function chooseAccount(id: string) {
     app.newOn = id;
     keep("newOn", id);
-    pick = null;
+    pop = null;
   }
 
-  async function pickProject() {
-    const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Project folder" });
-    if (typeof dir !== "string" || dir === project) return;
-    const ok = await ask(`New threads will start in ${dir}. Threads already running keep their folder.`, {
-      title: "Change project",
-      kind: "info",
-    });
-    if (!ok) return;
+  function setFilter(id: string) {
+    app.filter = id;
+    keep("filter", id);
+    pop = null;
+  }
+
+  function fold(name: string, value = !app.folded[name]) {
+    app.folded[name] = value;
+    keep("folded", app.folded);
+  }
+
+  function foldAll() {
+    const names = [...live.folders.map((f) => f.name), "Archived"];
+    const to = !names.every((n) => app.folded[n]);
+    for (const n of names) app.folded[n] = to;
+    keep("folded", app.folded);
+  }
+
+  async function switchProject(dir: string) {
+    pop = null;
+    if (dir === project) return;
     try {
       await api.setProject(dir);
       if (app.settings) app.settings.projectDir = dir;
@@ -50,170 +76,304 @@
     }
   }
 
-  function setFilter(id: string) {
-    app.filter = id;
-    keep("filter", id);
+  async function addProject() {
+    pop = null;
+    const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Open a project folder" });
+    if (typeof dir !== "string" || !app.settings) return;
+    if (!projects().some((p) => p.path.toLowerCase() === dir.toLowerCase())) {
+      app.settings.projects = [...(app.settings.projects ?? []), { name: baseName(dir), path: dir }];
+      await api.saveSettings($state.snapshot(app.settings)).catch(showError);
+    }
+    await switchProject(dir);
   }
 
-  $effect(() => {
-    const t = app.threads.find((t) => t.id === renaming);
-    if (t) renameText = t.title;
-  });
-
-  function finishRename(t: ThreadInfo, save: boolean) {
-    if (save && renameText.trim() && renameText !== t.title) api.rename(t.id, renameText).catch(showError);
-    renaming = null;
+  /** How many of a project's threads wait for you. */
+  function waiting(path: string): number {
+    return app.threads.filter((t) => !t.archived && ["attention", "blocked", "limited"].includes(t.status) && projectOf(t.cwd)?.path === path).length;
   }
 
-  function focusInput(el: HTMLInputElement) {
-    el.focus();
-    el.select();
-  }
-
-  function rowTitle(t: ThreadInfo): string {
-    const bits = [`Thread #${t.number}: ${t.title}`, `${STATUS_TEXT[t.status]} · ${accountLabel(t.account)}`, t.cwd];
-    if (t.report) bits.push(`Report (${t.report.status}): ${t.report.summary}`);
-    return bits.join("\n");
+  function flipTheme() {
+    app.themeChoice = app.theme === "dark" ? "light" : "dark";
+    app.theme = resolve(app.themeChoice);
+    keep("theme", app.themeChoice);
   }
 </script>
 
-<aside class="side">
-  <h1>Claude</h1>
-  <p class="about">Threads on {accounts.map((a) => a.label).join(" and ")}. Start one here, or from a Master chat with the tandem skill.</p>
+<svelte:window onclick={() => (pop = null)} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
 
-  <button class="project" title={project ?? "Choose the project folder"} onclick={pickProject}>
-    <Icon name="folder" size={16} />
-    <span>{projectName ?? "Choose a project…"}</span>
+{#snippet row(t: ThreadInfo, depth: number)}
+  <div
+    class="row"
+    class:active={app.selected === t.id}
+    style:padding-left="{depth ? 2 : 4}px"
+    role="tab"
+    tabindex="0"
+    aria-selected={app.selected === t.id}
+    title="Thread #{t.number} · {t.title}"
+    onclick={() => openThread(t.id)}
+    onkeydown={(e) => e.key === "Enter" && openThread(t.id)}
+    oncontextmenu={(e) => {
+      e.preventDefault();
+      menu = { x: e.clientX, y: e.clientY, t };
+    }}
+  >
+    <span class="state"><span class="sq {t.status}"></span><span class="word">{SHORT[t.status]}</span></span>
+    <span class="name">{t.title}</span>
+    <span class="acc" class:first={t.account === accounts[0]?.id}>{accountLabel(t.account)}</span>
+  </div>
+{/snippet}
+
+{#snippet folder(name: string, items: ThreadInfo[], label = name)}
+  <button class="folder" onclick={() => fold(name)}>
+    <span class="chev" class:open={!app.folded[name]}><Icon name="chevron-right" size={14} /></span>
+    {label}
+    <span class="count">{items.length}</span>
   </button>
+  {#if !app.folded[name]}
+    <div class="kids">
+      {#each items as t (t.id)}{@render row(t, 1)}{/each}
+    </div>
+  {/if}
+{/snippet}
 
-  <div class="new">
-    <button class="btn start" onclick={() => newThread()}>
-      <Icon name="plus" size={15} /> New thread
-    </button>
-    <button
-      class="btn on"
-      title="The account new threads start on"
-      onclick={(e) => {
-        e.stopPropagation();
-        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        pick = pick ? null : { x: r.left, y: r.bottom + 4 };
-      }}
-    >
-      {accountLabel(newOn)}
-      <Icon name="chevron" size={14} />
-    </button>
+<aside class="side">
+  <div class="top" data-tauri-drag-region>
+    <button class="tool" class:on={!app.searching} title="Threads" onclick={() => ((app.searching = false), (app.query = ""))}><Icon name="threads" size={18} /></button>
+    <button class="tool" class:on={app.searching} title="Search threads" onclick={() => (app.searching = !app.searching)}><Icon name="search" size={18} /></button>
   </div>
 
-  <div class="group">Threads</div>
+  <div class="nav">
+    <button class="tool" title="New thread on {accountLabel(newOn())} (Ctrl+N)" onclick={() => newThread()} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
+    <button class="tool" title="The account new threads start on: {accountLabel(newOn())}" onclick={(e) => popAt("account", e)}><Icon name="user" size={18} /></button>
+    <button class="tool" class:on={app.filter !== "all"} title="Show the threads of: {app.filter === 'all' ? 'every account' : accountLabel(app.filter)}" onclick={(e) => popAt("filter", e)}>
+      <Icon name="filter" size={18} />
+    </button>
+    <button class="tool" title="Fold or unfold every folder" onclick={foldAll}><Icon name="collapse" size={18} /></button>
+  </div>
+
+  {#if app.searching}
+    <!-- svelte-ignore a11y_autofocus -->
+    <input class="field search" placeholder="Search threads…" bind:value={app.query} autofocus onkeydown={(e) => e.key === "Escape" && ((app.query = ""), (app.searching = false))} />
+  {/if}
+
   <div class="list">
-    {#each threads as t (t.id)}
-      <div
-        class="row"
-        class:active={app.selected === t.id}
-        role="tab"
-        tabindex="0"
-        aria-selected={app.selected === t.id}
-        title={rowTitle(t)}
-        onclick={() => (app.selected = t.id)}
-        onkeydown={(e) => e.key === "Enter" && (app.selected = t.id)}
-        oncontextmenu={(e) => {
-          e.preventDefault();
-          menu = { x: e.clientX, y: e.clientY, t };
-        }}
-      >
-        <span class="dot {t.status}"></span>
-        <span class="name">
-          {#if renaming === t.id}
-            <input
-              class="field"
-              bind:value={renameText}
-              use:focusInput
-              onclick={(e) => e.stopPropagation()}
-              onkeydown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter") finishRename(t, true);
-                if (e.key === "Escape") finishRename(t, false);
-              }}
-              onblur={() => finishRename(t, true)}
-            />
-          {:else}
-            <span class="title"><span class="num">#{t.number}</span> {t.title}</span>
-            <span class="meta">
-              <span>{STATUS_TEXT[t.status]}</span>
-              <span class="acc {t.account === accounts[0]?.id ? 'first' : 'second'}">{accountLabel(t.account)}</span>
-              <span class="model">{modelLabel(t.model)}</span>
-              {#if t.usage?.window}<span class="pct" class:warn={t.usage.context / t.usage.window > 0.8} title="Context used">{Math.round((t.usage.context / t.usage.window) * 100)}%</span>{/if}
-              <span class="time">{elapsed(t.statusAt)}</span>
-            </span>
-          {/if}
-        </span>
-      </div>
-    {:else}
-      <p class="empty">No threads{app.filter === "all" ? "" : ` on ${accountLabel(app.filter)}`} yet.</p>
-    {/each}
+    {#each live.folders as f (f.name)}{@render folder(f.name, f.items)}{/each}
+    {#each live.root as t (t.id)}{@render row(t, 0)}{/each}
+    {#if !live.root.length && !live.folders.length}
+      <p class="empty">{app.query ? "No thread by that name." : "No threads here yet."}</p>
+    {/if}
+    {#if archivedList.length}{@render folder("Archived", archivedList)}{/if}
   </div>
 
-  <div class="filter" role="radiogroup" aria-label="Show threads of">
-    {#each [{ id: "all", label: "All" }, ...accounts] as a (a.id)}
-      <button role="radio" aria-checked={app.filter === a.id} class:on={app.filter === a.id} onclick={() => setFilter(a.id)}>{a.label}</button>
-    {/each}
+  <div class="bottom">
+    <button class="project" title={project ?? "Choose a project"} onclick={(e) => popAt("project", e, true)}>
+      <Icon name="updown" size={15} />
+      <span>{projectName ?? "Choose a project"}</span>
+    </button>
+    <span class="grow"></span>
+    <button class="tool" title={app.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={app.theme === "dark" ? "sun" : "moon"} size={17} /></button>
+    <button class="tool" title="Settings" onclick={onSettings}><Icon name="gear" size={17} /></button>
   </div>
 </aside>
 
-<svelte:window onclick={() => (pick = null)} />
-
 {#if menu}
-  {@const t = menu.t}
-  <ThreadMenu thread={t} x={menu.x} y={menu.y} onClose={() => (menu = null)} onRename={() => (renaming = t.id)} />
+  <ThreadMenu thread={menu.t} x={menu.x} y={menu.y} onClose={() => (menu = null)} />
 {/if}
 
-{#if pick}
-  <div class="menu" style="left:{pick.x}px; top:{pick.y}px" role="menu" tabindex="-1">
+{#if pop?.kind === "account"}
+  <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
     <div class="label">New threads start on</div>
     {#each accounts as a (a.id)}
       <button onclick={() => chooseAccount(a.id)}>
-        <span class="check">{#if a.id === newOn}<Icon name="check" size={14} />{/if}</span>
+        <span class="check">{#if a.id === newOn()}<Icon name="check" size={14} />{/if}</span>
         {a.label}
       </button>
     {/each}
+  </div>
+{:else if pop?.kind === "filter"}
+  <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
+    <div class="label">Show the threads of</div>
+    {#each [{ id: "all", label: "Every account" }, ...accounts] as a (a.id)}
+      <button onclick={() => setFilter(a.id)}>
+        <span class="check">{#if app.filter === a.id}<Icon name="check" size={14} />{/if}</span>
+        {a.label}
+      </button>
+    {/each}
+  </div>
+{:else if pop?.kind === "project"}
+  <div class="menu up" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
+    <div class="label">Projects</div>
+    {#each projects() as p (p.path)}
+      {@const n = waiting(p.path)}
+      <button title={p.path} onclick={() => switchProject(p.path)}>
+        <span class="check">{#if p.path === project}<Icon name="check" size={14} />{/if}</span>
+        <span class="grow">{p.name}</span>
+        {#if n}<span class="wait" title="{n} waiting for you">{n}</span>{/if}
+      </button>
+    {/each}
+    <hr />
+    <button onclick={addProject}><span class="check"></span>Open another folder…</button>
   </div>
 {/if}
 
 <style>
   .side {
-    width: 280px;
+    width: var(--left);
     flex: none;
     display: flex;
     flex-direction: column;
     background: var(--panel);
     border-right: 1px solid var(--line);
     min-height: 0;
-    padding: 14px 10px 10px;
   }
-  h1 {
-    font-family: var(--display);
-    font-weight: 400;
-    font-size: 20px;
-    margin: 4px 8px 8px;
+  .top {
+    height: var(--header);
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px;
+    flex: none;
   }
-  .about {
-    margin: 0 8px 12px;
+  .nav {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    padding: 6px 0 10px;
+    flex: none;
+  }
+  .tool {
     color: var(--muted);
-    font-size: 12.5px;
-    line-height: 1.5;
+  }
+  .search {
+    margin: 0 10px 8px;
+  }
+  .list {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 0;
+    padding: 0 8px 8px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 8px 3px 6px;
+    border-radius: 6px;
+    cursor: default;
+    outline: none;
+    color: var(--ink-2);
+  }
+  .row:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
+  .row.active {
+    background: var(--sunken);
+    color: var(--ink);
+  }
+  .row:focus-visible {
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .state {
+    width: 40px;
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+  }
+  .word {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    font-size: 9.5px;
+    line-height: 1;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .acc {
+    flex: none;
+    border-radius: 4px;
+    padding: 0 5px;
+    font-size: 11px;
+    background: var(--line);
+    color: var(--ink-2);
+  }
+  .acc.first {
+    background: var(--accent-tint);
+    color: var(--accent-ink);
+  }
+  .folder {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    border: none;
+    background: none;
+    color: var(--ink-2);
+    padding: 5px 8px 5px 4px;
+    border-radius: 6px;
+    text-align: left;
+    cursor: default;
+  }
+  .folder:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
+  .chev {
+    display: inline-flex;
+    color: var(--muted);
+    transition: transform 0.1s;
+  }
+  .chev.open {
+    transform: rotate(90deg);
+  }
+  .count {
+    margin-left: auto;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .kids {
+    margin-left: 10px;
+    border-left: 1px solid var(--line);
+  }
+  .kids .row {
+    margin-left: 2px;
+  }
+  .empty {
+    color: var(--muted);
+    font-size: 13px;
+    margin: 4px 12px;
+  }
+  .bottom {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 46px;
+    padding: 0 8px 0 10px;
+    border-top: 1px solid var(--line);
+    flex: none;
   }
   .project {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 0 2px 10px;
-    padding: 6px 8px;
+    min-width: 0;
     border: none;
-    border-radius: 6px;
     background: none;
-    color: var(--ink-2);
-    cursor: pointer;
-    text-align: left;
+    color: var(--ink);
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: default;
+  }
+  .project :global(svg) {
+    color: var(--muted);
+    flex: none;
   }
   .project span {
     overflow: hidden;
@@ -222,131 +382,18 @@
   }
   .project:hover {
     background: var(--sunken);
-    color: var(--ink);
   }
-  .new {
-    display: flex;
-    gap: 6px;
-    margin: 0 6px 14px;
-  }
-  .new .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .start {
+  .grow {
     flex: 1;
-    justify-content: center;
   }
-  .on {
-    color: var(--ink-2);
+  .menu.up {
+    transform: translateY(-100%);
   }
-  .group {
-    color: var(--muted);
-    font-size: 12px;
-    padding: 2px 8px 6px;
-  }
-  .list {
-    flex: 1;
-    overflow-y: auto;
-    min-height: 0;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 6px 8px;
+  .wait {
+    background: var(--warning);
+    color: #fff;
     border-radius: 8px;
-    cursor: pointer;
-    outline: none;
-  }
-  .row:hover {
-    background: var(--sunken);
-  }
-  .row.active {
-    background: var(--paper);
-    box-shadow: 0 0 0 1px var(--line);
-  }
-  .row:focus-visible {
-    box-shadow: inset 0 0 0 1px var(--accent);
-  }
-  .name {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-  .title {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .num {
-    color: var(--muted);
-  }
-  .meta {
-    font-size: 11.5px;
-    color: var(--muted);
-    display: flex;
-    gap: 6px;
-    align-items: center;
-    white-space: nowrap;
-  }
-  .acc {
-    border-radius: 4px;
-    padding: 0 5px;
-    font-size: 10.5px;
-  }
-  .acc.first {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
-  }
-  .acc.second {
-    background: var(--sunken);
-    color: var(--ink-2);
-  }
-  .model,
-  .pct {
-    font-variant-numeric: tabular-nums;
-  }
-  .pct.warn {
-    color: var(--warning);
-  }
-  .time {
-    margin-left: auto;
-    font-variant-numeric: tabular-nums;
-  }
-  .row input {
-    width: 100%;
-    padding: 1px 5px;
-  }
-  .empty {
-    color: var(--muted);
-    font-size: 12.5px;
-    margin: 4px 8px;
-  }
-  /* As Panel UI's arrangement switch at the bottom of the left pane. */
-  .filter {
-    display: flex;
-    gap: 2px;
-    margin-top: 8px;
-    padding: 3px;
-    border-radius: 8px;
-    background: var(--sunken);
-  }
-  .filter button {
-    flex: 1;
-    border: none;
-    background: none;
-    color: var(--ink-2);
-    padding: 5px 0;
-    border-radius: 6px;
-    cursor: pointer;
-  }
-  .filter button.on {
-    background: var(--paper);
-    color: var(--ink);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    font-size: 11px;
+    padding: 0 6px;
   }
 </style>

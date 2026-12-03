@@ -5,10 +5,11 @@
   // longer shown stops streaming to the window.
   import { tick } from "svelte";
   import { Chat, toolSummary, type Item } from "./chat.svelte";
+  import ConfigBar from "./ConfigBar.svelte";
   import Icon from "./Icon.svelte";
   import { api, attach, type ThreadInfo } from "./ipc";
   import Markdown from "./Markdown.svelte";
-  import { accountLabel, modelLabel, showError, shown, STATUS_TEXT, tokens } from "./store.svelte";
+  import { accountLabel, showError, shown, tokens } from "./store.svelte";
 
   let { thread }: { thread: ThreadInfo } = $props();
 
@@ -139,6 +140,7 @@
 <section class="chat">
   <div class="scroll" bind:this={scroller} onscroll={onScroll}>
     <div class="column">
+      <h1 class="title selectable">{thread.title}</h1>
       {#if hidden > 0}
         <button class="earlier" onclick={showEarlier}>Show earlier ({hidden} more)</button>
       {/if}
@@ -201,9 +203,10 @@
   <div class="composer">
     {#if ended}
       <div class="ended">
-        <span>This session has ended. Resuming starts it again on {modelLabel(thread.model)}, {thread.effort ?? "default"} effort.</span>
+        <span>{thread.archived ? "Archived." : "This session has ended."} Resuming starts it again{thread.archived ? " and takes it out of the archive" : ""}.</span>
         <button class="btn primary" onclick={() => api.resume(thread.id).catch(showError)}>Resume</button>
       </div>
+      <div class="under"><ConfigBar {thread} /></div>
     {:else}
       <div class="box">
         <textarea
@@ -215,7 +218,8 @@
           oninput={grow}
         ></textarea>
         <div class="row">
-          <span class="hint">{thread.cwd}</span>
+          <ConfigBar {thread} />
+          <span class="grow"></span>
           {#if usage && usage.context > 0}
             <span
               class="ctx"
@@ -253,9 +257,9 @@
     overflow-y: auto;
   }
   .column {
-    max-width: 780px;
+    max-width: 760px;
     margin: 0 auto;
-    padding: 24px 28px 12px;
+    padding: 12px 28px 12px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -415,7 +419,7 @@
   }
   .box,
   .ended {
-    max-width: 780px;
+    max-width: 760px;
     margin: 0 auto;
     background: var(--paper);
     border: 1px solid var(--line);
@@ -446,16 +450,23 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 4px 8px 8px 14px;
+    padding: 2px 8px 8px 6px;
   }
-  .hint {
+  .grow {
     flex: 1;
-    min-width: 0;
-    font-size: 11.5px;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .under {
+    max-width: 760px;
+    margin: 4px auto 0;
+  }
+  .title {
+    font-family: var(--display);
+    font-weight: 700;
+    font-size: 26px;
+    text-align: center;
+    margin: 18px 0 14px;
+    color: var(--ink);
+    overflow-wrap: anywhere;
   }
   .round {
     width: 30px;
@@ -489,70 +500,6 @@
     justify-content: space-between;
     padding: 10px 10px 10px 16px;
     color: var(--muted);
-  }
-  .earlier {
-    align-self: center;
-    border: 1px solid var(--line);
-    background: var(--paper);
-    color: var(--ink-2);
-    border-radius: 8px;
-    padding: 4px 12px;
-    cursor: pointer;
-    font-size: 12.5px;
-  }
-  .earlier:hover {
-    background: var(--panel);
-  }
-  .steps {
-    font-size: 11.5px;
-    color: var(--muted);
-    flex: none;
-  }
-  .sub {
-    margin: 0 0 4px 24px;
-    padding-left: 10px;
-    border-left: 2px solid var(--line);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 12px;
-    color: var(--ink-2);
-  }
-  .step {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .step b {
-    font-weight: 600;
-  }
-  .ctx {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 11.5px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    flex: none;
-    margin-right: 4px;
-  }
-  .ctx.warn {
-    color: var(--warning);
-  }
-  .meter {
-    width: 44px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--sunken);
-    overflow: hidden;
-  }
-  .meter span {
-    display: block;
-    height: 100%;
-    background: var(--muted);
-  }
-  .ctx.warn .meter span {
-    background: var(--warning);
   }
   .earlier {
     align-self: center;

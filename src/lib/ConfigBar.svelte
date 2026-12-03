@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The shown thread's model and effort, in the top bar. A change applies at once, mid-conversation
+  // The shown thread's model and effort, under the message box. A change applies at once, mid-conversation
   // (from Claude's next request), and becomes what new threads start with. With no thread shown,
   // it sets only that.
   import Icon from "./Icon.svelte";
@@ -55,7 +55,7 @@
     onclick={(e) => {
       e.stopPropagation();
       const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-      menu = menu ? null : { x: r.left, y: r.bottom + 4 };
+      menu = menu ? null : { x: r.left, y: r.top - 6 };
     }}
   >
     {modelLabel(model)}
@@ -70,7 +70,7 @@
 </div>
 
 {#if menu}
-  <div class="menu" style="left:{menu.x}px; top:{menu.y}px" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="menu" style="left:{menu.x}px; top:{menu.y}px; transform: translateY(-100%)" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
     <div class="label">{thread ? `Model for Thread #${thread.number}` : "Model for new threads"}</div>
     {#each MODELS as m (m.id)}
       <button onclick={() => pick(m.id)}>
@@ -96,23 +96,24 @@
   .config {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-right: 6px;
+    gap: 2px;
+    min-width: 0;
   }
   .model {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    border: 1px solid var(--line);
-    background: var(--paper);
+    gap: 2px;
+    border: none;
+    background: none;
     border-radius: 8px;
-    padding: 3px 6px 3px 10px;
+    padding: 3px 4px 3px 8px;
     cursor: pointer;
-    color: var(--ink);
+    color: var(--ink-2);
+    font-size: 13px;
   }
   .model:hover {
     background: var(--panel);
-    border-color: var(--rule);
+    color: var(--ink);
   }
   .effort {
     display: inline-flex;
@@ -136,7 +137,7 @@
   input[type="range"] {
     -webkit-appearance: none;
     appearance: none;
-    width: 96px;
+    width: 84px;
     height: 4px;
     border-radius: 2px;
     background: linear-gradient(to right, var(--accent) var(--p), var(--rule) var(--p));

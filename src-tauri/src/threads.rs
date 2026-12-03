@@ -101,6 +101,9 @@ pub struct ThreadInfo {
     /// How full its context is, from the last message and turn.
     #[serde(default)]
     pub usage: Option<Usage>,
+    /// Put away: its session ended, listed apart until taken out again.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -386,6 +389,7 @@ impl Core {
                 model,
                 effort,
                 usage: None,
+                archived: false,
             };
             reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             id
@@ -613,10 +617,26 @@ impl Core {
 
     /// Starts an ended thread again on its conversation.
     pub fn resume(&self, id: u32) -> anyhow::Result<()> {
+        if self.get(id).is_some_and(|i| i.archived) {
+            self.update(id, |i| i.archived = false);
+        }
         if self.proc_of(id).is_some() {
             return Ok(());
         }
         self.launch(id, Launch::Resume)
+    }
+
+    /// Archives a thread (ends its session, keeps it and its conversation) or takes it out again.
+    pub fn set_archived(&self, id: u32, archived: bool) {
+        if archived {
+            self.stop(id);
+        }
+        self.update(id, |i| {
+            i.archived = archived;
+            if archived {
+                i.busy = false;
+            }
+        });
     }
 
     pub fn rename(&self, id: u32, title: &str) {
@@ -1300,6 +1320,19 @@ mod tests {
         drop(core);
         let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
         assert!(core.saved().iter().any(|t| t.id == id && t.busy), "saved as it was before the close");
+    }
+
+    #[test]
+    fn archiving_ends_the_session_and_keeps_the_thread() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "main", "task");
+        let (_, p) = spawner.last();
+        core.set_archived(id, true);
+        assert!(*p.killed.lock().unwrap());
+        let i = core.get(id).unwrap();
+        assert!(i.archived && !i.busy);
+        core.set_archived(id, false);
+        assert!(!core.get(id).unwrap().archived);
     }
 
     #[test]

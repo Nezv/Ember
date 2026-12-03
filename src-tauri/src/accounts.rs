@@ -45,7 +45,7 @@ impl Default for Settings {
         let home = home();
         let local_claude = home.join(".local").join("bin").join("claude.exe");
         Settings {
-            app_name: "Tandem".into(),
+            app_name: APP_NAME.into(),
             accounts: vec![
                 Account {
                     id: "main".into(),
@@ -70,6 +70,10 @@ impl Default for Settings {
     }
 }
 
+/// The app's name. Settings saved under its old name, Tandem, take this one.
+pub const APP_NAME: &str = "Duet";
+const OLD_APP_NAME: &str = "Tandem";
+
 pub fn home() -> PathBuf {
     dirs::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
@@ -82,6 +86,9 @@ impl Settings {
             .map(|mut s| {
                 if s.accounts.is_empty() {
                     s.accounts = Settings::default().accounts;
+                }
+                if s.app_name.is_empty() || s.app_name == OLD_APP_NAME {
+                    s.app_name = APP_NAME.into();
                 }
                 s
             })
@@ -276,5 +283,16 @@ mod tests {
         s.save(&p).unwrap();
         assert_eq!(Settings::load(&p).app_name, "Other");
         assert_eq!(s.other_account("main").unwrap().id, "sub");
+    }
+
+    #[test]
+    fn old_app_name_becomes_the_new_one() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("settings.json");
+        assert_eq!(Settings::load(&p).app_name, APP_NAME);
+        std::fs::write(&p, r#"{"appName":"Tandem"}"#).unwrap();
+        assert_eq!(Settings::load(&p).app_name, APP_NAME);
+        std::fs::write(&p, r#"{"appName":"Mine"}"#).unwrap();
+        assert_eq!(Settings::load(&p).app_name, "Mine");
     }
 }

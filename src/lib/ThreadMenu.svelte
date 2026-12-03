@@ -1,17 +1,36 @@
 <script lang="ts">
-  // What can be done to a thread: from its title in the top bar, or a right-click in the list.
+  // What can be done to a thread: from the page's ⋮, a right-click in the list or on a tab.
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, showError } from "./store.svelte";
+  import { accountLabel, app, closeTab, openThread, showError } from "./store.svelte";
 
-  let { thread, x, y, onClose, onRename }: { thread: ThreadInfo; x: number; y: number; onClose: () => void; onRename: () => void } =
-    $props();
+  let { thread, x, y, onClose }: { thread: ThreadInfo; x: number; y: number; onClose: () => void } = $props();
 
   let other = $derived(app.settings?.accounts.find((a) => a.id !== thread.account));
+  let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
 
   function act(f: () => Promise<unknown>) {
     onClose();
     f().catch(showError);
+  }
+
+  function rename() {
+    onClose();
+    openThread(thread.id);
+    app.renaming = thread.id;
+  }
+
+  async function archive() {
+    onClose();
+    if (working) {
+      const ok = await ask(`Thread #${thread.number} is working. Archive it anyway? Its session ends; the conversation is kept.`, {
+        title: "Archive thread",
+        kind: "warning",
+      });
+      if (!ok) return;
+    }
+    closeTab(thread.id);
+    api.archive(thread.id, true).catch(showError);
   }
 
   async function closeThread() {
@@ -31,13 +50,13 @@
 
 <div
   class="menu"
-  style="left:{Math.min(x, window.innerWidth - 220)}px; top:{Math.min(y, window.innerHeight - 230)}px"
+  style="left:{Math.max(4, Math.min(x, window.innerWidth - 220))}px; top:{Math.min(y, window.innerHeight - 260)}px"
   role="menu"
   tabindex="-1"
   onclick={(e) => e.stopPropagation()}
   onkeydown={() => {}}
 >
-  <button onclick={() => (onClose(), onRename())}>Rename</button>
+  <button onclick={rename}>Rename</button>
   {#if thread.status === "exited"}
     <button onclick={() => act(() => api.resume(thread.id))}>Resume</button>
   {:else}
@@ -51,5 +70,10 @@
   {/if}
   <button onclick={() => act(() => navigator.clipboard.writeText(thread.sessionId))}>Copy session id</button>
   <hr />
+  {#if thread.archived}
+    <button onclick={() => act(() => api.archive(thread.id, false))}>Take out of the archive</button>
+  {:else}
+    <button onclick={archive}>Archive</button>
+  {/if}
   <button class="danger" onclick={closeThread}>Close</button>
 </div>

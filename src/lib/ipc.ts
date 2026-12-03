@@ -42,6 +42,8 @@ export interface ThreadInfo {
   model: string | null;
   effort: string | null;
   usage: Usage | null;
+  /** Put away: its session ended, listed under Archived. */
+  archived: boolean;
 }
 
 export interface Usage {
@@ -74,6 +76,14 @@ export interface Settings {
   projectDir: string | null;
   defaultModel: string | null;
   defaultEffort: string | null;
+  /** The projects the switcher at the bottom of the left pane offers. */
+  projects?: Project[];
+}
+
+export interface Project {
+  name: string;
+  path: string;
+  [k: string]: unknown;
 }
 
 export interface InitData {
@@ -99,6 +109,7 @@ export const api = {
   stop: (id: number) => invoke<void>("stop_thread", { id }),
   close: (id: number) => invoke<void>("close_thread", { id }),
   resume: (id: number) => invoke<void>("resume_thread", { id }),
+  archive: (id: number, archived: boolean) => invoke<void>("archive_thread", { id, archived }),
   rename: (id: number, title: string) => invoke<void>("rename_thread", { id, title }),
   move: (id: number) => invoke<string>("move_thread", { id }),
   saveSettings: (settings: Settings) => invoke<void>("save_settings", { settings }),
