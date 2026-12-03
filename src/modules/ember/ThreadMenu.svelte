@@ -2,11 +2,11 @@
   // What can be done to a thread: from the page's ⋮, a right-click in the list or on a tab.
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, closeTab, openThread, showError } from "./store.svelte";
+  import { accountLabel, app, bench, closeTab, openThread, showError } from "./store.svelte";
 
   let { thread, x, y, onClose }: { thread: ThreadInfo; x: number; y: number; onClose: () => void } = $props();
 
-  let other = $derived(app.settings?.accounts.find((a) => a.id !== thread.account));
+  let other = $derived(bench.settings?.accounts.find((a) => a.id !== thread.account));
   let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
 
   function act(f: () => Promise<unknown>) {

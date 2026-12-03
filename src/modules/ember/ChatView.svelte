@@ -6,7 +6,7 @@
   import { tick } from "svelte";
   import { Chat, toolSummary, type Item } from "./chat.svelte";
   import ConfigBar from "./ConfigBar.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon from "../../shell/Icon.svelte";
   import { api, attach, type ThreadInfo } from "./ipc";
   import Markdown from "./Markdown.svelte";
   import { accountLabel, showError, shown, tokens } from "./store.svelte";

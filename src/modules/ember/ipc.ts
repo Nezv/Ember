@@ -1,6 +1,7 @@
 // The window's side of the Rust core: commands, the thread list event, conversation streams.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Settings } from "../../shell/bench.svelte";
 
 export type Status =
   | "starting"
@@ -73,24 +74,10 @@ export const MODELS = [
   { id: "haiku", label: "Haiku", note: "The fastest, for quick tasks" },
 ];
 
-export interface Account {
-  id: string;
-  label: string;
-  configDir: string | null;
-}
+export type Account = Settings["accounts"][number];
 
-export interface Settings {
-  appName: string;
-  accounts: Account[];
-  claudePath: string;
-  skipPermissions: boolean;
-  extraArgs: string[];
-  projectDir: string | null;
-  defaultModel: string | null;
-  defaultEffort: string | null;
-  /** The projects the switcher at the bottom of the left pane offers. */
-  projects?: Project[];
-}
+
+export type { Settings };
 
 export interface Project {
   name: string;

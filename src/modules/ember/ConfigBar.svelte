@@ -2,14 +2,14 @@
   // The shown thread's model and effort, under the message box. A change applies at once, mid-conversation
   // (from Claude's next request), and becomes what new threads start with. With no thread shown,
   // it sets only that.
-  import Icon from "./Icon.svelte";
+  import Icon from "../../shell/Icon.svelte";
   import { api, EFFORTS, MODELS, type ThreadInfo } from "./ipc";
-  import { app, modelLabel, showError } from "./store.svelte";
+  import { app, bench, modelLabel, showError } from "./store.svelte";
 
   let { thread }: { thread: ThreadInfo | undefined } = $props();
 
-  let model = $derived(thread ? thread.model : (app.settings?.defaultModel ?? null));
-  let effort = $derived(thread ? thread.effort : (app.settings?.defaultEffort ?? null));
+  let model = $derived(thread ? thread.model : (bench.settings?.defaultModel ?? null));
+  let effort = $derived(thread ? thread.effort : (bench.settings?.defaultEffort ?? null));
   let level = $derived(Math.max(0, EFFORTS.indexOf((effort ?? "medium") as (typeof EFFORTS)[number])));
   let ended = $derived(thread?.status === "exited");
 
@@ -19,9 +19,9 @@
   async function apply(m: string | null, e: string | null) {
     try {
       await api.setConfig(thread?.id ?? null, m, e);
-      if (app.settings) {
-        if (m) app.settings.defaultModel = m;
-        if (e) app.settings.defaultEffort = e;
+      if (bench.settings) {
+        if (m) bench.settings.defaultModel = m;
+        if (e) bench.settings.defaultEffort = e;
       }
     } catch (err) {
       showError(err);

@@ -4,9 +4,9 @@
   // the last 16 weeks. Numbers come from the core (`usage` events); the refresh button makes
   // one tiny call on that account, never by itself.
   import { onMount } from "svelte";
-  import Icon from "./Icon.svelte";
+  import Icon from "../../shell/Icon.svelte";
   import { api, onUsage, type AccountUsage, type LimitWindow, type Totals, type UsageView } from "./ipc";
-  import { app, keep, showError, tokens } from "./store.svelte";
+  import { app, bench, keep, showError, tokens } from "./store.svelte";
 
   let view = $state<UsageView | null>(null);
   let who = $state<string>(JSON.parse(localStorage.getItem("usageWho") ?? '"both"'));
@@ -119,7 +119,7 @@
 
 <div class="usage">
   <div class="switch" role="group" aria-label="Accounts">
-    {#each [{ id: "both", label: "Both" }, ...(app.settings?.accounts ?? []).map((a) => ({ id: a.id, label: a.label }))] as o (o.id)}
+    {#each [{ id: "both", label: "Both" }, ...(bench.settings?.accounts ?? []).map((a) => ({ id: a.id, label: a.label }))] as o (o.id)}
       <button class:on={who === o.id} onclick={() => pick(o.id)}>{o.label}</button>
     {/each}
   </div>

@@ -1,0 +1,57 @@
+// Ember, the agentic-coding module: Claude Code worker threads on two accounts, their chat, and the
+// accounts' usage. Its core is the typed commands in src-tauri/src/lib.rs (and ember.rs).
+import type { BenchModule } from "../../shell/types";
+import BurstIcon from "./BurstIcon.svelte";
+import EmberPage from "./EmberPage.svelte";
+import EmberRibbon from "./EmberRibbon.svelte";
+import EmberRight from "./EmberRight.svelte";
+import EmberSettings from "./EmberSettings.svelte";
+import EmberStatus from "./EmberStatus.svelte";
+import { onThreads, type InitData, type ThreadInfo } from "./ipc";
+import ResumeDialog from "./ResumeDialog.svelte";
+import Sidebar from "./Sidebar.svelte";
+import { app, closeTab, ember, fixSelection, newThread, openThread } from "./store.svelte";
+
+function setThreads(list: ThreadInfo[]) {
+  app.threads = list;
+  fixSelection();
+}
+
+function cycleTab(step: number) {
+  if (!app.tabs.length) return;
+  const i = app.selected === null ? -1 : app.tabs.indexOf(app.selected);
+  openThread(app.tabs[(i + step + app.tabs.length) % app.tabs.length]);
+}
+
+export const emberModule: BenchModule = {
+  id: "ember",
+  title: "Ember",
+  icon: BurstIcon,
+  page: EmberPage,
+  left: Sidebar,
+  right: EmberRight,
+  ribbon: EmberRibbon,
+  status: EmberStatus,
+  settings: EmberSettings,
+  overlay: ResumeDialog,
+  init(d: InitData) {
+    ember.port = d.port;
+    ember.dataDir = d.dataDir;
+    app.saved = d.saved;
+    app.ready = true;
+    setThreads(d.threads);
+    // By default only the ones that were in the middle of something run again.
+    for (const t of d.saved) ember.pickSaved[t.id] = !t.archived && (t.busy || t.status === "running" || t.status === "starting");
+    const off = onThreads(setThreads);
+    return () => void off.then((f) => f());
+  },
+  keys(e) {
+    const k = e.key.toLowerCase();
+    if (k === "n" && !e.shiftKey) newThread();
+    else if (k === "w" && !e.shiftKey) {
+      if (app.selected !== null) closeTab(app.selected);
+    } else if (k === "tab") cycleTab(e.shiftKey ? -1 : 1);
+    else return false;
+    return true;
+  },
+};
