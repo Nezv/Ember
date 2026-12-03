@@ -35,6 +35,9 @@ pub struct Settings {
     /// The model and effort new threads start with: the last ones chosen in the window.
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
+    /// Each module's own settings, by module id (Settings shows one section per module).
+    #[serde(default)]
+    pub modules: serde_json::Map<String, serde_json::Value>,
     /// Fields this version doesn't use, kept as they were.
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
@@ -65,6 +68,7 @@ impl Default for Settings {
             project_dir: None,
             default_model: Some("sonnet".into()),
             default_effort: Some("medium".into()),
+            modules: Default::default(),
             extra: Default::default(),
         }
     }

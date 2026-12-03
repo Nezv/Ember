@@ -1,26 +1,16 @@
-// The window's state: threads from the core, plus what the person chose (kept in localStorage).
+// Ember's state: threads from the core, plus what the person chose (kept in localStorage).
+// The shell's part (settings, panes, theme, the error toast) is in shell/bench.svelte.ts.
 import type { Chat } from "./chat.svelte";
-import { api, type Project, type Settings, type ThreadInfo } from "./ipc";
-import { resolve, type Resolved, type ThemeChoice } from "./theme";
+import { api, type Project, type ThreadInfo } from "./ipc";
+import { bench, keep, saved, showError, toggle } from "../../shell/bench.svelte";
 
-function saved<T>(key: string, fallback: T): T {
-  try {
-    const v = localStorage.getItem(key);
-    return v === null ? fallback : (JSON.parse(v) as T);
-  } catch {
-    return fallback;
-  }
-}
+export { bench, keep, showError, toggle };
 
-export function keep(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
-}
-
-const themeChoice = saved<ThemeChoice>("theme", "light");
+/** What init brought and the resume dialog's ticks. */
+export const ember = $state({ port: 0, dataDir: "", pickSaved: {} as Record<number, boolean> });
 
 export const app = $state({
   ready: false,
-  settings: null as Settings | null,
   threads: [] as ThreadInfo[],
   saved: [] as ThreadInfo[],
   /** The thread the chat shows. */
@@ -37,11 +27,6 @@ export const app = $state({
   renaming: null as number | null,
   searching: false,
   folded: saved<Record<string, boolean>>("folded", {}),
-  leftOpen: saved<boolean>("leftOpen", true),
-  rightOpen: saved<boolean>("rightOpen", true),
-  themeChoice,
-  theme: resolve(themeChoice) as Resolved,
-  error: "",
   now: Date.now(),
 });
 
@@ -65,7 +50,7 @@ export function modelLabel(id: string | null | undefined): string {
 }
 
 export function accountLabel(id: string): string {
-  return app.settings?.accounts.find((a) => a.id === id)?.label ?? id;
+  return bench.settings?.accounts.find((a) => a.id === id)?.label ?? id;
 }
 
 /** The list's threads (the account filter and the search), newest first. */
@@ -91,8 +76,8 @@ export function baseName(p: string): string {
 
 /** The projects the switcher offers: the saved list, and the current folder if it isn't in it. */
 export function projects(): Project[] {
-  const list = [...(app.settings?.projects ?? [])];
-  const dir = app.settings?.projectDir;
+  const list = [...(bench.settings?.projects ?? [])];
+  const dir = bench.settings?.projectDir;
   if (dir && !list.some((p) => norm(p.path) === norm(dir))) list.unshift({ name: baseName(dir), path: dir });
   return list;
 }
@@ -111,7 +96,7 @@ export function projectOf(cwd: string): Project | undefined {
 /** The current project's threads, in the tree's groups: worktrees as folders, the rest at the root.
  * Threads in no known project are listed under "Other folders" in every project. */
 export function tree(list: ThreadInfo[]): { root: ThreadInfo[]; folders: { name: string; items: ThreadInfo[] }[] } {
-  const dir = app.settings?.projectDir;
+  const dir = bench.settings?.projectDir;
   const root: ThreadInfo[] = [];
   const groups = new Map<string, ThreadInfo[]>();
   const add = (name: string, t: ThreadInfo) => (groups.get(name) ?? groups.set(name, []).get(name)!).push(t);
@@ -193,13 +178,6 @@ export function fixSelection() {
   if (first !== undefined) openThread(first);
 }
 
-export function showError(e: unknown) {
-  app.error = String(e);
-  setTimeout(() => {
-    if (app.error === String(e)) app.error = "";
-  }, 6000);
-}
-
 export function elapsed(ms: number): string {
   const s = Math.max(0, Math.floor((app.now - ms) / 1000));
   if (s < 60) return `${s}s`;
@@ -224,20 +202,15 @@ export const STATUS_TEXT: Record<string, string> = {
 
 /** The account "New thread" starts on: the chosen one, or the first. */
 export function newOn(): string {
-  const accounts = app.settings?.accounts ?? [];
+  const accounts = bench.settings?.accounts ?? [];
   return accounts.some((a) => a.id === app.newOn) ? app.newOn : (accounts[0]?.id ?? "");
 }
 
 /** Starts a thread in the current project and opens it in a tab. */
 export async function newThread(account = newOn()) {
   try {
-    openThread(await api.newThread(account, app.settings?.projectDir ?? null));
+    openThread(await api.newThread(account, bench.settings?.projectDir ?? null));
   } catch (e) {
     showError(e);
   }
-}
-
-export function toggle(which: "leftOpen" | "rightOpen") {
-  app[which] = !app[which];
-  keep(which, app[which]);
 }
