@@ -120,3 +120,9 @@ Every step below is also done by a test in `test/ui/` (`npm run test:ui`), in Sh
 - [ ] **reopen-list** · Bringing back the threads (S007) — after a restart, "Bring back" with no thread ticked lists them all at once, ended: with History on, or with the hidden count shown.
   - see: core/src/threads.rs, ui/ResumeDialog.svelte
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+
+## Fixes
+
+- [ ] **f001-panel** · No empty column beside the usage pane (F001) — only the chat and the usage pane on the right, also with the pane dragged to its narrowest: nothing cut off, no sideways scrollbar; dragging the pane's edge resizes it as before. The picture is the narrowest pane in a 1920 x 1080 window at 125 %.
+  - see: ../Shell/.probe/shot/f001-panel.png, test/ui/app.test.ts
+  - make: cd C:\Users\Nez\Desktop\GitHub\Shell; npm run build; $env:SHOT_SIZE='1536,864'; $env:SHOT_SCALE='1.25'; python .probe/shot/shot.py dist .probe/shot/f001-panel.png light ember .probe/shot/f001-panel.js
