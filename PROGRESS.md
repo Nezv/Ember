@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S008 started (repetitive tasks automated, thread on main). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -73,3 +73,16 @@ Everything a person does in Ember's window works, and a test does it the way a p
 - [x] 3.1.1.4 · History replaces Fold: one flat list, the ended and archived threads only with History on, under "Ended"; no folders
 - [x] 3.1.1.5 · Tests for opening, new thread on each account, names and items, fixes, a folder with no plan, talking, stopping, rename, move, end/resume/close, project switching, the account filter, History, archive, keys, the map, search, panes, close and reopen, model and effort, usage
 - The tests found five more bugs, all fixed: Esc in rename saved the name; the New thread dialog and Search never took the focus; Esc didn't close the dialog unless the focus was in it; ⋮ → Archive archived the thread a closing tab showed next, not the one the menu opened on; bringing back the saved threads with none ticked left the list empty until the next change.
+
+# 4 · The Master's routine
+What the Master chat and the workers do over and over by hand becomes one command or one hook.
+
+## 4.1 · Automation
+> tags: #workstation
+
+### [~] 4.1.1 · Repetitive tasks found in the chats, automated
+> id: S008 | size: L | tags: #workstation | test: Workstation's unit tests (python -m unittest discover tests), plus a test for each new command | from: Nez · chat 2026-12-04 | see: ../Workstation/README.md
+- Nez · chat 2026-12-04: "Send off Opus xHigh to read a few chats and automate repetitive tasks."
+- [ ] 4.1.1.1 · A ranked list of the repeated tasks, from the Master chats and the worker threads, each with how often it came up and what it cost
+- [ ] 4.1.1.2 · The top ones built as commands, skills or hooks of the Workstation (and Make Alive's tools where the task is Make Alive's), each with a test
+- [ ] 4.1.1.3 · CLAUDE.md, the README and the skills tell the Master and the workers to use them; the rest proposed in the report
