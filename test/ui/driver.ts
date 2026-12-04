@@ -103,7 +103,7 @@ export function workflows() {
   let e: Edge;
   before(async () => (e = await edge()));
   after(async () => e.close());
-  return function flow(name: string, body: (app: App) => Promise<void>, opts: { storage?: Record<string, unknown>; toasts?: boolean } = {}) {
+  return function flow(name: string, body: (app: App) => Promise<void>, opts: { storage?: Record<string, unknown>; toasts?: boolean; size?: [number, number] } = {}) {
     test(name, { timeout: 90000 }, async () => {
       const app = await App.open(e, opts);
       try {
@@ -192,7 +192,7 @@ export class App {
     return path.join(this.dir, "projects", name);
   }
 
-  static async open(e: Edge, opts: { storage?: Record<string, unknown> } = {}): Promise<App> {
+  static async open(e: Edge, opts: { storage?: Record<string, unknown>; size?: [number, number] } = {}): Promise<App> {
     const app = new App(e, fs.mkdtempSync(path.join(os.tmpdir(), "ember-ui-")));
     app.server = await serve(app.dir);
     const { browserContextId } = await e.cdp.send("Target.createBrowserContext");
@@ -207,7 +207,7 @@ export class App {
     });
     await app.send("Runtime.enable");
     await app.send("Page.enable");
-    await app.send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1, mobile: false });
+    await app.send("Emulation.setDeviceMetricsOverride", { width: opts.size?.[0] ?? WIDTH, height: opts.size?.[1] ?? HEIGHT, deviceScaleFactor: 1, mobile: false });
     if (opts.storage) {
       const set = Object.entries(opts.storage).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(JSON.stringify(v))});`).join("");
       await app.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (!sessionStorage.seeded) { ${set} sessionStorage.seeded = 1; }` });
