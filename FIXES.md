@@ -8,10 +8,12 @@ Repairs to finished work, kept outside the plan: "If a thread is a fix then it's
 - `- ` bullets say what was wrong and what changed.
 - A fix's thread is titled with its id (`F001 Extra panel`). A fix never adds, ticks or reopens anything in PROGRESS.md; its checks go to VERIFY.md like any other.
 
-## [~] F001 · The empty extra panel beside the usage pane
+## [x] F001 · The empty extra panel beside the usage pane
 > fixes: S007 (Shell's S007, resizable panes) | thread: #39 | branch: f001-panel | see: references/F001_extra_panel.png
 - Wrong (Nez · chat 2026-12-04, "a F### thread for this extra panel here"): in the installed app an empty grey column sits between the chat and the right pane; the right pane is pushed right and cut off (the heatmap and its cost clipped, a sideways scrollbar under it).
+- Changed (merged 2026-12-04): the right pane's resize edge shared the pane's style name, so it took the pane's whole width: that was the empty column. Now only the pane gets the width (Shell's App.svelte), and the heatmap's columns narrow to fit the narrowest pane. Check: f001-panel.
 
-## [~] F002 · The New thread dialog can't start a fix
+## [x] F002 · The New thread dialog can't start a fix
 > fixes: S006, S007 | thread: #40 | branch: f002-dialog | see: references/F002_new_thread_dialog.png
 - Wrong (Nez · chat 2026-12-04): "It also doesn't allow me to choose the type of thread, if it's F003 it would be created as S002 which is even worse because there's already S002." The dialog opens on S002 (a done item) with its prefix on the name, and the New fix row does not make the thread a fix.
+- Changed (merged 2026-12-04): the dialog has two tabs, Plan item and Fix, and picks nothing by itself; Start stays off until a kind and an id are picked. New fix offers the next free F###; typing `F003 …` or `f003 …` picks it too. Check: f002-dialog.
