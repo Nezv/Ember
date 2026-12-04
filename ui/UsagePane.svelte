@@ -305,7 +305,8 @@
     display: grid;
     grid-template-rows: repeat(7, 11px);
     grid-auto-flow: column;
-    grid-auto-columns: 11px;
+    /* Narrower columns in a narrow pane: the pane never scrolls sideways. */
+    grid-auto-columns: minmax(0, 11px);
     gap: 3px;
   }
   .cell {
@@ -319,6 +320,7 @@
     justify-content: space-between;
     margin-top: 6px;
     width: calc(16 * 14px - 3px);
+    max-width: 100%;
     color: var(--muted);
     font-size: 10.5px;
   }

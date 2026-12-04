@@ -277,3 +277,31 @@ flow("the usage pane: both accounts, one at a time", async (app) => {
   await app.click("aside.right .usage .switch button", "Main");
   await app.until(`document.querySelector("aside.right .usage .switch button.on")?.textContent.trim() === "Main"`, "Main shown");
 });
+
+/** The window's columns, left to right: each ends where the next starts, and nothing sticks out. */
+async function columns(app: App, what: string) {
+  const c = await app.js(`(() => {
+    const box = (s) => document.querySelector(s).getBoundingClientRect();
+    const page = box("main.page"), right = box("aside.right"), usage = document.querySelector("aside.right .usage"), heat = box("aside.right .usage .foot");
+    return { between: Math.round(right.left - page.right), edge: Math.round(window.innerWidth - right.right), width: Math.round(right.width),
+      sideways: usage.scrollWidth - usage.clientWidth, cut: Math.max(0, Math.round(heat.right - window.innerWidth)),
+      grips: [...document.querySelectorAll(".app > [role=separator]")].map((g) => Math.round(g.getBoundingClientRect().width)) };
+  })()`);
+  assert.deepEqual({ between: c.between, edge: c.edge, sideways: c.sideways, cut: c.cut, grips: c.grips }, { between: 0, edge: 0, sideways: 0, cut: 0, grips: [0, 0] }, what);
+  return c.width;
+}
+
+// F001, at Nez's window: 1920 x 1080 at 125 %, maximised.
+for (const [name, storage, width] of [
+  ["a fresh install", {}, 300],
+  ["saved pane widths", { leftWidth: 340, rightWidth: 260 }, 260],
+  ["the right pane saved at its narrowest", { rightWidth: 220 }, 220],
+] as const) {
+  flow(`no empty column beside the usage pane: ${name}`, async (app) => {
+    await app.until(`document.querySelector("aside.right .usage .foot")`, "the usage numbers");
+    assert.equal(await columns(app, "as opened"), width);
+    await app.drag(`[aria-label="Resize the right pane"]`, -60);
+    await app.until(`Math.round(document.querySelector("aside.right").getBoundingClientRect().width) === ${width + 60}`, "the pane 60 px wider");
+    await columns(app, "after a drag");
+  }, { storage, size: [1536, 864] });
+}
