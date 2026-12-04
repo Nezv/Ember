@@ -9,40 +9,47 @@
   let other = $derived(settings()?.accounts.find((a) => a.id !== thread.account));
   let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
 
-  function act(f: () => Promise<unknown>) {
+  // Every action takes the thread as the menu opened on it: closing the menu (or a tab) can change
+  // which thread the header shows, and the action must not follow it.
+  function act(f: (t: ThreadInfo) => Promise<unknown>) {
+    const t = thread;
     onClose();
-    f().catch(showError);
+    f(t).catch(showError);
   }
 
   function rename() {
+    const t = thread;
     onClose();
-    openThread(thread.id);
-    app.renaming = thread.id;
+    openThread(t.id);
+    app.renaming = t.id;
   }
 
   async function archive() {
+    const t = thread;
+    const busy = working;
     onClose();
-    if (working) {
-      const ok = await ask(`Thread #${thread.number} is working. Archive it anyway? Its session ends; the conversation is kept.`, {
+    if (busy) {
+      const ok = await ask(`Thread #${t.number} is working. Archive it anyway? Its session ends; the conversation is kept.`, {
         title: "Archive thread",
         kind: "warning",
       });
       if (!ok) return;
     }
-    closeTab(thread.id);
-    api.archive(thread.id, true).catch(showError);
+    closeTab(t.id);
+    api.archive(t.id, true).catch(showError);
   }
 
   async function closeThread() {
+    const t = thread;
     onClose();
-    if (thread.status !== "exited") {
-      const ok = await ask(`End Thread #${thread.number} and remove it from the list? Its conversation stays on disk.`, {
+    if (t.status !== "exited") {
+      const ok = await ask(`End Thread #${t.number} and remove it from the list? Its conversation stays on disk.`, {
         title: "Close thread",
         kind: "warning",
       });
       if (!ok) return;
     }
-    api.close(thread.id).catch(showError);
+    api.close(t.id).catch(showError);
   }
 </script>
 
@@ -58,20 +65,20 @@
 >
   <button onclick={rename}>Rename</button>
   {#if thread.status === "exited"}
-    <button onclick={() => act(() => api.resume(thread.id))}>Resume</button>
+    <button onclick={() => act((t) => api.resume(t.id))}>Resume</button>
   {:else}
     {#if thread.busy || thread.status === "running"}
-      <button onclick={() => act(() => api.interrupt(thread.id))}>Stop this turn</button>
+      <button onclick={() => act((t) => api.interrupt(t.id))}>Stop this turn</button>
     {/if}
-    <button onclick={() => act(() => api.stop(thread.id))}>End session</button>
+    <button onclick={() => act((t) => api.stop(t.id))}>End session</button>
   {/if}
   {#if other}
-    <button onclick={() => act(() => api.move(thread.id))}>Move to {accountLabel(other.id)}</button>
+    <button onclick={() => act((t) => api.move(t.id))}>Move to {accountLabel(other.id)}</button>
   {/if}
-  <button onclick={() => act(() => navigator.clipboard.writeText(thread.sessionId))}>Copy session id</button>
+  <button onclick={() => act((t) => navigator.clipboard.writeText(t.sessionId))}>Copy session id</button>
   <hr />
   {#if thread.archived}
-    <button onclick={() => act(() => api.archive(thread.id, false))}>Take out of the archive</button>
+    <button onclick={() => act((t) => api.archive(t.id, false))}>Take out of the archive</button>
   {:else}
     <button onclick={archive}>Archive</button>
   {/if}

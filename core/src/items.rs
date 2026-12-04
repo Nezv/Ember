@@ -120,6 +120,49 @@ pub fn fixes_of(folder: &str) -> Vec<Item> {
     out
 }
 
+/// Where the project `folder` is in keeps its fixes (FIXES.md next to its plan file; a worktree's
+/// are its project's), and the project's name. None when the folder is in no project (no project.toml).
+pub fn fixes_file(folder: &str) -> Option<(std::path::PathBuf, String)> {
+    let root = crate::map::project_root(Path::new(&base_folder(folder)));
+    let toml = std::fs::read_to_string(root.join("project.toml")).ok()?;
+    let plan = root.join(crate::map::toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
+    let name = crate::map::toml_value(&toml, "", "name").unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    Some((plan.with_file_name("FIXES.md"), name))
+}
+
+/// The next free fix id of the folder's project (`F001` when it has none yet); None outside a project.
+pub fn next_fix(folder: &str) -> Option<String> {
+    fixes_file(folder)?;
+    let last = fixes_of(folder).iter().filter_map(|f| f.id[1..].parse::<u32>().ok()).max().unwrap_or(0);
+    Some(format!("F{:03}", last + 1))
+}
+
+/// Lists a new fix, started, in the folder's project's FIXES.md (made with its header when there is
+/// none yet): `## [~] F003 · name` and `> thread: #12` under it.
+pub fn add_fix(folder: &str, id: &str, name: &str, thread: u32) -> anyhow::Result<()> {
+    let Some((file, project)) = fixes_file(folder) else {
+        anyhow::bail!("{folder} is in no project (no project.toml), so it keeps no fixes");
+    };
+    let mut text = std::fs::read_to_string(&file).unwrap_or_else(|_| {
+        format!(
+            "# {project} · Fixes\n\nRepairs to finished work, kept outside the plan: \"If a thread is a fix then it's not a step, it's F### and doesn't count to the project bigger picture, hotfixes can't appear in the project graph.\" (Nez · chat 2026-12-03)\n\n## Format\n\n- `## [ ] F### · name` is a fix (`[x]` merged, `[~]` started). The `> ` line under it: `fixes` (the items it repairs), `thread`, `branch`, `see`, separated by ` | `.\n- `- ` bullets say what was wrong and what changed.\n- A fix's thread is titled with its id (`F002 City textured`). A fix never adds, ticks or reopens anything in PROGRESS.md; its checks go to VERIFY.md like any other.\n"
+        )
+    });
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("\n## [~] {id} · {name}\n> thread: #{thread}\n"));
+    std::fs::write(&file, text)?;
+    Ok(())
+}
+
+/// An id typed at the start of a title (`F003 Latest fixes` → `F003`, `Latest fixes`).
+pub fn leading_id(text: &str) -> Option<(String, &str)> {
+    let text = text.trim();
+    let (a, b) = ids_in(text).next().filter(|(a, _)| *a == 0)?;
+    Some((text[a..b].to_string(), text[b..].trim_start_matches(|c: char| !c.is_alphanumeric())))
+}
+
 /// The first item or fix id (`S` or `F` and three digits, on its own) in a text.
 pub fn find_item(text: &str) -> Option<String> {
     ids_in(text).next().map(|(a, b)| text[a..b].to_string())

@@ -193,6 +193,8 @@ export const api = {
   newThread: (account: string, cwd: string | null, item: string | null = null, title: string | null = null) =>
     call<number>("new_thread", { account, cwd, item, title }),
   planItems: (dir: string) => call<PlanItem[]>("plan_items", { dir }),
+  /** The fixes of the folder's project (FIXES.md) and the id a new one would take (null: no project). */
+  fixes: (dir: string) => call<{ fixes: PlanItem[]; next: string | null }>("fixes", { dir }),
   /** The project map's data: the plan as `ws progress --json` reads it (core/src/map.rs). */
   planMap: (dir: string) => call<MapData>("plan_map", { dir }),
   stop: (id: number) => call("stop_thread", { id }),

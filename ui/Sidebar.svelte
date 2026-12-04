@@ -1,22 +1,20 @@
 <script lang="ts">
-  // The left pane, as Obsidian's file explorer: the pane's tabs (threads, search), its tool row,
-  // the current project's threads as a tree (worktrees as folders, archived ones apart), and at
-  // the bottom the project switcher (Obsidian's vault switcher) and settings.
+  // The left pane, as Obsidian's file explorer: the pane's tabs (threads, search), its tool row
+  // (new thread, account filter, History), the current project's threads as one flat list (the
+  // ended ones only with History on, after the others), and at the bottom the project switcher
+  // (Obsidian's vault switcher) and settings.
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "@shell/Icon.svelte";
   import { api, settings, type ThreadInfo } from "./ipc";
   import * as rules from "./projects";
-  import { accountLabel, app, baseName, ember, fixSelection, keep, listed, newOn, newThread, openThread, projectName, projects, root, showError, tree } from "./store.svelte";
+  import { accountLabel, app, baseName, ember, fixSelection, keep, listed, newThread, openThread, projectName, projects, root, showError } from "./store.svelte";
   import { shell, flipTheme } from "@shell/shell.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
   import ReportPane from "./ReportPane.svelte";
 
 
   let accounts = $derived(settings()?.accounts ?? []);
-  let all = $derived(listed());
-  let live = $derived(tree(all.filter((t) => !t.archived)));
-  let archived = $derived(tree(all.filter((t) => t.archived)));
-  let archivedList = $derived([...archived.root, ...archived.folders.flatMap((f) => f.items)]);
+  let shown = $derived(rules.flat(listed(), app.history));
   let project = $derived(settings()?.projectDir ?? null);
   let name = $derived(project ? projectName(project) : null);
   let away = $derived(rules.elsewhere(app.threads, root()));
@@ -24,7 +22,7 @@
   let reported = $derived(ember.report === null ? undefined : app.threads.find((t) => t.id === ember.report));
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
-  let pop = $state<{ kind: "account" | "filter" | "project"; x: number; y: number } | null>(null);
+  let pop = $state<{ kind: "filter" | "project"; x: number; y: number } | null>(null);
 
   /** The word under a thread's square. */
   const SHORT: Record<string, string> = {
@@ -47,16 +45,10 @@
     return `Usage limit: resets ${time}${t.limit.resetsAt ? "" : " (about)"}`;
   }
 
-  function popAt(kind: "account" | "filter" | "project", e: MouseEvent, up = false) {
+  function popAt(kind: "filter" | "project", e: MouseEvent, up = false) {
     e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     pop = pop?.kind === kind ? null : { kind, x: r.left, y: up ? r.top - 6 : r.bottom + 4 };
-  }
-
-  function chooseAccount(id: string) {
-    app.newOn = id;
-    keep("newOn", id);
-    pop = null;
   }
 
   function setFilter(id: string) {
@@ -65,16 +57,9 @@
     pop = null;
   }
 
-  function fold(name: string, value = !app.folded[name]) {
-    app.folded[name] = value;
-    keep("folded", app.folded);
-  }
-
-  function foldAll() {
-    const names = [...live.folders.map((f) => f.name), "Archived"];
-    const to = !names.every((n) => app.folded[n]);
-    for (const n of names) app.folded[n] = to;
-    keep("folded", app.folded);
+  function flipHistory() {
+    app.history = !app.history;
+    keep("history", app.history);
   }
 
   async function switchProject(dir: string) {
@@ -103,6 +88,11 @@
     await switchProject(dir);
   }
 
+
+  /** The search field takes the keys as it opens (a click on Search leaves the focus on the button). */
+  function focus(el: HTMLInputElement) {
+    el.focus();
+  }
 </script>
 
 {#snippet marks(c: rules.Counts)}
@@ -112,11 +102,12 @@
 
 <svelte:window onclick={() => (pop = null)} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
 
-{#snippet row(t: ThreadInfo, depth: number)}
+{#snippet row(t: ThreadInfo)}
   <div
     class="row"
     class:active={!app.view.map && app.view.selected === t.id}
-    style:padding-left="{depth ? 2 : 4}px"
+    class:ended={rules.isEnded(t)}
+    data-id={t.id}
     role="tab"
     tabindex="0"
     aria-selected={app.view.selected === t.id}
@@ -128,23 +119,10 @@
       menu = { x: e.clientX, y: e.clientY, t };
     }}
   >
-    <span class="state" title={limitText(t)}><span class="sq {t.status}"></span><span class="word">{SHORT[t.status]}</span></span>
+    <span class="state" title={limitText(t)}><span class="sq {t.status}"></span><span class="word">{t.archived ? "archived" : SHORT[t.status]}</span></span>
     <span class="name">{t.title}</span>
     <span class="acc" class:first={t.account === accounts[0]?.id}>{accountLabel(t.account)}</span>
   </div>
-{/snippet}
-
-{#snippet folder(name: string, items: ThreadInfo[], label = name)}
-  <button class="folder" onclick={() => fold(name)}>
-    <span class="chev" class:open={!app.folded[name]}><Icon name="chevron-right" size={14} /></span>
-    {label}
-    <span class="count">{items.length}</span>
-  </button>
-  {#if !app.folded[name]}
-    <div class="kids">
-      {#each items as t (t.id)}{@render row(t, 1)}{/each}
-    </div>
-  {/if}
 {/snippet}
 
 <aside class="side">
@@ -154,30 +132,34 @@
   </div>
 
   <div class="nav">
-    <button class="tool" title="New thread on {accountLabel(newOn())} (Ctrl+N)" onclick={() => newThread()} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
-    <button class="tool" title="The account new threads start on: {accountLabel(newOn())}" onclick={(e) => popAt("account", e)}><Icon name="user" size={18} /></button>
+    <button class="tool new" title="New thread (Ctrl+N)" onclick={() => newThread()} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
     <button class="tool" class:on={app.filter !== "all"} title="Show the threads of: {app.filter === 'all' ? 'every account' : accountLabel(app.filter)}" onclick={(e) => popAt("filter", e)}>
       <Icon name="filter" size={18} />
     </button>
-    <button class="tool" title="Fold or unfold every folder" onclick={foldAll}><Icon name="collapse" size={18} /></button>
+    <button class="tool history" class:on={app.history} aria-pressed={app.history} title={app.history ? "Hide the ended threads" : "History: show the ended threads"} onclick={flipHistory}>
+      <Icon name="history" size={18} />
+    </button>
   </div>
 
   {#if app.searching}
-    <!-- svelte-ignore a11y_autofocus -->
-    <input class="field search" placeholder="Search threads…" bind:value={app.query} autofocus onkeydown={(e) => e.key === "Escape" && ((app.query = ""), (app.searching = false))} />
+    <input class="field search" placeholder="Search threads…" bind:value={app.query} use:focus onkeydown={(e) => e.key === "Escape" && ((app.query = ""), (app.searching = false))} />
   {/if}
 
   {#if reported}
     <ReportPane thread={reported} />
   {:else}
   <div class="list">
-    {#each rules.groups(live).before as f (f.name)}{@render folder(f.name, f.items)}{/each}
-    {#each live.root as t (t.id)}{@render row(t, 0)}{/each}
-    {#each rules.groups(live).after as f (f.name)}{@render folder(f.name, f.items)}{/each}
-    {#if !live.root.length && !live.folders.length}
-      <p class="empty">{app.query ? "No thread by that name." : "No threads here yet."}</p>
+    {#each shown.live as t (t.id)}{@render row(t)}{/each}
+    {#if !shown.live.length && !shown.ended.length}
+      <p class="empty">
+        {app.query ? "No thread by that name." : "No threads here yet."}
+        {#if shown.hidden}<br />{shown.hidden} ended: History shows {shown.hidden === 1 ? "it" : "them"}.{/if}
+      </p>
     {/if}
-    {#if archivedList.length}{@render folder("Archived", archivedList)}{/if}
+    {#if shown.ended.length}
+      <div class="rule">Ended</div>
+      {#each shown.ended as t (t.id)}{@render row(t)}{/each}
+    {/if}
   </div>
   {/if}
 
@@ -201,17 +183,7 @@
   <ThreadMenu thread={menu.t} x={menu.x} y={menu.y} onClose={() => (menu = null)} />
 {/if}
 
-{#if pop?.kind === "account"}
-  <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
-    <div class="label">New threads start on</div>
-    {#each accounts as a (a.id)}
-      <button onclick={() => chooseAccount(a.id)}>
-        <span class="check">{#if a.id === newOn()}<Icon name="check" size={14} />{/if}</span>
-        {a.label}
-      </button>
-    {/each}
-  </div>
-{:else if pop?.kind === "filter"}
+{#if pop?.kind === "filter"}
   <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
     <div class="label">Show the threads of</div>
     {#each [{ id: "all", label: "Every account" }, ...accounts] as a (a.id)}
@@ -242,6 +214,7 @@
   .side {
     width: var(--left);
     flex: none;
+    font-size: 12.5px;
     display: flex;
     flex-direction: column;
     background: var(--panel);
@@ -322,7 +295,7 @@
     flex: none;
     border-radius: 4px;
     padding: 0 5px;
-    font-size: 11px;
+    font-size: 10.5px;
     background: var(--line);
     color: var(--ink-2);
   }
@@ -330,46 +303,25 @@
     background: var(--accent-tint);
     color: var(--accent-ink);
   }
-  .folder {
+  .row.ended .name {
+    color: var(--muted);
+  }
+  .rule {
     display: flex;
     align-items: center;
-    gap: 4px;
-    width: 100%;
-    border: none;
-    background: none;
-    color: var(--ink-2);
-    padding: 5px 8px 5px 4px;
-    border-radius: 6px;
-    text-align: left;
-    cursor: default;
-  }
-  .folder:hover {
-    background: var(--sunken);
-    color: var(--ink);
-  }
-  .chev {
-    display: inline-flex;
-    color: var(--muted);
-    transition: transform 0.1s;
-  }
-  .chev.open {
-    transform: rotate(90deg);
-  }
-  .count {
-    margin-left: auto;
-    font-size: 11.5px;
+    gap: 8px;
+    margin: 10px 6px 4px;
+    font-size: 11px;
     color: var(--muted);
   }
-  .kids {
-    margin-left: 10px;
-    border-left: 1px solid var(--line);
-  }
-  .kids .row {
-    margin-left: 2px;
+  .rule::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--line);
   }
   .empty {
     color: var(--muted);
-    font-size: 13px;
+    font-size: 12px;
     margin: 4px 12px;
   }
   .bottom {

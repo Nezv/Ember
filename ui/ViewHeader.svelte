@@ -18,6 +18,8 @@
   });
 
   function finish(save: boolean) {
+    // Esc closes the field, and closing it blurs it: that blur must not save.
+    if (!editing) return;
     if (save && thread && text.trim() && text !== thread.title) api.rename(thread.id, text).catch(showError);
     app.renaming = null;
   }

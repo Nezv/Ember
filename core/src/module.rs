@@ -10,7 +10,7 @@ use shell_contract::{Emit, Module, Sink};
 
 use crate::inherit::Inheritance;
 use crate::mcp;
-use crate::threads::{self, Config, Core, Role, SpawnReq};
+use crate::threads::{self, Config, Core};
 
 pub struct Ember {
     pub core: Arc<Core>,
@@ -124,9 +124,12 @@ impl Module for Ember {
             "new_thread" => {
                 let account = str_of(a, "account").ok_or("an account is needed")?;
                 let cwd = str_of(a, "cwd").filter(|c| !c.is_empty()).unwrap_or_else(|| core.default_cwd());
-                let (item, title) = core.item_title(&cwd, a["item"].as_str(), a["title"].as_str(), None).map_err(err)?;
-                let req = SpawnReq { role: Some(Role::Manual), origin: Some(account.clone()), account, cwd: Some(cwd), item, title, ..Default::default() };
-                Ok(json!(core.spawn(req).map_err(err)?))
+                Ok(json!(core.new_from_window(account, cwd, a["item"].as_str(), a["title"].as_str()).map_err(err)?))
+            }
+            // The fixes of the folder's project, and the id a new one would take (null: no project).
+            "fixes" => {
+                let dir = a["dir"].as_str().unwrap_or_default();
+                Ok(json!({ "fixes": crate::items::fixes_of(dir), "next": crate::items::next_fix(dir) }))
             }
             // The plan's items, for the new-thread picker.
             "plan_items" => serde_json::to_value(core.plan_items(a["dir"].as_str().unwrap_or_default()).map_err(err)?).map_err(err),
@@ -149,7 +152,7 @@ impl Module for Ember {
                 done
             }
             "rename_thread" => {
-                core.rename(id_of(a)?, a["title"].as_str().unwrap_or_default());
+                core.rename(id_of(a)?, a["title"].as_str().unwrap_or_default()).map_err(err)?;
                 done
             }
             "move_thread" => Ok(json!(core.move_to_other(id_of(a)?).map_err(err)?)),
@@ -277,6 +280,110 @@ mod tests {
         assert_eq!(core.list(), before);
         assert_eq!(*told.lock().unwrap(), 1);
         assert!(ember.init()["home"].as_str().is_some_and(|h| !h.is_empty()));
+    }
+
+    #[test]
+    fn accounts_a_new_thread_runs_on_the_account_the_window_names() {
+        let (core, spawner, _d) = threads::testing::core();
+        let ember = Ember::new(core.clone());
+        for (who, config) in [("main", "cfg-main"), ("sub", "cfg-sub"), ("main", "cfg-main")] {
+            let id = ember.call("new_thread", json!({ "account": who, "cwd": null, "title": "Hello" })).unwrap().as_u64().unwrap() as u32;
+            assert_eq!(core.get(id).unwrap().account, who);
+            let (spec, _) = spawner.last();
+            let dir = spec.env.set.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR").map(|(_, v)| v.clone()).unwrap_or_default();
+            assert!(dir.ends_with(config), "{who} launched with CLAUDE_CONFIG_DIR={dir}");
+        }
+        assert!(ember.call("new_thread", json!({ "account": "nobody", "title": "Hello" })).is_err());
+    }
+
+    /// A project with a plan (S016, S017), a project.toml and a FIXES.md listing F001.
+    fn fixture(d: &std::path::Path) -> String {
+        let a = d.join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("project.toml"), "name = \"Alpha\"\n").unwrap();
+        std::fs::write(a.join("FIXES.md"), "# Alpha · Fixes\n\n## [x] F001 · Old fix\n> thread: #1\n").unwrap();
+        a.to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn rename_keeps_the_id_refiles_or_lists_a_new_fix() {
+        let (core, _s, d) = threads::testing::core();
+        let a = fixture(d.path());
+        core.set_plans(Arc::new(threads::testing::FakePlans(vec![("A".into(), vec!["S016", "S017"])])));
+        let ember = Ember::new(core.clone());
+        let id = ember.call("new_thread", json!({ "account": "main", "cwd": a, "item": "S016", "title": "Latest fixes" })).unwrap().as_u64().unwrap() as u32;
+        let rename = |t: &str| ember.call("rename_thread", json!({ "id": id, "title": t }));
+        let now = || {
+            let t = core.get(id).unwrap();
+            (t.item.unwrap_or_default(), t.title)
+        };
+        let is = |item: &str, title: &str| (item.to_string(), title.to_string());
+        rename("Better name").unwrap();
+        assert_eq!(now(), is("S016", "S016 Better name"), "no id typed: the item stays in front");
+        rename("S016 Same item").unwrap();
+        assert_eq!(now(), is("S016", "S016 Same item"));
+        rename("S017 Next step").unwrap();
+        assert_eq!(now(), is("S017", "S017 Next step"), "another item of the plan: filed under it, no old id in front");
+        rename("F001 Old fix again").unwrap();
+        assert_eq!(now(), is("F001", "F001 Old fix again"), "a listed fix");
+        rename("F003 Latest fixes").unwrap();
+        assert_eq!(now(), is("F003", "F003 Latest fixes"), "a new fix");
+        let fixes = std::fs::read_to_string(std::path::Path::new(&a).join("FIXES.md")).unwrap();
+        let number = core.get(id).unwrap().number;
+        assert!(fixes.contains(&format!("## [~] F003 · Latest fixes\n> thread: #{number}\n")), "{fixes}");
+        assert!(fixes.contains("## [x] F001 · Old fix"), "the old entries stay");
+        let e = rename("S099 Nowhere").unwrap_err();
+        assert!(e.contains("S099"), "{e}");
+        assert_eq!(now(), is("F003", "F003 Latest fixes"), "a refused rename changes nothing");
+        rename("S017").unwrap();
+        assert_eq!(now(), is("S017", "S017 Latest fixes"), "only an id: the short name stays");
+        assert!(rename("S017 one two three four five").is_err(), "too long");
+        rename("  ").unwrap();
+        assert_eq!(now(), is("S017", "S017 Latest fixes"));
+    }
+
+    #[test]
+    fn rename_a_thread_without_a_plan_takes_the_title_as_typed() {
+        let (core, _s, _d) = threads::testing::core();
+        let ember = Ember::new(core.clone());
+        let id = ember.call("new_thread", json!({ "account": "main", "cwd": null, "title": "Hello" })).unwrap().as_u64().unwrap() as u32;
+        ember.call("rename_thread", json!({ "id": id, "title": "S001 Not a plan item" })).unwrap();
+        let t = core.get(id).unwrap();
+        assert_eq!((t.item, t.title.as_str()), (None, "S001 Not a plan item"));
+    }
+
+    #[test]
+    fn fixes_the_window_starts_a_thread_under_a_new_one() {
+        let (core, _s, d) = threads::testing::core();
+        let a = d.path().join("A");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(a.join("project.toml"), "name = \"Alpha\"\n").unwrap();
+        let a = a.to_string_lossy().into_owned();
+        core.set_plans(Arc::new(threads::testing::FakePlans(vec![("A".into(), vec!["S001"])])));
+        let ember = Ember::new(core.clone());
+        let f = ember.call("fixes", json!({ "dir": a })).unwrap();
+        assert_eq!((f["fixes"].as_array().map(Vec::len), f["next"].as_str()), (Some(0), Some("F001")));
+        let id = ember.call("new_thread", json!({ "account": "sub", "cwd": a, "item": "F001", "title": "Lamp flicker" })).unwrap().as_u64().unwrap() as u32;
+        let t = core.get(id).unwrap();
+        assert_eq!((t.item.as_deref(), t.title.as_str(), t.account.as_str()), (Some("F001"), "F001 Lamp flicker", "sub"));
+        let file = std::fs::read_to_string(std::path::Path::new(&a).join("FIXES.md")).unwrap();
+        assert!(file.starts_with("# Alpha · Fixes\n"), "{file}");
+        assert!(file.contains(&format!("## [~] F001 · Lamp flicker\n> thread: #{}\n", t.number)), "{file}");
+        let f = ember.call("fixes", json!({ "dir": a })).unwrap();
+        assert_eq!((f["fixes"][0]["id"].as_str(), f["next"].as_str()), (Some("F001"), Some("F002")));
+        // A listed fix: the thread works under it, nothing is added.
+        let again = ember.call("new_thread", json!({ "account": "main", "cwd": a, "item": "F001", "title": "Second look" })).unwrap().as_u64().unwrap() as u32;
+        assert_eq!(core.get(again).unwrap().title, "F001 Second look");
+        assert_eq!(std::fs::read_to_string(std::path::Path::new(&a).join("FIXES.md")).unwrap().matches("F001").count(), 1);
+        // A folder that is no project has no fixes.
+        let b = d.path().join("B");
+        std::fs::create_dir_all(&b).unwrap();
+        let b = b.to_string_lossy().into_owned();
+        let f = ember.call("fixes", json!({ "dir": b })).unwrap();
+        assert!(f["next"].is_null());
+        assert!(ember.call("new_thread", json!({ "account": "main", "cwd": b, "item": "F001", "title": "x" })).is_err());
+        // The front door (a Master) still lists a fix itself first.
+        assert!(core.item_title(&a, Some("F009"), Some("x"), None).is_err());
     }
 
     #[test]
