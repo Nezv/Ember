@@ -128,4 +128,32 @@ test("an id typed at the start of a name picks it", () => {
   assert.deepEqual(p.typedId("F003"), { id: "F003", rest: "" });
   assert.equal(p.typedId("Fix F003 later"), null);
   assert.equal(p.typedId("F0034 x"), null);
+  assert.deepEqual(p.typedId("f003 Latest fixes"), { id: "F003", rest: "Latest fixes" }, "a small f is a fix too");
+});
+
+const known = { items: ["S002", "S003"], fixes: ["F001"], canFix: true };
+
+test("a typed id picks its kind: a plan item, a listed fix, a new fix", () => {
+  assert.deepEqual(p.takeTyped("S003 Shop signs", false, known), { kind: "item", id: "S003", name: "Shop signs" });
+  assert.deepEqual(p.takeTyped("F001 Stairs", false, known), { kind: "fix", id: "F001", name: "Stairs" });
+  assert.deepEqual(p.takeTyped("f003 Latest fixes", false, known), { kind: "fix", id: "F003", name: "Latest fixes" });
+  assert.equal(p.takeTyped("F003", false, known), null, "still being typed");
+  assert.deepEqual(p.takeTyped("F003", true, known), { kind: "fix", id: "F003", name: "" });
+  assert.equal(p.takeTyped("S099 Nowhere", true, known), null, "the plan doesn't have it");
+  assert.equal(p.takeTyped("F003 Latest", true, { ...known, canFix: false }), null);
+});
+
+test("starting is refused until a kind and an id are picked", () => {
+  const at = { kind: null, id: null, name: "Lamps", hasPlan: true, canFix: true } as const;
+  assert.equal(p.startError(at), "Pick the kind first: a plan item or a fix");
+  assert.equal(p.startError({ ...at, kind: "item" }), "Pick the item the thread works under");
+  assert.equal(p.startError({ ...at, kind: "fix" }), "Pick a fix, or New fix");
+  assert.equal(p.startError({ ...at, kind: "fix", id: "F003" }), "");
+  assert.equal(p.startError({ ...at, kind: "item", id: "S002", name: "" }), "A short name is needed");
+  assert.equal(p.startError({ ...at, kind: "item", id: "S002", name: "S099 Nowhere" }), "There is no S099 here: pick from the list");
+  // A project with no plan: no item, or a fix, still the person's choice.
+  assert.equal(p.startError({ ...at, hasPlan: false }), "Pick the kind first: no item or a fix");
+  assert.equal(p.startError({ ...at, hasPlan: false, kind: "item" }), "");
+  // A folder that is in no project has nothing to pick.
+  assert.equal(p.startError({ ...at, hasPlan: false, canFix: false }), "");
 });

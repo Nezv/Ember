@@ -187,10 +187,33 @@ export function pickerFixes(fixes: PlanItem[], query: string): PlanItem[] {
   return fixes.filter((f) => !q || `${f.id} ${f.name}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
 }
 
-/** An item or fix id typed at the start of a name (`F003 Latest fixes`), and the rest. */
+/** An item or fix id typed at the start of a name (`F003 Latest fixes`, `f003 …`), and the rest. */
 export function typedId(name: string): { id: string; rest: string } | null {
-  const m = /^\s*([SF]\d{3})(?![\w])[^\p{L}\p{N}]*(.*)$/u.exec(name);
-  return m ? { id: m[1], rest: m[2].trim() } : null;
+  const m = /^\s*([SF]\d{3})(?![\w])[^\p{L}\p{N}]*(.*)$/iu.exec(name);
+  return m ? { id: m[1].toUpperCase(), rest: m[2].trim() } : null;
+}
+
+/** What a new thread works under: an item of the plan (or none, with no plan), or a fix. */
+export type Kind = "item" | "fix";
+
+/** What a typed id picks: its kind, the id and the name left. A listed id, or any `F###` where the
+ * folder keeps fixes (a new one). Unless `whole`, only once something follows the id. */
+export function takeTyped(name: string, whole: boolean, known: { items: string[]; fixes: string[]; canFix: boolean }): { kind: Kind; id: string; name: string } | null {
+  const t = typedId(name);
+  if (!t || (!whole && !/^\s*[SF]\d{3}[^\p{L}\p{N}]/iu.test(name))) return null;
+  if (known.items.includes(t.id)) return { kind: "item", id: t.id, name: t.rest };
+  if (known.fixes.includes(t.id) || (known.canFix && t.id.startsWith("F"))) return { kind: "fix", id: t.id, name: t.rest };
+  return null;
+}
+
+/** Why the thread can't start yet ("" when it can): the kind, then the id, then the name. */
+export function startError(at: { kind: Kind | null; id: string | null; name: string; hasPlan: boolean; canFix: boolean }): string {
+  if (at.canFix && !at.kind) return `Pick the kind first: ${at.hasPlan ? "a plan item" : "no item"} or a fix`;
+  if (at.kind === "fix" && !at.id) return "Pick a fix, or New fix";
+  if (at.hasPlan && !at.id) return "Pick the item the thread works under";
+  const left = typedId(at.name);
+  if (left) return `There is no ${left.id} here: pick from the list`;
+  return shortNameError(at.name);
 }
 
 /** A short name to start with, from an item's name. */
