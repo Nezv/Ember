@@ -19,7 +19,7 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **duet-composer** · The message box — model and effort sit under the message box; no folder path there.
   - see: ../Shell/.probe/shot/shell-ember-light.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **duet-archive** · Archiving — ⋮ or right-click → Archive ends the session and moves the thread to the Archived folder; Resume takes it out.
+- [ ] **duet-archive** · Archiving — ⋮ or right-click → Archive ends the session; the thread then shows only with History on, marked "archived"; "Take out of the archive" brings it back (S007: no Archived folder any more).
   - see: ../Shell/.probe/shot/shell-ember-light.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
 - [ ] **ember-ribbon** · Ember's icon — the ribbon's top-left icon is the burst in Claude orange; hovering it says Ember.
@@ -67,7 +67,7 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **projects-switcher** · Projects apart (S003) — the button at the bottom left lists the projects with a count of working threads (clay square) and a mark for ones waiting for you; closed, it shows the total for the other projects. Switching changes the thread list, tabs, selection and back/forward, each as that project last had them.
   - see: ../Shell/.probe/shot/projects.png, ../Shell/.probe/shot/projects-dark.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **new-thread-item** · New thread picks an item (S003) — Ctrl+N or + asks which item of the project's plan the thread works under (the Now and started ones on top) and a short name; a folder with no plan starts a thread at once.
+- [ ] **new-thread-item** · New thread picks an item (S003) — Ctrl+N or + asks which item of the project's plan the thread works under (the Now and started ones on top) and a short name; a folder with no plan asks only the account and the name (S007).
   - see: ../Shell/.probe/shot/new-thread.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
 - [ ] **threads-sorted** · The old threads, sorted (S003) — after installing, each old thread is titled `S### Short name` under its item, or sits in Unsorted; short old names are kept; long ones and "New thread" take the first prompt's heading (rename by hand if one reads badly; the old title is kept).
@@ -96,7 +96,27 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **map-live** · The map in the app (S004) — in the installed Shell, the map opens at once, follows the project switcher, and redraws within a few seconds of PROGRESS.md being saved; a broken PROGRESS.md shows the parser's message, never a blank page.
   - see: ../Shell/.probe/shot/map.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **fix-threads** · Fix threads (S006) — Make Alive's #34 and #36 are listed as `F001 Ragdolls rest` and `F002 City textured` in their own group, Fixes, between the other threads and Unsorted; the map shows neither of them anywhere (S025 has only #31, Unsorted still counts only the threads with no item). In the installed Shell, after the new build's first start, the two have their new names, and a rename by hand stays.
+- [ ] **fix-threads** · Fix threads (S006) — Make Alive's #34 and #36 are listed as `F001 Ragdolls rest` and `F002 City textured` in the one list with the other threads (S007 took the groups away); the map shows neither of them anywhere (S025 has only #31, Unsorted still counts only the threads with no item). In the installed Shell, after the new build's first start, the two have their new names, and a rename by hand stays.
   - see: ../Shell/.probe/shot/fix-threads.png, ../Shell/.probe/shot/fix-threads-area.png
   - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/fix-threads.png light ember .probe/shot/map/fix-threads.js; python .probe/shot/shot.py dist .probe/shot/fix-threads-area.png light ember .probe/shot/map/fix-threads-area.js
   - src: ui/map.ts, ui/projects.ts, core/src/items.rs
+
+## The window in use (S007)
+
+Every step below is also done by a test in `test/ui/` (`npm run test:ui`), in Shell's built window in headless Edge; these checks are for how it looks and feels in the installed app.
+
+- [ ] **new-thread-account** · New thread on the account you pick (S007) — + or Ctrl+N opens one dialog before anything starts: Main or Sub (the last one picked is chosen), the item or fix (search; the Now item first; the fixes and a new fix after the items), the short name (a typed `S003` or `F004` in front picks that item or fix). A thread started on Main shows "main" in the list and runs on Main; Esc closes the dialog and starts nothing.
+  - see: ui/NewThreadDialog.svelte, test/ui/threads.test.ts
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **rename-ids** · Rename keeps one id (S007) — renaming `S002 Lamps` to `Signs` gives `S002 Signs`; typing `F003 Latest fixes` gives `F003 Latest fixes` (never `S016 F003 …`) and lists F003 in the project's FIXES.md; an id the plan doesn't have shows an error and the name stays; Esc leaves the name as it was.
+  - see: core/src/threads.rs, test/ui/threads.test.ts
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **history** · History instead of Fold (S007) — the clock button at the top of the threads pane shows the ended and archived threads under a line "Ended", below the live ones; off, they are hidden and a line says how many History would show. No folders or dropdowns anywhere. The choice is kept after a restart.
+  - see: ui/Sidebar.svelte, ui/projects.ts, test/ui/app.test.ts
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **thread-menu-target** · The ⋮ menu acts on its own thread (S007) — with two threads open, ⋮ → Archive (or End session, Move to the other account) acts on the thread whose menu you opened, even though closing its tab shows the other one.
+  - see: ui/ThreadMenu.svelte, test/ui/app.test.ts
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **reopen-list** · Bringing back the threads (S007) — after a restart, "Bring back" with no thread ticked lists them all at once, ended: with History on, or with the hidden count shown.
+  - see: core/src/threads.rs, ui/ResumeDialog.svelte
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"

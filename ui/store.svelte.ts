@@ -15,8 +15,9 @@ export const ember = $state({
   pickSaved: {} as Record<number, boolean>,
   /** The thread whose final report the left pane shows (from the map). */
   report: null as number | null,
-  /** The new-thread picker, while it is open. */
-  picking: null as { account: string; dir: string; items: PlanItem[] } | null,
+  /** The new-thread dialog, while it is open: the plan's items, the project's fixes and the id a
+   * new fix would take (null: the folder is in no project). */
+  picking: null as { account: string; dir: string; items: PlanItem[]; fixes: PlanItem[]; nextFix: string | null } | null,
 });
 
 export const app = $state({
@@ -25,7 +26,7 @@ export const app = $state({
   saved: [] as ThreadInfo[],
   /** Which threads the list shows: every account's, or one account's. */
   filter: saved<string>("filter", "all"),
-  /** The account "New thread" starts on. */
+  /** The account the New thread dialog starts on: the last one picked there. */
   newOn: saved<string>("newOn", ""),
   /** The current project's tabs, selected thread and history; the other projects' wait in
    * `views`, as each was left. */
@@ -33,12 +34,13 @@ export const app = $state({
   /** The project `view` belongs to (its folder, normalised); null before the first look. */
   root: null as string | null,
   views: saved<Record<string, rules.View>>("views", {}),
-  /** The left pane's search, and the folders folded in its tree. */
+  /** The left pane's search. */
   query: "",
   /** The thread whose name is being edited (in the page's header). */
   renaming: null as number | null,
   searching: false,
-  folded: saved<Record<string, boolean>>("folded", {}),
+  /** History: the list shows the ended threads too. */
+  history: saved<boolean>("history", false),
   now: Date.now(),
 });
 
@@ -95,10 +97,6 @@ export function projects(): Project[] {
 
 export function projectName(dir: string): string {
   return projects().find((p) => rules.norm(p.path) === rules.norm(dir))?.name ?? baseName(dir);
-}
-
-export function tree(list: ThreadInfo[]) {
-  return rules.tree(list, root());
 }
 
 // --- Tabs ----------------------------------------------------------------------------------
@@ -180,14 +178,13 @@ export function newOn(): string {
   return accounts.some((a) => a.id === app.newOn) ? app.newOn : (accounts[0]?.id ?? "");
 }
 
-/** A new thread in the current project: asks which item it works under and a short name; a
- * folder with no plan gets one at once. */
+/** A new thread in the current project: the dialog asks the account, the item or fix it works
+ * under (none in a folder with no plan) and a short name, before anything starts. */
 export async function newThread(account = newOn()) {
   try {
     const dir = root();
-    const items = await api.planItems(dir);
-    if (items.length) ember.picking = { account, dir, items };
-    else await startThread(account, dir);
+    const [items, fixes] = await Promise.all([api.planItems(dir), api.fixes(dir)]);
+    ember.picking = { account, dir, items, fixes: fixes.fixes, nextFix: fixes.next };
   } catch (e) {
     showError(e);
   }

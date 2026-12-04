@@ -437,6 +437,12 @@ impl Core {
     /// required and the title is `S023 Short name` (`name`, else taken from the task). A fix of the
     /// project's FIXES.md (`F002`) may be named instead, and is titled the same way.
     pub fn item_title(&self, folder: &str, item: Option<&str>, name: Option<&str>, task: Option<&str>) -> anyhow::Result<(Option<String>, Option<String>)> {
+        self.item_title_in(folder, item, name, task, false).map(|(i, t, _)| (i, t))
+    }
+
+    /// `item_title`, and with `new_fix` a fix that isn't listed yet is accepted (the window: Nez's
+    /// own choice) when the folder is in a project; the third value says it must be listed.
+    fn item_title_in(&self, folder: &str, item: Option<&str>, name: Option<&str>, task: Option<&str>, new_fix: bool) -> anyhow::Result<(Option<String>, Option<String>, bool)> {
         let item = item.map(str::trim).filter(|s| !s.is_empty());
         let name = name.map(str::trim).filter(|s| !s.is_empty());
         let named = |found: &Item| match name {
@@ -448,9 +454,15 @@ impl Core {
         };
         if let Some(fix) = item.filter(|i| items::is_fix(i)) {
             let Some(found) = items::fixes_of(folder).into_iter().find(|f| f.id == fix) else {
+                if new_fix {
+                    if items::fixes_file(folder).is_none() {
+                        anyhow::bail!("{folder} is in no project (no project.toml), so it keeps no fixes");
+                    }
+                    return Ok((Some(fix.to_string()), Some(items::titled(fix, name.unwrap_or_default())?), true));
+                }
                 anyhow::bail!("{fix} is not a fix of the project in {folder}: add it to FIXES.md first");
             };
-            return Ok((Some(fix.to_string()), Some(items::titled(fix, &named(&found))?)));
+            return Ok((Some(fix.to_string()), Some(items::titled(fix, &named(&found))?), false));
         }
         let base = items::base_folder(folder);
         let mut plan = self.plan_items(folder)?;
@@ -461,7 +473,7 @@ impl Core {
             if let Some(i) = item {
                 anyhow::bail!("{folder} has no plan (PROGRESS.md) with items, so there is no item {i}");
             }
-            return Ok((None, name.map(String::from)));
+            return Ok((None, name.map(String::from), false));
         }
         let Some(item) = item else {
             anyhow::bail!("{folder} has a plan: name the item the thread works under (item, e.g. {})", plan[0].id);
@@ -472,7 +484,20 @@ impl Core {
         let Some(found) = plan.iter().find(|i| i.id == item) else {
             anyhow::bail!("{item} is not an item of the plan in {folder}; add it to PROGRESS.md first");
         };
-        Ok((Some(item.to_string()), Some(items::titled(item, &named(found))?)))
+        Ok((Some(item.to_string()), Some(items::titled(item, &named(found))?), false))
+    }
+
+    /// A thread started from the window: on the account it names, under the item or fix picked
+    /// (a new fix is listed in the project's FIXES.md once the thread has its number).
+    pub fn new_from_window(&self, account: String, cwd: String, item: Option<&str>, name: Option<&str>) -> anyhow::Result<u32> {
+        let (item, title, new_fix) = self.item_title_in(&cwd, item, name, None, true)?;
+        let req = SpawnReq { role: Some(Role::Manual), origin: Some(account.clone()), account, cwd: Some(cwd.clone()), item: item.clone(), title: title.clone(), ..Default::default() };
+        let id = self.spawn(req)?;
+        if let (true, Some(fix), Some(title)) = (new_fix, item, title) {
+            let number = self.get(id).map(|t| t.number).unwrap_or(id);
+            items::add_fix(&cwd, &fix, items::leading_id(&title).map_or(title.as_str(), |(_, r)| r), number)?;
+        }
+        Ok(id)
     }
 
     /// Threads saved before threads had items: each sorted once, from its title, the inheritance
@@ -1008,17 +1033,34 @@ impl Core {
         });
     }
 
-    /// Renames a thread; one with an item keeps its id in front.
-    pub fn rename(&self, id: u32, title: &str) {
-        let title = title.trim().to_string();
-        if !title.is_empty() {
-            self.update(id, |i| {
-                i.title = match &i.item {
-                    Some(item) if items::find_item(&title).as_ref() != Some(item) => format!("{item} {title}"),
-                    _ => title,
-                }
-            });
+    /// Renames a thread. One with an item keeps its id in front; an id typed first files it under
+    /// that item or fix instead (a fix not listed yet is added to FIXES.md); only an id keeps the
+    /// short name. A thread with no item in a folder with no such id takes the title as typed.
+    pub fn rename(&self, id: u32, title: &str) -> anyhow::Result<()> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(());
         }
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        let short = items::leading_id(&info.title).map_or(info.title.as_str(), |(_, r)| r).to_string();
+        let (item, title, new_fix) = match (&info.item, items::leading_id(title)) {
+            (None, None) => (None, title.to_string(), false),
+            (Some(item), None) => (Some(item.clone()), items::titled(item, title)?, false),
+            (Some(item), Some((typed, rest))) if *item == typed => (Some(typed.clone()), items::titled(&typed, if rest.is_empty() { &short } else { rest })?, false),
+            (had, Some((typed, rest))) => match self.item_title_in(&info.cwd, Some(&typed), Some(if rest.is_empty() { &short } else { rest }), None, true) {
+                Ok((item, t, new_fix)) => (item, t.unwrap_or_else(|| title.to_string()), new_fix),
+                Err(_) if had.is_none() => (None, title.to_string(), false),
+                Err(e) => return Err(e),
+            },
+        };
+        if let (true, Some(fix)) = (new_fix, &item) {
+            items::add_fix(&info.cwd, fix, items::leading_id(&title).map_or(title.as_str(), |(_, r)| r), info.number)?;
+        }
+        self.update(id, |i| {
+            i.item = item;
+            i.title = title;
+        });
+        Ok(())
     }
 
     /// Moves a thread to the other account: copies its transcript over, ends the process and
@@ -1075,7 +1117,9 @@ impl Core {
                 reg.threads.insert(info.id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
             }
         }
-        let _ = persist::clear(&self.data_dir.join("threads.json"));
+        // The window shows the list as it is back, and the list is saved again: with no thread to
+        // start, nothing else would tell either.
+        self.changed();
         let mut first_err = None;
         for id in ids {
             if let Err(e) = self.launch(id, Launch::Resume) {
@@ -1796,10 +1840,28 @@ mod tests {
     }
 
     #[test]
+    fn saved_threads_brought_back_with_none_running_reach_the_window_and_stay_saved() {
+        let (core, _s, d) = core();
+        let id = worker(&core, "sub", "task");
+        core.rename(id, "Parser").unwrap();
+        drop(core);
+
+        let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
+        let seen = Arc::new(Mutex::new(Vec::<Vec<u32>>::new()));
+        let s2 = seen.clone();
+        core.set_listener(Box::new(move |l| s2.lock().unwrap().push(l.iter().map(|t| t.id).collect())));
+        core.restore_saved(&[]).unwrap();
+        assert!(seen.lock().unwrap().last().is_some_and(|l| l.contains(&id)), "the window is told the list is back");
+        drop(core);
+        let again = Core::new(d.path().to_path_buf(), Box::new(Arc::new(FakeSpawner::default())));
+        assert!(again.saved().iter().any(|t| t.id == id), "and the list is saved again, not lost");
+    }
+
+    #[test]
     fn saved_threads_come_back_resumed() {
         let (core, _s, d) = core();
         let id = worker(&core, "sub", "task");
-        core.rename(id, "Parser");
+        core.rename(id, "Parser").unwrap();
         let list = core.list();
         drop(core);
 
@@ -1905,7 +1967,7 @@ mod tests {
         let id = core.spawn(SpawnReq { account: "main".into(), cwd: Some(wt), item: Some("S001".into()), title: Some("S001 Kit".into()), ..Default::default() }).unwrap();
         let t = core.get(id).unwrap();
         assert_eq!((t.item.as_deref(), t.project.as_deref().map(|p| p.ends_with("A"))), (Some("S001"), Some(true)));
-        core.rename(id, "Better kit");
+        core.rename(id, "Better kit").unwrap();
         assert_eq!(core.get(id).unwrap().title, "S001 Better kit", "a rename keeps the item");
         let st = core.status(id).unwrap();
         assert_eq!(st["item"], "S001");
@@ -1957,7 +2019,7 @@ mod tests {
         assert_eq!(got[2], ("S028".into(), "S028 Reused id".into(), None), "another conversation: untouched");
         // Once: renamed by hand afterwards, the next start leaves it.
         core.restore_saved(&[]).unwrap();
-        core.rename(34, "F001 By hand");
+        core.rename(34, "F001 By hand").unwrap();
         drop(core);
         assert_eq!(open().saved().into_iter().find(|t| t.id == 34).unwrap().title, "F001 By hand");
     }
@@ -2004,7 +2066,7 @@ mod tests {
         let core = open();
         // Once: renamed by hand afterwards, the next start leaves it.
         core.restore_saved(&[]).unwrap();
-        core.rename(3, "S001 by hand");
+        core.rename(3, "S001 by hand").unwrap();
         drop(core);
         let t = open().saved().into_iter().find(|t| t.id == 3).unwrap();
         assert_eq!((t.item, t.title.as_str()), (None, "S001 by hand"));
@@ -2036,7 +2098,7 @@ mod tests {
         assert_eq!(got[2], (Some("S009".into()), "S009 Shop facade test".into(), Some("New thread".into())));
         // Sorted once: renamed by hand afterwards, the list doesn't rename it again.
         core.restore_saved(&[]).unwrap();
-        core.rename(1, "By hand");
+        core.rename(1, "By hand").unwrap();
         drop(core);
         assert_eq!(open().saved().into_iter().find(|t| t.id == 1).unwrap().title, "By hand");
     }

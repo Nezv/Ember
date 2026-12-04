@@ -1,5 +1,5 @@
 // Projects are separate worlds. Pure rules, no window state (tested by test/projects.test.ts with
-// Node alone): which threads a project lists, its tree, its tabs and history, the switcher's
+// Node alone): which threads a project lists, the flat list, its tabs and history, the switcher's
 // counts, and the new-thread picker. A thread's project and item come from the core.
 import type { PlanItem, Project, ThreadInfo } from "./ipc";
 
@@ -32,32 +32,16 @@ export function isFix(t: ThreadInfo): boolean {
   return /^F\d{3}\b/.test(t.item ?? t.title);
 }
 
-/** The folders listed above the root rows (worktrees) and below them (Fixes, Unsorted). */
-export function groups(tr: ReturnType<typeof tree>) {
-  const after = tr.folders.filter((f) => f.last);
-  return { before: tr.folders.filter((f) => !f.last), after };
+/** A thread whose session is over (archived ones too): only History lists it. */
+export function isEnded(t: ThreadInfo): boolean {
+  return t.status === "exited" || !!t.archived;
 }
 
-/** A project's threads in the list's groups: worktrees as folders, fix threads under Fixes, those
- * with no item under Unsorted (when others have one), the rest at the root. */
-export function tree(list: ThreadInfo[], dir: string): { root: ThreadInfo[]; folders: { name: string; items: ThreadInfo[]; last?: boolean }[] } {
-  const root: ThreadInfo[] = [];
-  const unsorted: ThreadInfo[] = [];
-  const fixes: ThreadInfo[] = [];
-  const byWorktree = new Map<string, ThreadInfo[]>();
-  const sorted = list.some((t) => t.item);
-  for (const t of list) {
-    const inside = norm(t.cwd).startsWith(norm(dir) + "\\");
-    const segs = inside ? t.cwd.replace(/\//g, "\\").slice(norm(dir).length).split("\\").filter(Boolean) : [];
-    if (isFix(t)) fixes.push(t);
-    else if (sorted && !t.item) unsorted.push(t);
-    else if (segs[0]?.toLowerCase() === ".worktrees" && segs[1]) (byWorktree.get(segs[1]) ?? byWorktree.set(segs[1], []).get(segs[1])!).push(t);
-    else root.push(t);
-  }
-  const folders: { name: string; items: ThreadInfo[]; last?: boolean }[] = [...byWorktree].map(([name, items]) => ({ name, items }));
-  if (fixes.length) folders.push({ name: "Fixes", items: fixes, last: true });
-  if (unsorted.length) folders.push({ name: "Unsorted", items: unsorted, last: true });
-  return { root, folders };
+/** The list as shown, with no folders: the live threads, then with History on the ended ones;
+ * `hidden` counts the ended ones History would show. */
+export function flat(list: ThreadInfo[], history: boolean): { live: ThreadInfo[]; ended: ThreadInfo[]; hidden: number } {
+  const ended = list.filter(isEnded);
+  return { live: list.filter((t) => !isEnded(t)), ended: history ? ended : [], hidden: history ? 0 : ended.length };
 }
 
 export interface Counts {
@@ -194,6 +178,19 @@ export function pickerItems(items: PlanItem[], query: string): PlanItem[] {
   const q = query.trim().toLowerCase();
   const rank = (i: PlanItem) => (i.now && i.status !== "x" ? 0 : i.status === "~" ? 1 : i.status === " " ? 2 : 3);
   return items.filter((i) => !q || `${i.id} ${i.name} ${i.area}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
+}
+
+/** The picker's fixes: started, then open, then merged; found by id or name. */
+export function pickerFixes(fixes: PlanItem[], query: string): PlanItem[] {
+  const q = query.trim().toLowerCase();
+  const rank = (f: PlanItem) => (f.status === "~" ? 0 : f.status === " " ? 1 : 2);
+  return fixes.filter((f) => !q || `${f.id} ${f.name}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
+}
+
+/** An item or fix id typed at the start of a name (`F003 Latest fixes`), and the rest. */
+export function typedId(name: string): { id: string; rest: string } | null {
+  const m = /^\s*([SF]\d{3})(?![\w])[^\p{L}\p{N}]*(.*)$/u.exec(name);
+  return m ? { id: m[1], rest: m[2].trim() } : null;
 }
 
 /** A short name to start with, from an item's name. */

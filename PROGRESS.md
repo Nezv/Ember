@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** nothing started (S006 merged in Ember, Shell and Workstation, 3 Dec 2026; #34 and #36 become fixes at the next Shell build's first start); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -58,3 +58,18 @@ Every thread belongs to an item of its project; each project is its own world; t
 - [x] 2.1.4.2 · The project map leaves fix threads out entirely (not in an area, not in Unsorted); the thread list still shows them
 - [x] 2.1.4.3 · Old threads whose title starts with F### are sorted as fixes, not Unsorted
 - [x] 2.1.4.4 · Threads #34 and #36 (Make Alive) are renamed `F001 Ragdolls rest` and `F002 City textured`, with their fixes as items, through Shell's inheritance list at the new build's first start
+
+# 3 · The window in use
+Everything a person does in Ember's window works, and a test does it the way a person would (D12, D13).
+
+## 3.1 · Workflows
+> tags: #ember
+
+### [x] 3.1.1 · Every workflow tested in the real window; the bugs found fixed; History
+> id: S007 | needs: S006 | size: L | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D12, D13 | see: test/ui/threads.test.ts, test/ui/app.test.ts
+- [x] 3.1.1.1 · A harness runs Shell's built window in headless Edge against the real core, with a fake claude.exe that logs every launch's account folder and arguments
+- [x] 3.1.1.2 · New thread asks the account, the item or fix and the short name before anything starts, and runs on the account picked (Main went to Sub was the bug)
+- [x] 3.1.1.3 · Rename keeps or changes the item's id in front, never two ids (`S016 F003 Latest Fixes` was the bug); a new fix is written to FIXES.md
+- [x] 3.1.1.4 · History replaces Fold: one flat list, the ended and archived threads only with History on, under "Ended"; no folders
+- [x] 3.1.1.5 · Tests for opening, new thread on each account, names and items, fixes, a folder with no plan, talking, stopping, rename, move, end/resume/close, project switching, the account filter, History, archive, keys, the map, search, panes, close and reopen, model and effort, usage
+- The tests found five more bugs, all fixed: Esc in rename saved the name; the New thread dialog and Search never took the focus; Esc didn't close the dialog unless the focus was in it; ⋮ → Archive archived the thread a closing tab showed next, not the one the menu opened on; bringing back the saved threads with none ticked left the list empty until the next change.

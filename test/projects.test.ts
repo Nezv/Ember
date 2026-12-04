@@ -15,32 +15,24 @@ test("a thread of one project never appears in another's list", () => {
   assert.deepEqual(p.inProject(threads, "C:\\G"), [], "a parent folder is not its children's project");
 });
 
-test("the tree groups worktrees and Unsorted, of this project only", () => {
-  const list = [t(1, A), t(2, A, "idle", { cwd: "C:/G/Make Alive/.worktrees/stairs" }), t(4, A, "idle", { item: null })];
-  const tr = p.tree(list, A);
-  assert.deepEqual(tr.root.map((x) => x.id), [1]);
-  assert.deepEqual(tr.folders.map((f) => [f.name, f.items.map((x) => x.id)]), [["stairs", [2]], ["Unsorted", [4]]]);
-  // Where no thread has an item (a folder with no plan) there is no Unsorted folder.
-  assert.deepEqual(p.tree([t(4, A, "idle", { item: null })], A).folders, []);
-  // An inherited thread ran in an old folder: at the root of the project it was given.
-  assert.deepEqual(p.tree([t(7, B, "idle", { cwd: "C:\\G\\Tandem\\.worktrees\\x" })], B).root.map((x) => x.id), [7]);
-});
-
-test("fix threads have their own group, after the items and before Unsorted", () => {
+test("the list is flat: live threads first; ended ones only with History, after them", () => {
   const list = [
-    t(1, A, "idle"),
-    t(2, A, "idle", { item: "F002", cwd: A + "\\.worktrees\\city" }),
-    t(3, A, "idle", { cwd: A + "\\.worktrees\\stairs" }),
+    t(1, A, "running"),
+    t(2, A, "exited", { cwd: A + "\.worktrees\city" }),
+    t(3, A, "idle", { item: "F002", cwd: A + "\.worktrees\stairs" }),
     t(4, A, "idle", { item: null }),
-    t(5, A, "idle", { item: "F001" }),
-    t(6, A, "idle", { item: null, title: "F003 Old one" }),
+    t(5, A, "exited", { archived: true }),
+    t(6, A, "done"),
   ];
-  const tr = p.tree(list, A);
-  assert.deepEqual(tr.root.map((x) => x.id), [1]);
-  assert.deepEqual(tr.folders.map((f) => [f.name, f.items.map((x) => x.id)]), [["stairs", [3]], ["Fixes", [2, 5, 6]], ["Unsorted", [4]]]);
-  // In the list: the worktrees, the rest, then Fixes and Unsorted at the end.
-  assert.deepEqual(p.groups(tr).before.map((f) => f.name), ["stairs"]);
-  assert.deepEqual(p.groups(tr).after.map((f) => f.name), ["Fixes", "Unsorted"]);
+  const off = p.flat(list, false);
+  assert.deepEqual(off.live.map((x) => x.id), [1, 3, 4, 6], "worktrees, fixes and unsorted threads all in one list");
+  assert.deepEqual(off.ended, [], "History off: no ended thread shows");
+  assert.equal(off.hidden, 2);
+  const on = p.flat(list, true);
+  assert.deepEqual(on.live.map((x) => x.id), [1, 3, 4, 6]);
+  assert.deepEqual(on.ended.map((x) => x.id), [2, 5], "History on: the ended ones, archived too, after the live ones");
+  assert.equal(on.hidden, 0);
+  assert.ok(p.isEnded(t(9, A, "exited")) && p.isEnded(t(9, A, "idle", { archived: true })) && !p.isEnded(t(9, A, "limited")));
 });
 
 test("the switcher offers the saved projects, the current folder and every thread's", () => {
@@ -117,4 +109,23 @@ test("the map is the project's page: showing it keeps the tabs, opening a thread
   const kept = p.switchRoot({}, "a", v, "b");
   assert.equal(kept.map, undefined, "another project opens as it was left");
   assert.equal(p.switchRoot({ a: v }, "b", kept, "a").map, true);
+});
+
+test("the picker's fixes: started, then open, then merged; found by id or name", () => {
+  const fixes = [
+    { id: "F001", name: "Ragdolls rest", status: "x", now: false, area: "" },
+    { id: "F002", name: "City textured", status: "~", now: false, area: "" },
+    { id: "F003", name: "Lamp flicker", status: " ", now: false, area: "" },
+  ];
+  assert.deepEqual(p.pickerFixes(fixes, "").map((f) => f.id), ["F002", "F003", "F001"]);
+  assert.deepEqual(p.pickerFixes(fixes, "lamp").map((f) => f.id), ["F003"]);
+  assert.deepEqual(p.pickerFixes(fixes, "f001").map((f) => f.id), ["F001"]);
+});
+
+test("an id typed at the start of a name picks it", () => {
+  assert.deepEqual(p.typedId("F003 Latest fixes"), { id: "F003", rest: "Latest fixes" });
+  assert.deepEqual(p.typedId("S016 · Map"), { id: "S016", rest: "Map" });
+  assert.deepEqual(p.typedId("F003"), { id: "F003", rest: "" });
+  assert.equal(p.typedId("Fix F003 later"), null);
+  assert.equal(p.typedId("F0034 x"), null);
 });
