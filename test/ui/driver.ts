@@ -465,7 +465,10 @@ export class App {
     await this.click(".side .nav .new");
     await this.until(`document.querySelector('[role=dialog][aria-label="New thread"]')`, "the new thread dialog");
     if (o.account) await this.click(`.accounts [data-account="${o.account}"]`);
-    if (o.item !== undefined) await this.click(`.items [role=option][data-id="${o.item ?? ""}"]`);
+    if (o.item !== undefined) {
+      if (await this.count(".kinds")) await this.kind(o.item?.startsWith("F") ? "fix" : "item");
+      await this.click(`.items [role=option][data-id="${o.item ?? ""}"]`);
+    }
     await this.fill(".field.name", o.name);
     await this.click(".btn.primary.start");
     await this.until(`!document.querySelector('[role=dialog][aria-label="New thread"]')`, "the dialog to close");
@@ -473,6 +476,11 @@ export class App {
     const t = list.reduce((a, b) => (b.id > a.id ? b : a));
     await this.until(`[...document.querySelectorAll(".side .list .row")].some((r) => r.dataset.id === "${t.id}")`, `${t.title} in the list`);
     return t;
+  }
+
+  /** The New thread dialog's kind: a plan item or a fix. */
+  async kind(k: "item" | "fix") {
+    await this.click(`.kinds [data-kind="${k}"]`);
   }
 
   /** Opens the thread's ⋮ menu from the header and picks an entry. */

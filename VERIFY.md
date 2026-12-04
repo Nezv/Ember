@@ -105,7 +105,7 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 
 Every step below is also done by a test in `test/ui/` (`npm run test:ui`), in Shell's built window in headless Edge; these checks are for how it looks and feels in the installed app.
 
-- [ ] **new-thread-account** · New thread on the account you pick (S007) — + or Ctrl+N opens one dialog before anything starts: Main or Sub (the last one picked is chosen), the item or fix (search; the Now item first; the fixes and a new fix after the items), the short name (a typed `S003` or `F004` in front picks that item or fix). A thread started on Main shows "main" in the list and runs on Main; Esc closes the dialog and starts nothing.
+- [ ] **new-thread-account** · New thread on the account you pick (S007) — + or Ctrl+N opens one dialog before anything starts: Main or Sub (the last one picked is chosen), the kind (Plan item or Fix, see f002-dialog) and the item or fix (search; the Now item first), the short name (a typed `S003` or `F004` in front picks that item or fix). A thread started on Main shows "main" in the list and runs on Main; Esc closes the dialog and starts nothing.
   - see: ui/NewThreadDialog.svelte, test/ui/threads.test.ts
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
 - [ ] **rename-ids** · Rename keeps one id (S007) — renaming `S002 Lamps` to `Signs` gives `S002 Signs`; typing `F003 Latest fixes` gives `F003 Latest fixes` (never `S016 F003 …`) and lists F003 in the project's FIXES.md; an id the plan doesn't have shows an error and the name stays; Esc leaves the name as it was.
@@ -120,3 +120,10 @@ Every step below is also done by a test in `test/ui/` (`npm run test:ui`), in Sh
 - [ ] **reopen-list** · Bringing back the threads (S007) — after a restart, "Bring back" with no thread ticked lists them all at once, ended: with History on, or with the hidden count shown.
   - see: core/src/threads.rs, ui/ResumeDialog.svelte
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+
+## Fixes
+
+- [ ] **f002-dialog** · New thread: plan item or fix (F002) — the dialog has two tabs, Plan item and Fix, and picks nothing by itself; Start stays off, saying what is missing, until a kind and an id are picked. Fix → New fix gives the next free F### in front of the name; typing `F003 …` (or `f003 …`) first does the same; the thread starts as that fix and the project's FIXES.md gains it.
+  - see: ../Shell/.probe/shot/f002-item.png, ../Shell/.probe/shot/f002-fix.png
+  - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/f002-item.png dark ember .probe/shot/f002-item.js; python .probe/shot/shot.py dist .probe/shot/f002-fix.png dark ember .probe/shot/f002-fix.js
+  - src: ui/NewThreadDialog.svelte, ui/projects.ts

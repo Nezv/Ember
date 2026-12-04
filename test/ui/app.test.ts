@@ -28,7 +28,10 @@ flow("switching projects: each keeps its own threads and tabs, and the choice is
   await app.click(".side .nav .new");
   await app.until(`document.querySelector('[role=dialog][aria-label="New thread"]')`);
   assert.match(await app.text(".card h2"), /New thread in Beta/);
-  assert.deepEqual(await app.texts(".items [role=option] .id"), ["S001", "F001"], "Beta's plan; no fixes yet, so a new one is F001");
+  await app.kind("item");
+  assert.deepEqual(await app.texts(".items [role=option] .id"), ["S001"], "Beta's plan");
+  await app.kind("fix");
+  assert.deepEqual(await app.texts(".items [role=option] .id"), ["F001"], "no fixes yet, so a new one is F001");
   await app.press("Escape");
   const fan = await app.newThread({ item: "S001", name: "Fan curves" });
   assert.equal(path.resolve(fan.cwd), app.project("Beta"));

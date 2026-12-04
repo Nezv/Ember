@@ -1,9 +1,10 @@
 <script lang="ts">
-  // New thread: the account it runs on, the item of the plan or the fix it works under (the Now
-  // ones and the started on top; a new fix takes the next F###), and a short name, all before it
-  // starts. A folder with no plan needs no item. Enter starts it; Esc closes.
+  // New thread: the account it runs on, its kind (an item of the plan, or a fix), the item or fix
+  // (the Now and started ones on top; a new fix takes the next F###), and a short name, all before
+  // it starts. Nothing is picked for the person. A folder in no project has no fixes: with no plan
+  // either, the name is all. Enter starts it; Esc closes.
   import { settings } from "./ipc";
-  import { pickerFixes, pickerItems, shortNameError, suggestName, typedId } from "./projects";
+  import { pickerFixes, pickerItems, startError, suggestName, takeTyped, type Kind } from "./projects";
   import { accountLabel, app, ember, keep, projectName, showError, startThread } from "./store.svelte";
 
   const asked = ember.picking!;
@@ -12,22 +13,24 @@
   /** The folder is in a project: it keeps fixes, and a new one can be listed. */
   const canFix = asked.nextFix !== null;
   let account = $state(asked.account);
+  /** Item or fix; with no fixes to choose there is only the one kind. */
+  let kind = $state<Kind | null>(canFix ? null : "item");
   let query = $state("");
   let items = $derived(pickerItems(asked.items, query));
-  let fixes = $derived(canFix ? pickerFixes(asked.fixes, query) : []);
+  let fixes = $derived(pickerFixes(asked.fixes, query));
   /** The id a new fix takes: the next free one, or one typed at the start of the name. */
   let newFix = $state(asked.nextFix);
-  const first = hasPlan ? pickerItems(asked.items, "")[0] : null;
-  /** The item or fix picked; null: none (only in a folder with no plan). */
-  let item = $state<string | null>(first?.id ?? null);
-  let name = $state(first ? suggestName(first.name) : "");
+  /** The item or fix picked; null: none. */
+  let item = $state<string | null>(null);
+  let name = $state("");
   /** The name was typed by hand: picking another item leaves it. */
   let typed = $state(false);
-  let wrong = $derived(shortNameError(name) || (hasPlan && !item ? "Pick the item the thread works under" : ""));
+  let wrong = $derived(startError({ kind, id: item, name, hasPlan, canFix }));
   let starting = $state(false);
+  const listed = (id: string) => asked.fixes.some((f) => f.id === id);
   /** The new fix's row: shown unless a search for something else hides it. */
-  let showNewFix = $derived(!!newFix && !asked.fixes.some((f) => f.id === newFix) && (item === newFix || `${newFix} new fix`.toLowerCase().includes(query.trim().toLowerCase())));
-  let isNewFix = $derived(item !== null && item === newFix && !asked.fixes.some((f) => f.id === item));
+  let showNewFix = $derived(!!newFix && !listed(newFix) && (item === newFix || `${newFix} new fix`.toLowerCase().includes(query.trim().toLowerCase())));
+  let isNewFix = $derived(kind === "fix" && item !== null && !listed(item));
 
   const STATE: Record<string, string> = { x: "done", "~": "started", " ": "open" };
   const FIX_STATE: Record<string, string> = { x: "merged", "~": "started", " ": "open" };
@@ -36,10 +39,22 @@
     return asked.items.find((i) => i.id === id) ?? asked.fixes.find((f) => f.id === id);
   }
 
-  function pick(id: string | null) {
-    item = id;
+  function offer(id: string | null) {
     const k = id ? known(id) : undefined;
     if (!typed) name = k ? suggestName(k.name) : "";
+  }
+
+  function pick(id: string | null) {
+    item = id;
+    offer(id);
+  }
+
+  /** Switching the kind drops what was picked of the other one. */
+  function chooseKind(k: Kind) {
+    if (k === kind) return;
+    kind = k;
+    query = "";
+    pick(null);
   }
 
   function chooseAccount(id: string) {
@@ -48,19 +63,15 @@
     keep("newOn", id);
   }
 
-  function search() {
-    const shown = [...items, ...fixes].map((i) => i.id);
-    if (shown.length && (!item || !shown.includes(item))) pick(shown[0]);
-  }
-
-  /** An id typed at the start of the name moves to the id's place and is picked. */
+  /** An id typed at the start of the name moves to the id's place and picks it and its kind. */
   function takeId(whole = false) {
-    const t = typedId(name);
-    if (!t || (!whole && !/^\s*[SF]\d{3}[^\p{L}\p{N}]/u.test(name))) return;
-    if (known(t.id)) item = t.id;
-    else if (canFix && t.id.startsWith("F")) item = newFix = t.id;
-    else return;
-    name = t.rest;
+    const t = takeTyped(name, whole, { items: asked.items.map((i) => i.id), fixes: asked.fixes.map((f) => f.id), canFix });
+    if (!t) return;
+    if (t.kind !== kind) query = "";
+    kind = t.kind;
+    item = t.id;
+    if (t.kind === "fix" && !listed(t.id)) newFix = t.id;
+    name = t.name;
     typed = true;
   }
 
@@ -85,7 +96,7 @@
     if (e.key === "Enter") start();
   }
 
-  // The dialog takes the keys as it opens: the search, else the name. Esc closes it wherever the
+  // The dialog takes the keys as it opens (the name), and the search once a kind is picked. Esc closes it wherever the
   // focus is, even if something behind it kept the focus.
   let searchField = $state<HTMLInputElement>();
   let nameField = $state<HTMLInputElement>();
@@ -99,19 +110,22 @@
 <div class="backdrop" role="presentation" onkeydown={key} onclick={(e) => e.target === e.currentTarget && close()}>
   <div class="card" role="dialog" aria-label="New thread">
     <h2>New thread in {projectName(asked.dir)}</h2>
-    <div class="accounts" role="radiogroup" aria-label="Account">
+    <div class="segments accounts" role="radiogroup" aria-label="Account">
       {#each accounts as a (a.id)}
         <button role="radio" aria-checked={a.id === account} class:on={a.id === account} data-account={a.id} onclick={() => chooseAccount(a.id)}>{a.label}</button>
       {/each}
     </div>
-    {#if hasPlan || canFix}
-      <input class="field" placeholder={hasPlan ? "Find an item or a fix…" : "Find a fix…"} bind:value={query} bind:this={searchField} oninput={search} />
+    {#if canFix}
+      <div class="segments kinds" role="tablist" aria-label="Kind">
+        <button role="tab" data-kind="item" aria-selected={kind === "item"} class:on={kind === "item"} onclick={() => chooseKind("item")}>{hasPlan ? "Plan item" : "No item"}</button>
+        <button role="tab" data-kind="fix" aria-selected={kind === "fix"} class:on={kind === "fix"} onclick={() => chooseKind("fix")}>Fix</button>
+      </div>
+    {/if}
+    {#if kind === "fix" || (kind === "item" && hasPlan)}
+      <input class="field" placeholder={kind === "fix" ? "Find a fix…" : "Find an item…"} bind:value={query} bind:this={searchField} />
+    {/if}
+    {#if kind === "item" && hasPlan}
       <div class="items" role="listbox">
-        {#if !hasPlan}
-          <button role="option" data-id="" aria-selected={item === null} class:on={item === null} onclick={() => pick(null)}>
-            <span class="id">—</span><span class="what">No item<small>This folder has no plan</small></span>
-          </button>
-        {/if}
         {#each items as i (i.id)}
           <button role="option" data-id={i.id} aria-selected={i.id === item} class:on={i.id === item} class:done={i.status === "x"} onclick={() => pick(i.id)}>
             <span class="id">{i.id}</span>
@@ -119,25 +133,34 @@
             <span class="tag" class:now={i.now && i.status !== "x"}>{i.now && i.status !== "x" ? "now" : STATE[i.status]}</span>
           </button>
         {/each}
-        {#if canFix}
-          <div class="section">Fixes</div>
-          {#each fixes as f (f.id)}
-            <button role="option" data-id={f.id} aria-selected={f.id === item} class:on={f.id === item} class:done={f.status === "x"} onclick={() => pick(f.id)}>
-              <span class="id">{f.id}</span>
-              <span class="what">{f.name}</span>
-              <span class="tag">{FIX_STATE[f.status]}</span>
-            </button>
-          {/each}
-          {#if showNewFix && newFix}
-            <button role="option" data-id={newFix} aria-selected={item === newFix} class:on={item === newFix} onclick={() => pick(newFix)}>
-              <span class="id">{newFix}</span>
-              <span class="what">New fix<small>Listed in FIXES.md when it starts</small></span>
-              <span class="tag">new</span>
-            </button>
-          {/if}
-        {/if}
-        {#if hasPlan && !items.length && !fixes.length && !showNewFix}
+        {#if !items.length}
           <p class="note">No item by that name. Work with no item yet gets one in PROGRESS.md first.</p>
+        {/if}
+      </div>
+    {:else if kind === "item" && canFix}
+      <div class="items" role="listbox">
+        <button role="option" data-id="" aria-selected="true" class="on">
+          <span class="id">—</span><span class="what">No item<small>This folder has no plan</small></span>
+        </button>
+      </div>
+    {:else if kind === "fix"}
+      <div class="items" role="listbox">
+        {#each fixes as f (f.id)}
+          <button role="option" data-id={f.id} aria-selected={f.id === item} class:on={f.id === item} class:done={f.status === "x"} onclick={() => pick(f.id)}>
+            <span class="id">{f.id}</span>
+            <span class="what">{f.name}</span>
+            <span class="tag">{FIX_STATE[f.status]}</span>
+          </button>
+        {/each}
+        {#if showNewFix && newFix}
+          <button role="option" data-id={newFix} aria-selected={item === newFix} class:on={item === newFix} onclick={() => pick(newFix)}>
+            <span class="id">{newFix}</span>
+            <span class="what">New fix<small>Listed in FIXES.md when it starts</small></span>
+            <span class="tag">new</span>
+          </button>
+        {/if}
+        {#if !fixes.length && !showNewFix}
+          <p class="note">No fix by that name.</p>
         {/if}
       </div>
     {/if}
@@ -190,7 +213,7 @@
     border-radius: 8px;
     padding: 4px;
   }
-  .accounts {
+  .segments {
     display: flex;
     gap: 2px;
     padding: 2px;
@@ -198,7 +221,7 @@
     border-radius: 8px;
     align-self: flex-start;
   }
-  .accounts button {
+  .segments button {
     border: none;
     background: none;
     color: var(--ink-2);
@@ -206,15 +229,10 @@
     border-radius: 6px;
     cursor: default;
   }
-  .accounts button.on {
+  .segments button.on {
     background: var(--paper);
     color: var(--ink);
     box-shadow: 0 0 0 1px var(--line);
-  }
-  .section {
-    font-size: 11.5px;
-    color: var(--muted);
-    padding: 8px 8px 2px;
   }
   .items button {
     display: flex;

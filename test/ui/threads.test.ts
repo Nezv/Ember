@@ -36,6 +36,8 @@ flow("a new thread on Sub runs on Sub's account, and the dialog remembers Sub", 
   await app.click(".side .nav .new");
   await app.until(dialog);
   assert.equal(await app.text('.accounts [aria-checked="true"]'), "Sub", "the next new thread starts on the account chosen last");
+  await app.kind("item");
+  await app.click(".items [role=option]", "Shop signs");
   assert.match(await app.text(".card .note"), /Starts on Sub/);
   await app.click(".accounts [data-account=main]");
   assert.match(await app.text(".card .note"), /Starts on Main/);
@@ -48,10 +50,21 @@ flow("the name and the item are given before the thread starts", async (app) => 
   await app.click(".side .nav .new");
   await app.until(dialog);
   assert.equal((await app.threads()).length, 0, "nothing runs while the dialog is open");
-  assert.deepEqual(await app.texts(".items [role=option] .id"), ["S002", "S003", "S004", "S001", "F001", "F002"], "the Now item and the open ones first, then the fixes and a new one");
-  // The Now item is picked, its name offered; with no name it can't start.
-  assert.equal(await app.text(".items [aria-selected=true] .id"), "S002");
-  assert.equal(await app.js(`document.querySelector(".field.name").value`), "Street lamps");
+  // Nothing is chosen for the person: the kind first, then the id.
+  const startOff = `document.querySelector(".btn.primary.start").disabled`;
+  assert.equal(await app.count('.kinds [aria-selected="true"]'), 0, "no kind picked");
+  assert.equal(await app.count(".card [role=option]"), 0, "no item or fix picked");
+  assert.equal(await app.count(".card .title .id"), 0, "no prefix on the name");
+  assert.match(await app.text(".card .note"), /Pick the kind first/);
+  assert.equal(await app.js(startOff), true);
+  await app.press("Enter");
+  await app.kind("item");
+  assert.deepEqual(await app.texts(".items [role=option] .id"), ["S002", "S003", "S004", "S001"], "the Now item and the open ones first");
+  assert.equal(await app.count(".items [aria-selected=true]"), 0, "no item picked yet, the done one neither");
+  assert.match(await app.text(".card .note"), /Pick the item/);
+  assert.equal(await app.js(startOff), true);
+  await app.click(".items [role=option]", "Street lamps");
+  assert.equal(await app.js(`document.querySelector(".field.name").value`), "Street lamps", "its name is offered");
   await app.fill(".field.name", "");
   assert.match(await app.text(".card .note"), /A short name is needed/);
   assert.equal(await app.js(`document.querySelector(".btn.primary.start").disabled`), true);
@@ -74,6 +87,7 @@ flow("an id typed at the start of the name picks its item", async (app) => {
   await app.click(".side .nav .new");
   await app.until(dialog);
   await app.fill(".field.name", "S003 Shop signs");
+  assert.equal(await app.text('.kinds [aria-selected="true"]'), "Plan item");
   assert.equal(await app.text(".items [aria-selected=true] .id"), "S003");
   assert.equal(await app.text(".card .title .id"), "S003");
   assert.equal(await app.js(`document.querySelector(".field.name").value`), "Shop signs", "the id moves out of the name");
@@ -91,7 +105,8 @@ flow("a fix: a listed one, or a new one written to FIXES.md", async (app) => {
   // The next new fix is F003 now.
   await app.click(".side .nav .new");
   await app.until(dialog);
-  assert.ok((await app.texts(".items [role=option] .id")).includes("F003"));
+  await app.kind("fix");
+  assert.deepEqual(await app.texts(".items [role=option] .id"), ["F002", "F001", "F003"], "the fixes, then a new one with the next free id");
   await app.press("Escape");
   await app.until(`!${dialog}`, "the dialog closes");
   // A fix is no step: the map leaves it out.
@@ -109,6 +124,44 @@ flow("an id typed for a fix that isn't listed becomes the new fix", async (app) 
   await app.click(".btn.primary.start");
   await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread");
   assert.equal((await app.threads())[0].title, "F002 Latest fixes");
+});
+
+flow("the fix tab: New fix gives the F prefix and the thread starts as that fix", async (app) => {
+  await app.click(".side .nav .new");
+  await app.until(dialog);
+  await app.kind("item");
+  await app.click(".items [role=option]", "Street lamps");
+  await app.kind("fix");
+  assert.equal(await app.count(".card .title .id"), 0, "the item picked before is dropped");
+  assert.equal(await app.count(".items [aria-selected=true]"), 0, "no fix picked for the person");
+  assert.match(await app.text(".card .note"), /A short name is needed|Pick a fix/);
+  await app.click(".items [role=option]", "New fix");
+  assert.equal(await app.text(".card .title .id"), "F002");
+  assert.equal(await app.js(`document.querySelector(".field.name").value`), "", "the item's name doesn't stay");
+  await app.fill(".field.name", "Lamp flicker");
+  assert.match(await app.text(".card .note"), /F002 is added to FIXES.md/);
+  await app.click(".btn.primary.start");
+  const [t] = await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread");
+  assert.equal(t.title, "F002 Lamp flicker");
+  assert.equal(t.item, "F002");
+  const args = (await app.launch(1)).args;
+  assert.equal(args[args.indexOf("-n") + 1].endsWith("F002 Lamp flicker"), true, `claude is named after the fix: ${args.join(" ")}`);
+  await app.untilCore(async () => app.read(path.join(app.project("Alpha"), "FIXES.md")), (s) => /## \[~\] F002 · Lamp flicker\n> thread: #1/.test(s), "F002 in FIXES.md");
+});
+
+flow("an id typed for the next fix, small letters too, starts that fix and not an item", async (app) => {
+  await app.click(".side .nav .new");
+  await app.until(dialog);
+  await app.kind("item");
+  await app.click(".items [role=option]", "Street lamps");
+  await app.fill(".field.name", "f003 Lamp flicker");
+  assert.equal(await app.text('.kinds [aria-selected="true"]'), "Fix");
+  assert.equal(await app.text(".card .title .id"), "F003");
+  await app.press("Enter");
+  const [t] = await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread");
+  assert.equal(t.title, "F003 Lamp flicker");
+  assert.equal(t.item, "F003");
+  await app.untilCore(async () => app.read(path.join(app.project("Alpha"), "FIXES.md")), (s) => /## \[~\] F003 · Lamp flicker\n> thread: #1/.test(s), "F003 in FIXES.md");
 });
 
 flow("a folder with no plan: a thread with no item, named before it starts", async (app) => {
