@@ -190,6 +190,13 @@ flow("search finds threads by name", async (app) => {
   assert.equal(await app.count(".side .list .row"), 2);
 });
 
+flow("the ribbon: show or hide the left pane on top, a divider, then only the packages", async (app) => {
+  const titles = await app.js(`[...document.querySelectorAll("nav.ribbon button")].map((b) => b.title)`);
+  assert.deepEqual(titles, ["Show or hide the left pane (Ctrl+B)", "Ember (Ctrl+1)", "Breeze (Ctrl+2)"]);
+  const tops = await app.js(`[...document.querySelectorAll("nav.ribbon button")].map((b) => b.getBoundingClientRect().top)`);
+  assert.deepEqual(tops, [...tops].sort((a, b) => a - b), "in that order from the top");
+});
+
 flow("panes: the sizes, dragged wider or narrower, kept, a double click resets", async (app) => {
   assert.equal(await app.width(".side"), 290, "the threads pane");
   assert.equal(await app.width("nav.ribbon"), 35, "the modules ribbon");

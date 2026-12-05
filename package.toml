@@ -26,7 +26,7 @@ module = "emberModule"
 
 [shell]
 contract = "0.5"
-panes = ["page", "left", "right", "ribbon", "status", "settings", "overlay"]
+panes = ["page", "left", "right", "status", "settings", "overlay"]
 imports = ["@shell/Icon.svelte", "@shell/WindowControls.svelte", "@shell/shell.svelte", "@shell/types"]
 libraries = ["svelte", "marked", "@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-opener"]
 gets = [
