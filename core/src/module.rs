@@ -113,9 +113,12 @@ impl Module for Ember {
                 done
             }
             "chat_send" => {
-                core.send(id_of(a)?, a["text"].as_str().unwrap_or_default()).map_err(err)?;
+                let pictures: Vec<crate::images::Pasted> = if a["images"].is_null() { vec![] } else { serde_json::from_value(a["images"].clone()).map_err(err)? };
+                core.send_with(id_of(a)?, a["text"].as_str().unwrap_or_default(), &pictures).map_err(err)?;
                 done
             }
+            // A kept picture (pasted, read or shown) by its name, as a `data:` address.
+            "image_data" => Ok(json!(crate::images::data_url(&core.images_dir(), a["name"].as_str().unwrap_or_default()).map_err(err)?)),
             "chat_interrupt" => {
                 core.interrupt(id_of(a)?).map_err(err)?;
                 done

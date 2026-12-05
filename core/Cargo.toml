@@ -20,6 +20,8 @@ dirs = "6"
 # Local time for limit resets and the front door's timestamps.
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 anyhow = "1"
+# Pictures pasted, read and shown (images.rs).
+base64 = "0.22"
 
 [dev-dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json"] }

@@ -11,6 +11,7 @@ Repairs to finished work, kept outside the plan: "If a thread is a fix then it's
 ## [x] F001 · The empty extra panel beside the usage pane
 > fixes: S007 (Shell's S007, resizable panes) | thread: #39 | branch: f001-panel | see: references/F001_extra_panel.png
 - Wrong (Nez · chat 2026-12-04, "a F### thread for this extra panel here"): in the installed app an empty grey column sits between the chat and the right pane; the right pane is pushed right and cut off (the heatmap and its cost clipped, a sideways scrollbar under it).
+- Seen again (Nez · chat 2026-12-05: "There's a huge piece of panel between the Ember chat and the usage status panel to the right. It's a blank space."): the installed app was built 2026-12-03 21:36, before this fix merged, so it needs a new install. A window test now holds it (`test/ui/app.test.ts`).
 - Changed (merged 2026-12-04): the right pane's resize edge shared the pane's style name, so it took the pane's whole width: that was the empty column. Now only the pane gets the width (Shell's App.svelte), and the heatmap's columns narrow to fit the narrowest pane. Check: f001-panel.
 
 ## [x] F002 · The New thread dialog can't start a fix

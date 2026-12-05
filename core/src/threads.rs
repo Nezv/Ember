@@ -764,7 +764,9 @@ impl Core {
         args.push("--settings".into());
         args.push(hooks_file.to_string_lossy().into_owned());
 
-        if info.role != Role::Manual {
+        // Every thread gets the front door (it decides the tools by who calls: a thread started
+        // from the window gets `show_images` only); a worker also gets its instructions.
+        {
             let mcp_file = run.join("mcp.json");
             let mcp = serde_json::json!({ "mcpServers": { "tandem": {
                 "type": "http",
@@ -772,10 +774,12 @@ impl Core {
                 "headers": { "Authorization": format!("Bearer {token}") }
             }}});
             std::fs::write(&mcp_file, mcp.to_string())?;
-            let prompt_file = run.join("prompt.md");
-            std::fs::write(&prompt_file, self.system_prompt(&info, &settings))?;
-            args.push("--append-system-prompt-file".into());
-            args.push(prompt_file.to_string_lossy().into_owned());
+            if info.role != Role::Manual {
+                let prompt_file = run.join("prompt.md");
+                std::fs::write(&prompt_file, self.system_prompt(&info, &settings))?;
+                args.push("--append-system-prompt-file".into());
+                args.push(prompt_file.to_string_lossy().into_owned());
+            }
             // Last of the options that take several values, so nothing after it is read as one.
             args.push("--mcp-config".into());
             args.push(mcp_file.to_string_lossy().into_owned());
@@ -808,7 +812,7 @@ impl Core {
         };
 
         let env = account.env(std::env::vars());
-        let spec = LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, history };
+        let spec = LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, history, images: Some(self.images_dir()) };
 
         let me = self.me.clone();
         let events = Box::new(move |ev: ProcEvent| {
@@ -1145,7 +1149,7 @@ impl Core {
     pub fn attach(&self, id: u32, sink: EventSinkUi) -> anyhow::Result<()> {
         match self.view_of(id) {
             Some(p) => p.attach(sink),
-            None => chat::ChatLog::new(self.history(id)?).attach(sink),
+            None => chat::ChatLog::with_images(self.history(id)?, Some(self.images_dir())).attach(sink),
         }
         Ok(())
     }
@@ -1219,14 +1223,34 @@ impl Core {
         self.save_settings(s)
     }
 
+    /// Where pasted, read and shown pictures are kept.
+    pub fn images_dir(&self) -> PathBuf {
+        self.data_dir.join("images")
+    }
+
+    /// A thread shows the person pictures (the `show_images` tool): see `images::show`.
+    pub fn show_images(&self, id: u32, args: &serde_json::Value) -> anyhow::Result<String> {
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        crate::images::show(&self.images_dir(), Path::new(&info.cwd), args)
+    }
+
     /// Sends a message: a new turn, or queued after the current one.
     pub fn send(&self, id: u32, message: &str) -> anyhow::Result<()> {
+        self.send_with(id, message, &[])
+    }
+
+    /// A message with pasted pictures: the agent gets each one and the path of its file.
+    pub fn send_with(&self, id: u32, message: &str, pictures: &[crate::images::Pasted]) -> anyhow::Result<()> {
         let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
         let clean = message.replace("\r\n", "\n");
-        if clean.trim().is_empty() {
-            anyhow::bail!("the message is empty");
+        if pictures.is_empty() {
+            if clean.trim().is_empty() {
+                anyhow::bail!("the message is empty");
+            }
+            p.send(&clean)?;
+        } else {
+            p.send_blocks(crate::images::message_blocks(&self.images_dir(), &clean, pictures)?)?;
         }
-        p.send(&clean)?;
         self.update(id, |i| {
             let now = now_ms();
             i.prompt_at = now;
@@ -1423,6 +1447,8 @@ pub mod testing {
         pub sent: Mutex<Vec<String>>,
         pub interrupted: Mutex<u32>,
         pub controls: Mutex<Vec<serde_json::Value>>,
+        /// Messages of several blocks (with pictures).
+        pub blocks: Mutex<Vec<Vec<serde_json::Value>>>,
         pub killed: Mutex<bool>,
         pub screen: Mutex<String>,
         pub events: Mutex<Option<EventSink>>,
@@ -1437,6 +1463,10 @@ pub mod testing {
     impl Proc for FakeProc {
         fn send(&self, text: &str) -> anyhow::Result<()> {
             self.sent.lock().unwrap().push(text.to_string());
+            Ok(())
+        }
+        fn send_blocks(&self, blocks: Vec<serde_json::Value>) -> anyhow::Result<()> {
+            self.blocks.lock().unwrap().push(blocks);
             Ok(())
         }
         fn control(&self, request: serde_json::Value) -> anyhow::Result<()> {
@@ -1587,16 +1617,32 @@ mod tests {
     }
 
     #[test]
-    fn manual_threads_get_hooks_but_no_tools_and_start_ready() {
+    fn manual_threads_get_hooks_and_the_front_door_without_instructions_and_start_ready() {
         let (core, spawner, _d) = core();
         let id = core.spawn(SpawnReq { role: Some(Role::Manual), account: "sub".into(), ..Default::default() }).unwrap();
         let (spec, proc) = spawner.last();
         assert!(spec.args.contains(&"--settings".to_string()));
-        assert!(!spec.args.contains(&"--mcp-config".to_string()));
+        assert!(spec.args.contains(&"--mcp-config".to_string()), "for show_images");
+        assert!(!spec.args.contains(&"--append-system-prompt-file".to_string()));
         assert!(proc.sent.lock().unwrap().is_empty());
         let i = core.get(id).unwrap();
         assert_eq!(i.status, Status::Idle);
         assert!(!i.busy);
+    }
+
+    #[test]
+    fn a_message_with_a_pasted_picture_sends_it_and_starts_a_turn() {
+        let (core, spawner, _d) = core();
+        let id = core.spawn(SpawnReq { role: Some(Role::Manual), account: "main".into(), ..Default::default() }).unwrap();
+        let (spec, proc) = spawner.last();
+        assert_eq!(spec.images, Some(core.images_dir()));
+        let picture = crate::images::Pasted { media_type: "image/png".into(), data: "aGk=".into() };
+        core.send_with(id, "", &[picture]).unwrap();
+        let blocks = proc.blocks.lock().unwrap()[0].clone();
+        assert_eq!(blocks[0]["type"], "image");
+        assert!(blocks[1]["text"].as_str().unwrap().starts_with(crate::images::PASTED));
+        assert!(core.get(id).unwrap().busy);
+        assert!(core.send_with(id, " ", &[]).is_err());
     }
 
     #[test]

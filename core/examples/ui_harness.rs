@@ -211,6 +211,8 @@ fn main() -> anyhow::Result<()> {
             .route("/quit", post(quit))
             .route("/__bridge.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript")], BRIDGE) }))
             .fallback(get(file))
+            // Pasted pictures come in a command's body.
+            .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024))
             .with_state(h);
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
         let port = listener.local_addr()?.port();

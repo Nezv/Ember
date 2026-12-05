@@ -308,3 +308,9 @@ for (const [name, storage, width] of [
     await columns(app, "after a drag");
   }, { storage, size: [1536, 864] });
 }
+
+flow("nothing lies between the chat and the usage pane (F001)", async (app) => {
+  await app.newThread({ item: "S002", name: "Lamps" });
+  const at = await app.js(`(() => { const p = document.querySelector("main.page").getBoundingClientRect(); const a = document.querySelector("aside.right").getBoundingClientRect(); return { gap: a.left - p.right, width: a.width, right: innerWidth - a.right }; })()`);
+  assert.deepEqual(at, { gap: 0, width: 300, right: 0 });
+}, { size: [1920, 1000] });
