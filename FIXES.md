@@ -22,3 +22,7 @@ Repairs to finished work, kept outside the plan: "If a thread is a fix then it's
 ## [x] F003 · Threads aren't limited to a context window
 > fixes: S007
 - Wrong: Nothing set a window: a Sonnet thread could grow to 1 million tokens (Nez · chat 2026-12-05: "You may limit threads to 256k.").
+
+## [~] F004 · Threads in plain folders
+> fixes: S003 | thread: #61 | branch: f004-no-plan
+- Wrong: Nez can't start threads in Support, a folder with no project: Shell says it has no PROGRESS.md
