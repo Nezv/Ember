@@ -68,4 +68,5 @@ Ember is built with Shell (`..\Shell`, `npm run tauri dev` or `npm run tauri bui
 ```powershell
 npm test         # Ember's core (registry, hooks, MCP server, items, inheritance, commands) and the project rules
 npm run check    # the views' types (through Shell)
+npm run export   # check package.toml and pack Ember into dist\ember-<version>.zip (Shell's PACKAGES.md)
 ```
