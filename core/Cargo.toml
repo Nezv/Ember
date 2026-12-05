@@ -22,5 +22,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 anyhow = "1"
 
 [dev-dependencies]
+# The window tests' server only (examples/ui_harness.rs): Shell's stand-in for the window's side.
+shell-package = { path = "../../Shell/package", features = ["harness"] }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tempfile = "3"

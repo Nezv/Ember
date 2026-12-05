@@ -1,5 +1,5 @@
-// Drives Shell's built window in headless Edge (no window on screen) against the real Ember core
-// (core/examples/ui_harness.rs, with the fake claude): what a person does, with the mouse and the
+// Drives Shell's built window in headless Edge (no window on screen), with Ember installed as its
+// package and its real core (core/examples/ui_harness.rs, with the fake claude): what a person does, with the mouse and the
 // keys, through the DevTools protocol. `npm run test:ui` builds what it needs first.
 //
 // One Edge per test file (`edge()`); every test opens the app fresh (`open()`): its own scratch
@@ -17,6 +17,8 @@ const examples = path.join(ember, "core", "target", "debug", "examples");
 export const HARNESS = path.join(examples, "ui_harness.exe");
 export const FAKE = path.join(examples, "fake_claude.exe");
 export const DIST = path.resolve(ember, "..", "Shell", "dist");
+/** Where `npm run test:ui` puts the build of Ember it tests (never the project's builds). */
+export const BUILD = path.join(ember, "core", "target", "ui-package");
 const EDGE = process.env.EDGE ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 export const WIDTH = 1400;
 export const HEIGHT = 900;
@@ -67,7 +69,7 @@ export interface Edge {
 
 /** Headless Edge with its own profile, its DevTools on this PC only. */
 export async function edge(): Promise<Edge> {
-  for (const f of [HARNESS, FAKE, path.join(DIST, "index.html")]) {
+  for (const f of [HARNESS, FAKE, path.join(DIST, "index.html"), BUILD]) {
     if (!fs.existsSync(f)) throw new Error(`${f} is missing: run npm run test:ui (it builds the window and the harness first)`);
   }
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ember-ui-edge-"));
@@ -90,7 +92,10 @@ export async function edge(): Promise<Edge> {
       await cdp.send("Browser.close").catch(() => {});
       cdp.close();
       await new Promise((r) => (proc.exitCode !== null ? r(null) : proc.once("exit", r)));
-      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      // Edge may hold its profile a moment longer than it lives: it is only a temporary folder.
+      try {
+        fs.rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 300 });
+      } catch {}
     },
   };
 }
@@ -126,7 +131,7 @@ interface Server {
 }
 
 async function serve(dir: string, port = 0): Promise<Server> {
-  const proc = spawn(HARNESS, ["--dist", DIST, "--fake", FAKE, "--dir", dir, "--port", String(port)], { stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(HARNESS, ["--dist", DIST, "--build", BUILD, "--fake", FAKE, "--dir", dir, "--port", String(port)], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let err = "";
   proc.stderr!.on("data", (d) => (err += d));
@@ -270,8 +275,11 @@ export class App {
   }
 
   // What the core holds.
+  private async state(): Promise<any> {
+    return (await fetch(this.url("/state"), { signal: AbortSignal.timeout(10000) })).json();
+  }
   async threads(): Promise<Thread[]> {
-    return (await (await fetch(this.url("/state"), { signal: AbortSignal.timeout(10000) })).json()).threads;
+    return (await this.state()).modules.ember.threads;
   }
   async thread(title: string | RegExp): Promise<Thread> {
     const list = await this.threads();
@@ -280,10 +288,13 @@ export class App {
     return t;
   }
   async settings(): Promise<any> {
-    return (await (await fetch(this.url("/state"), { signal: AbortSignal.timeout(10000) })).json()).settings;
+    return (await this.state()).settings;
   }
   async launches(): Promise<Launch[]> {
-    return (await fetch(this.url("/launches"), { signal: AbortSignal.timeout(10000) })).json();
+    const file = path.join(this.dir, "launches.jsonl");
+    const lines = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
+    // A line being written is read next time.
+    return lines.slice(0, -1).filter(Boolean).map((l) => JSON.parse(l));
   }
   /** The nth launch of claude (from 1), once it has started. */
   async launch(n: number): Promise<Launch> {

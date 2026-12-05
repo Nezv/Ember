@@ -4,7 +4,7 @@
 
 Ember runs the official `claude.exe` in print mode with JSON in and out (`-p --input-format stream-json --output-format stream-json`), so each thread is an ordinary Claude Code session signed in with its own account, and Ember draws the chat itself. It never reads or uses the accounts' tokens.
 
-Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell (the window) and Ember. It is a Rust crate (`core/`) and Svelte views (`ui/`); Shell builds and installs them as part of the app.
+Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell (the window) and Ember. It is a package of Shell: a Rust program (`core/`) and Svelte views (`ui/`), built here and installed into Shell, which loads them.
 
 ## What you see
 
@@ -21,7 +21,7 @@ Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell
 - When Shell closes, the thread list is kept. The next start brings the list back with every conversation readable, and runs again only the ones you tick (ticked already: the ones that were working).
 - **Big sessions**: long tool inputs and outputs (a big file read or written) are cut to their head and tail in the window (the transcript keeps everything); a long chat shows its last part, with "Show earlier"; a subagent's steps show as lines under its Task call; a thread you are not looking at doesn't stream to the window.
 
-- **Threads from before the split**: the threads that ran in Tandem's folder show under the project they were assigned to (Shell or Ember; Shell's `data/inheritance.json`).
+- **Threads from before the split**: the threads that ran in Tandem's folder show under the project they were assigned to (Shell or Ember; `core/data/inheritance.json`).
 
 ## How orchestration works
 
@@ -63,10 +63,10 @@ Each thread is launched with:
 
 ## Building
 
-Ember is built with Shell (`..\Shell`, `npm run tauri dev` or `npm run tauri build` there). Here:
+Ember is built here and installed into Shell ([Shell's PACKAGES.md](../Shell/PACKAGES.md)). Here:
 
 ```powershell
 npm test         # Ember's core (registry, hooks, MCP server, items, inheritance, commands) and the project rules
 npm run check    # the views' types (through Shell)
-npm run export   # check package.toml and pack Ember into dist\ember-<version>.zip (Shell's PACKAGES.md)
+npm run export   # build Ember into builds\ (add it, or upload it as a new version, in Shell)
 ```

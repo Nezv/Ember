@@ -415,7 +415,7 @@ mod tests {
             std::fs::copy(app.join(f), d.path().join(f)).unwrap();
         }
         let core = Core::new(d.path().to_path_buf(), Box::new(Arc::new(threads::testing::FakeSpawner::default())));
-        let inheritance = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Shell/data/inheritance.json")).unwrap();
+        let inheritance = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/data/inheritance.json")).unwrap();
         let ember = Ember::new(core.clone()).inherit(&inheritance).unwrap();
         let list = ember.init()["saved"].clone();
         for t in list.as_array().unwrap() {
@@ -430,7 +430,7 @@ mod tests {
     fn ember_writes_only_its_own_settings() {
         let d = tempfile::tempdir().unwrap();
         let file = shell_contract::SettingsFile::open(d.path().join("settings.json"), "Shell", &["Bench"]);
-        file.save(json!({ "appName": "Bench", "modules": { "breeze": { "helperPath": "" } }, "projects": [] })).unwrap();
+        file.save(json!({ "appName": "Workbench", "modules": { "breeze": { "helperPath": "" } }, "projects": [] })).unwrap();
         let core = Core::with_settings(d.path().to_path_buf(), file.clone(), Box::new(Arc::new(threads::testing::FakeSpawner::default())));
         assert_eq!(file.get()["accounts"][0]["id"], "main", "Ember's defaults are filled in");
         let mut s = core.settings();
@@ -439,6 +439,6 @@ mod tests {
         let back: Value = serde_json::from_str(&std::fs::read_to_string(d.path().join("settings.json")).unwrap()).unwrap();
         assert_eq!(back["defaultEffort"], "high");
         assert_eq!(back["modules"]["breeze"]["helperPath"], "", "Shell's fields are untouched");
-        assert_eq!(back["appName"], "Bench");
+        assert_eq!(back["appName"], "Workbench");
     }
 }
