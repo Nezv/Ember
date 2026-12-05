@@ -8,12 +8,13 @@
 <script lang="ts">
   // The project map, where the chat is: the project in the middle and its areas around it, from
   // PROGRESS.md (ui/map.ts lays it out). Click an area: its items and their threads; click a
-  // thread: its final report in the left pane. Esc goes back to the whole map.
+  // thread: its final report in the left pane. Esc goes back to the whole map. A plain folder (no
+  // project, no plan) has no map: its page offers a new thread, as does a project with no plan.
   import Icon from "@shell/Icon.svelte";
   import { onMount } from "svelte";
   import { api } from "./ipc";
   import { areaView, clip, overview, wrap, PALETTE, threadLine, UNSORTED, type AreaBox, type Edge } from "./map";
-  import { app, ember, root, shell } from "./store.svelte";
+  import { app, ember, newThread, root, shell } from "./store.svelte";
 
   const born = performance.now();
   let dir = $derived(root());
@@ -32,7 +33,7 @@
       failed = null;
       if (asked !== dir) return;
       kept.set(asked.toLowerCase(), d);
-      if (!data || d.stamp !== data.stamp || d.root !== data.root || d.error !== data.error) data = d;
+      if (!data || d.stamp !== data.stamp || d.root !== data.root || d.error !== data.error || d.plain !== data.plain) data = d;
     } catch (e) {
       failed = String(e);
     }
@@ -99,12 +100,19 @@
 <div class="map" bind:this={el} bind:clientWidth={cw} bind:clientHeight={ch}>
   {#if !data}
     <p class="note">{failed ? `The map can't be read: ${failed}` : "Reading the plan…"}</p>
+  {:else if data.plain}
+    <div class="problem plain">
+      <h2>{data.name}</h2>
+      <p>A plain folder. A thread here needs only a short name.</p>
+      <button class="btn primary" onclick={() => newThread()}>New thread</button>
+    </div>
   {:else if data.error && !ov?.areas.length}
     <div class="problem">
       <h2>{data.name}</h2>
       <p>The plan can't be drawn.</p>
       <pre>{data.error}</pre>
       <p class="file">{data.file}</p>
+      <button class="btn" onclick={() => newThread()}>New thread</button>
     </div>
   {:else if av && open}
     {@const a = av.area}
@@ -240,6 +248,9 @@
     font-weight: 400;
     color: var(--ink);
     margin: 0 0 6px;
+  }
+  .plain {
+    text-align: center;
   }
   .problem pre {
     white-space: pre-wrap;

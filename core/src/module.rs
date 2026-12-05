@@ -404,7 +404,11 @@ mod tests {
         let none = d.path().join("B");
         std::fs::create_dir_all(&none).unwrap();
         let m = ember.call("plan_map", json!({ "dir": none.to_string_lossy() })).unwrap();
-        assert!(m["error"].as_str().unwrap().contains("no plan yet"));
+        assert!(m["plain"] == true && m["error"].is_null(), "a plain folder: {m}");
+        std::fs::write(none.join("project.toml"), "name = \"B\"
+").unwrap();
+        let m = ember.call("plan_map", json!({ "dir": none.to_string_lossy() })).unwrap();
+        assert!(m["plain"] == false && m["error"].as_str().unwrap().contains("no plan yet"), "a project without its plan: {m}");
     }
 
     /// This PC's saved thread list, sorted and dressed as the window would get it, read from a

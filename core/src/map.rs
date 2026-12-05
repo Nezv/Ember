@@ -26,6 +26,8 @@ pub struct PlanMap {
     pub phases: Value,
     /// Why the plan couldn't be read (the parser's own message), if it couldn't.
     pub error: Option<String>,
+    /// A plain folder: no project.toml and no plan file. Not a project, so nothing is missing.
+    pub plain: bool,
     /// The file's modification time (ms); the view redraws only when it changes.
     pub stamp: u64,
 }
@@ -81,6 +83,9 @@ impl MapCache {
         let file = root.join(toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
         let base = PlanMap { name, root: root.to_string_lossy().into_owned(), file: file.to_string_lossy().into_owned(), phases: Value::Null, ..Default::default() };
         let Ok(modified) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
+            if !root.join("project.toml").is_file() {
+                return Arc::new(PlanMap { plain: true, ..base });
+            }
             return Arc::new(PlanMap { error: Some(format!("This project has no plan yet: {} is missing.", file.display())), ..base });
         };
         if let Some((t, map)) = self.kept.lock().unwrap().get(&file) {
@@ -176,8 +181,12 @@ mod tests {
         let empty = tmp.path().join("nothing");
         std::fs::create_dir_all(&empty).unwrap();
         let m = MapCache::default().get(&empty, &|_: &Path| unreachable!());
-        assert!(m.error.as_deref().unwrap().contains("no plan yet"));
-        assert_eq!(m.name, "nothing");
+        // No project.toml and no plan: a plain folder, nothing wrong with it.
+        assert_eq!((m.plain, m.error.as_deref(), m.name.as_str()), (true, None, "nothing"));
+        // A project whose plan file is missing is still told so.
+        std::fs::remove_file(dir.join("PLAN.md")).unwrap();
+        let m = MapCache::default().get(&dir, &|_: &Path| unreachable!());
+        assert!(!m.plain && m.error.as_deref().unwrap().contains("no plan yet"));
     }
 
     /// The real parser on this PC's Make Alive (not run by default).
