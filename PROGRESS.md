@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** S008 started (repetitive tasks automated, thread on main). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -80,9 +80,12 @@ What the Master chat and the workers do over and over by hand becomes one comman
 ## 4.1 · Automation
 > tags: #workstation
 
-### [~] 4.1.1 · Repetitive tasks found in the chats, automated
+### [x] 4.1.1 · Repetitive tasks found in the chats, automated
 > id: S008 | size: L | tags: #workstation | test: Workstation's unit tests (python -m unittest discover tests), plus a test for each new command | from: Nez · chat 2026-12-04 | see: ../Workstation/README.md
 - Nez · chat 2026-12-04: "Send off Opus xHigh to read a few chats and automate repetitive tasks."
-- [ ] 4.1.1.1 · A ranked list of the repeated tasks, from the Master chats and the worker threads, each with how often it came up and what it cost
-- [ ] 4.1.1.2 · The top ones built as commands, skills or hooks of the Workstation (and Make Alive's tools where the task is Make Alive's), each with a test
-- [ ] 4.1.1.3 · CLAUDE.md, the README and the skills tell the Master and the workers to use them; the rest proposed in the report
+- [x] 4.1.1.1 · A ranked list of the repeated tasks, from the Master chats and the worker threads, each with how often it came up and what it cost
+  - Workstation `library/reference/S008_repetitive_tasks.md`: 5 Master chats (951 turns) and 25 worker threads (1,928 tool calls) read through digests (`tools/chat_digest.py`). Most repeated: waiting for threads (29 hand-written waits), merging (19 merges, 15 conflict passes), line endings (20 of 25 worker threads), picking the account (18 reads of usage.json), worktrees, fixes, results.
+- [x] 4.1.1.2 · The top ones built as commands, skills or hooks of the Workstation (and Make Alive's tools where the task is Make Alive's), each with a test
+  - `tandem.py usage`, `start --account auto`, `wait`, `result --report`; `ws fix`, `ws worktree`, `ws merge-check`, `ws eol`. Workstation branch `s008-automation` (47feb16, 6c82b29; 104 tests pass); Make Alive branch `s008-automation` (efe60f4: `[worktree] copy` in project.toml). Not merged: the Master's.
+- [x] 4.1.1.3 · CLAUDE.md, the README and the skills tell the Master and the workers to use them; the rest proposed in the report
+  - The README, the `tandem` skill (before a start, threads, merging) and `/ws:close` (`ws eol` before a commit). The root CLAUDE.md wording is proposed in the report (that file is outside the repos). Proposals A to G in the reference file.

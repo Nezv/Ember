@@ -121,6 +121,26 @@ Every step below is also done by a test in `test/ui/` (`npm run test:ui`), in Sh
   - see: core/src/threads.rs, ui/ResumeDialog.svelte
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
 
+## The Master's routine (S008)
+
+These commands work once the Master has merged Workstation's branch `s008-automation`; none of them starts, merges or deletes anything.
+
+- [ ] **s008-ranking** · What the chats repeat (S008) — the list reads true to how the threads have been run: waiting for threads, merging, line endings, picking the account, worktrees, fixes and results at the top, each with how often it came up and what replaces it; the proposals at the end (A to G) are ones worth deciding.
+  - see: ../Workstation/library/reference/S008_repetitive_tasks.md
+  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tools\chat_digest.py $env:TEMP\s008_digest --threads 41 42 43 44 45 46 47 48
+- [ ] **s008-usage** · Which account a new thread takes (S008) — one line per account (5-hour and weekly use, when each resets, threads working), then "New threads: …" naming the account the Master is not on, unless that one is nearly full. It should match the usage pane on the right of Shell.
+  - see: ../Workstation/tandem.py
+  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py usage --master main
+- [ ] **s008-worktrees** · A project's worktrees at a glance (S008) — every worktree of Make Alive with its branch, how many commits it is ahead, merged or not, and any uncommitted work: the merged ones can go.
+  - see: ../Workstation/wslib/worktree.py
+  - make: cd "C:\Users\Nez\Desktop\GitHub\Make Alive"; python C:\Users\Nez\Desktop\GitHub\Workstation\ws.py worktree list
+- [ ] **s008-merge-check** · The check before a merge (S008) — for a branch waiting to merge it says, in plain lines, whether it merges cleanly, and what would go wrong (conflicts, line endings, .import files, unsaved work); nothing is merged. Today F004's branch shows a conflict in PROGRESS.md and 14 changed .import files.
+  - see: ../Workstation/wslib/worktree.py
+  - make: cd "C:\Users\Nez\Desktop\GitHub\Make Alive"; python C:\Users\Nez\Desktop\GitHub\Workstation\ws.py merge-check f004-body-density
+- [ ] **s008-report** · A thread's report as text (S008) — F004's report in plain words, then the line "4 pictures in …library\gated\F004: …" naming its pictures.
+  - see: ../Workstation/tandem.py
+  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py result 48 --report
+
 ## Fixes
 
 - [ ] **f001-panel** · No empty column beside the usage pane (F001) — only the chat and the usage pane on the right, also with the pane dragged to its narrowest: nothing cut off, no sideways scrollbar; dragging the pane's edge resizes it as before. The picture is the narrowest pane in a 1920 x 1080 window at 125 %.
