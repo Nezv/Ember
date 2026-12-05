@@ -190,9 +190,9 @@ flow("search finds threads by name", async (app) => {
   assert.equal(await app.count(".side .list .row"), 2);
 });
 
-flow("the ribbon: show or hide the left pane on top, a divider, then only the packages", async (app) => {
+flow("the ribbon: show or hide the left pane on top, a divider, then only the packages and the add button", async (app) => {
   const titles = await app.js(`[...document.querySelectorAll("nav.ribbon button")].map((b) => b.title)`);
-  assert.deepEqual(titles, ["Show or hide the left pane (Ctrl+B)", "Ember (Ctrl+1)", "Breeze (Ctrl+2)"]);
+  assert.deepEqual(titles, ["Show or hide the left pane (Ctrl+B)", "Ember (Ctrl+1)", "Add a package"]);
   const tops = await app.js(`[...document.querySelectorAll("nav.ribbon button")].map((b) => b.getBoundingClientRect().top)`);
   assert.deepEqual(tops, [...tops].sort((a, b) => a - b), "in that order from the top");
 });
