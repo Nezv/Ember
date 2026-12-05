@@ -17,3 +17,7 @@ Repairs to finished work, kept outside the plan: "If a thread is a fix then it's
 > fixes: S006, S007 | thread: #40 | branch: f002-dialog | see: references/F002_new_thread_dialog.png
 - Wrong (Nez · chat 2026-12-04): "It also doesn't allow me to choose the type of thread, if it's F003 it would be created as S002 which is even worse because there's already S002." The dialog opens on S002 (a done item) with its prefix on the name, and the New fix row does not make the thread a fix.
 - Changed (merged 2026-12-04): the dialog has two tabs, Plan item and Fix, and picks nothing by itself; Start stays off until a kind and an id are picked. New fix offers the next free F###; typing `F003 …` or `f003 …` picks it too. Check: f002-dialog.
+
+## [x] F003 · Threads aren't limited to a context window
+> fixes: S007
+- Wrong: Nothing set a window: a Sonnet thread could grow to 1 million tokens (Nez · chat 2026-12-05: "You may limit threads to 256k.").

@@ -150,3 +150,5 @@ These commands work once the Master has merged Workstation's branch `s008-automa
   - see: ../Shell/.probe/shot/f002-item.png, ../Shell/.probe/shot/f002-fix.png
   - make: cd ..\Shell; npm run build; python .probe/shot/shot.py dist .probe/shot/f002-item.png dark ember .probe/shot/f002-item.js; python .probe/shot/shot.py dist .probe/shot/f002-fix.png dark ember .probe/shot/f002-fix.js
   - src: ui/NewThreadDialog.svelte, ui/projects.ts
+- [ ] **f003-window** · Threads stop at 256k (F003) — after the next install, start a thread and type `/context` in it: the total reads 256k, not 1m.
+  - see: core/src/hooks.rs

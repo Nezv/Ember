@@ -45,10 +45,13 @@ pub fn command(port: u16, token: &str) -> String {
     format!("curl.exe -s -m 5 --data-binary \"@-\" http://127.0.0.1:{port}/hook/{token}")
 }
 
-/// The `--settings` JSON with the hooks.
+/// The context a thread may grow to before Claude Code compacts it (Nez, 2026-12-05).
+pub const CONTEXT_WINDOW: u32 = 256_000;
+
+/// The `--settings` JSON with the hooks and the thread's context window.
 pub fn settings_json(port: u16, token: &str) -> Value {
     let hook = json!([{ "hooks": [{ "type": "command", "command": command(port, token), "timeout": 10 }] }]);
-    json!({ "hooks": {
+    json!({ "autoCompactWindow": CONTEXT_WINDOW, "hooks": {
         "SessionStart": hook,
         "UserPromptSubmit": hook,
         "Stop": hook,
@@ -72,6 +75,11 @@ mod tests {
         assert_eq!(parse(br#"{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"x"}"#), HookEvent::NeedsYou);
         assert_eq!(parse(br#"{"hook_event_name":"Notification","message":"Claude is waiting for your input"}"#), HookEvent::Other);
         assert_eq!(parse(b"not json"), HookEvent::Other);
+    }
+
+    #[test]
+    fn every_thread_is_limited_to_256k_of_context() {
+        assert_eq!(settings_json(5000, "abc123")["autoCompactWindow"], 256_000);
     }
 
     #[test]
