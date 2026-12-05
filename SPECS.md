@@ -23,6 +23,7 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
 - **D14** · 2026-12-05 · "Introduce image support. Pasting images from clipboard to the chat here in Ember should make available the image to the agents." · chat 2026-12-05
 - **D15** · 2026-12-05 · "Agents reading an image should display it small in the chat." · chat 2026-12-05
 - **D16** · 2026-12-05 · "Agents should have a way to show their work, a bigger view centred, with gallery commands < and > in case they have more." · chat 2026-12-05
+- **D17** · 2026-12-05 · "Ember is the rebranded project, the Tandem folder should be gone, it's supposed to be dead code." · chat 2026-12-05
 
 ## References
 

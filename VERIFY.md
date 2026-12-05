@@ -152,6 +152,10 @@ These commands work once the Master has merged Workstation's branch `s008-automa
   - src: ui/NewThreadDialog.svelte, ui/projects.ts
 - [ ] **f003-window** · Threads stop at 256k (F003) — after the next install, start a thread and type `/context` in it: the total reads 256k, not 1m.
   - see: core/src/hooks.rs
+- [ ] **f004-plain-folder** · A folder with no project (F004) — after installing, pick Support at the bottom left: the middle shows "Support", "A plain folder. A thread here needs only a short name." and a New thread button; the dialog asks the account and a short name only, and the thread starts. Ember adds nothing to the folder. (before.png is what it showed until now; the pictures use the tests' folder, Loose.)
+  - see: library/gated/F004/plain-folder.png, library/gated/F004/before.png
+  - make: cd "C:\Users\Nez\Desktop\GitHub\Ember"; npm run export; cargo run --manifest-path ..\Shell\package\Cargo.toml --target-dir ..\Shell\src-tauri\target -- install .
+  - src: ui/MapView.svelte, core/src/map.rs
 
 ## Pictures
 

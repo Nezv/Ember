@@ -13,6 +13,8 @@ export interface MapData {
   /** `ws progress --json`'s phases; anything else draws an empty map. */
   phases: unknown;
   error: string | null;
+  /** A plain folder: no project.toml and no plan, so no map and nothing wrong. */
+  plain?: boolean;
   stamp: number;
 }
 

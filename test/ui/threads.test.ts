@@ -169,7 +169,11 @@ flow("a folder with no plan: a thread with no item, named before it starts", asy
   await app.click(".side .bottom .project");
   await app.click(".menu button", "Open another folder");
   await app.until(`document.querySelector(".side .bottom .project").textContent.includes("Loose")`, "Loose becomes the project");
-  await app.click(".side .nav .new");
+  // The page is the folder's own, with the way to start: no plan is not a problem (F004).
+  await app.until(`document.querySelector(".map .plain h2")?.textContent === "Loose"`, "the plain folder's page");
+  const page = await app.js<string>(`document.querySelector(".map .plain").textContent`);
+  assert.doesNotMatch(page, /PROGRESS|can't be drawn/);
+  await app.click(".map .plain button", "New thread");
   await app.until(dialog);
   assert.equal(await app.count(".card [role=option]"), 0, "no plan, no fixes: nothing to pick");
   assert.equal(await app.count(".card > input.field"), 0, "and nothing to search");
