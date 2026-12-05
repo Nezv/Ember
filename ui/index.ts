@@ -3,7 +3,6 @@
 import type { ShellModule } from "@shell/types";
 import BurstIcon from "./BurstIcon.svelte";
 import EmberPage from "./EmberPage.svelte";
-import EmberRibbon from "./EmberRibbon.svelte";
 import EmberRight from "./EmberRight.svelte";
 import EmberSettings from "./EmberSettings.svelte";
 import EmberStatus from "./EmberStatus.svelte";
@@ -31,7 +30,6 @@ export const emberModule: ShellModule = {
   page: EmberPage,
   left: Sidebar,
   right: EmberRight,
-  ribbon: EmberRibbon,
   status: EmberStatus,
   settings: EmberSettings,
   overlay: ResumeDialog,

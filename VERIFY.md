@@ -22,7 +22,7 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 - [ ] **duet-archive** · Archiving — ⋮ or right-click → Archive ends the session; the thread then shows only with History on, marked "archived"; "Take out of the archive" brings it back (S007: no Archived folder any more).
   - see: ../Shell/.probe/shot/shell-ember-light.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **ember-ribbon** · Ember's icon — the ribbon's top-left icon is the burst in Claude orange; hovering it says Ember.
+- [ ] **ember-ribbon** · Ember's icon — the ribbon's first icon under the divider is the burst in Claude orange; hovering it says Ember.
   - see: ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/shell-ember-dark.png
 - [ ] **ember-unchanged** · Ember as before (S002) — threads, tabs, chat, message box, usage pane, Ctrl+N / Ctrl+W / Ctrl+Tab and the saved-threads question at start all behave as before the split. The only visible difference from before the modules is the module switch.
   - see: ../Shell/.probe/shot/base-ember-light.png, ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/base-ember-dark.png, ../Shell/.probe/shot/shell-ember-dark.png
