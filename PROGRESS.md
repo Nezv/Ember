@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S009 done (pictures in the chat: pasted, read, shown; branch s009-images, waits for the merge and a new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format (ws progress reads this)
 
@@ -73,6 +73,15 @@ Everything a person does in Ember's window works, and a test does it the way a p
 - [x] 3.1.1.4 · History replaces Fold: one flat list, the ended and archived threads only with History on, under "Ended"; no folders
 - [x] 3.1.1.5 · Tests for opening, new thread on each account, names and items, fixes, a folder with no plan, talking, stopping, rename, move, end/resume/close, project switching, the account filter, History, archive, keys, the map, search, panes, close and reopen, model and effort, usage
 - The tests found five more bugs, all fixed: Esc in rename saved the name; the New thread dialog and Search never took the focus; Esc didn't close the dialog unless the focus was in it; ⋮ → Archive archived the thread a closing tab showed next, not the one the menu opened on; bringing back the saved threads with none ticked left the list empty until the next change.
+
+## 3.2 · Pictures
+> tags: #ember
+
+### [x] 3.2.1 · Pictures in the chat
+> id: S009 | needs: S007 | size: M | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D14, D15, D16 | see: test/ui/pictures.test.ts, ../Shell/.probe/shot/pictures-chat-light.png
+- [x] 3.2.1.1 · A picture pasted from the clipboard goes with the message: the agent sees it and gets the file's path
+- [x] 3.2.1.2 · A picture an agent reads shows small under its step in the chat
+- [x] 3.2.1.3 · An agent can show pictures: large and centred in the chat, `<` `>` between them; any picture opens over the window on click
 
 # 4 · The Master's routine
 What the Master chat and the workers do over and over by hand becomes one command or one hook.

@@ -33,6 +33,8 @@ pub struct LaunchSpec {
     pub env: EnvPlan,
     /// Earlier messages of a resumed conversation (transcript lines), shown before new ones.
     pub history: Vec<Value>,
+    /// Where the conversation's pictures are kept (`images.rs`); None drops them.
+    pub images: Option<PathBuf>,
 }
 
 /// Things the process tells us on its own.
@@ -58,7 +60,11 @@ pub type EventSink = Box<dyn Fn(ProcEvent) + Send + Sync>;
 
 pub trait Proc: Send + Sync {
     /// Sends a user message (a new turn, or queued after the current one).
-    fn send(&self, text: &str) -> anyhow::Result<()>;
+    fn send(&self, text: &str) -> anyhow::Result<()> {
+        self.send_blocks(vec![json!({ "type": "text", "text": text })])
+    }
+    /// A user message of several blocks: text and pictures.
+    fn send_blocks(&self, blocks: Vec<Value>) -> anyhow::Result<()>;
     /// Stops the current turn; the process stays.
     fn interrupt(&self) -> anyhow::Result<()> {
         self.control(json!({ "subtype": "interrupt" }))
@@ -87,11 +93,13 @@ pub struct ChatLog {
     sink: Option<EventSinkUi>,
     /// The model of the last message, to read its context window from a turn's usage.
     model: String,
+    images: Option<PathBuf>,
 }
 
-/// Cuts every long string in an event to its head and tail, and drops pictures' data: a big
-/// project's file reads and writes would otherwise fill the memory and the window.
-pub fn slim(v: &mut Value) {
+/// Cuts every long string in an event to its head and tail, and takes pictures' data out (kept
+/// as a file in `images`, the event keeping its name): a big project's file reads and writes
+/// would otherwise fill the memory and the window.
+pub fn slim(v: &mut Value, images: Option<&Path>) {
     match v {
         Value::String(s) if s.len() > FIELD_CHARS => {
             let head: String = s.chars().take(FIELD_CHARS * 2 / 3).collect();
@@ -100,27 +108,35 @@ pub fn slim(v: &mut Value) {
             let cut = total - head.chars().count() - tail.chars().count();
             *s = format!("{head}\n\n… {cut} characters not shown here …\n\n{tail}");
         }
-        Value::Array(a) => a.iter_mut().for_each(slim),
+        Value::Array(a) => a.iter_mut().for_each(|v| slim(v, images)),
         Value::Object(o) => {
             if o.get("type").and_then(Value::as_str) == Some("image") {
-                o.remove("source");
+                if let Some(source) = o.remove("source") {
+                    if let Some(name) = images.and_then(|dir| crate::images::put_source(dir, &source)) {
+                        o.insert("file".into(), name.into());
+                    }
+                }
             }
-            o.values_mut().for_each(slim);
+            o.values_mut().for_each(|v| slim(v, images));
         }
         _ => {}
     }
 }
 
-/// A user message as the CLI takes it on stdin.
-pub fn user_line(text: &str) -> String {
-    json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }).to_string()
+/// A user message, as the CLI takes it on stdin and as the chat keeps it.
+pub fn user_message(blocks: &[Value]) -> Value {
+    json!({ "type": "user", "message": { "role": "user", "content": blocks } })
 }
 
 impl ChatLog {
     pub fn new(history: Vec<Value>) -> Self {
-        let mut log = ChatLog::default();
+        ChatLog::with_images(history, None)
+    }
+
+    pub fn with_images(history: Vec<Value>, images: Option<PathBuf>) -> Self {
+        let mut log = ChatLog { images, ..Default::default() };
         for mut h in history {
-            slim(&mut h);
+            slim(&mut h, log.images.as_deref());
             log.keep(h);
         }
         log
@@ -144,7 +160,7 @@ impl ChatLog {
 
     /// Something added to the conversation: an event from the CLI, a message sent, the end.
     pub fn push(&mut self, mut v: Value) {
-        slim(&mut v);
+        slim(&mut v, self.images.as_deref());
         self.keep(v.clone());
         self.emit(vec![v]);
     }
@@ -209,6 +225,8 @@ impl ChatLog {
                     }
                 }
             }
+            // Claude Code's note to the model after reading a large picture: nobody said it.
+            "user" if is_scale_note(&v["message"]["content"]) => return found,
             "user" => {}
             "result" => {
                 let error = v["is_error"] == true;
@@ -459,11 +477,23 @@ pub fn history_from_transcript(path: &Path) -> Vec<Value> {
     out.split_off(start)
 }
 
+/// "[Image: original 3200x1800, displayed at …]": a message of that alone.
+fn is_scale_note(content: &Value) -> bool {
+    let text = content.as_str().or_else(|| match content.as_array().map(Vec::as_slice) {
+        Some([b]) => b["text"].as_str(),
+        _ => None,
+    });
+    text.is_some_and(|t| t.starts_with("[Image: original ") || t.starts_with("[Image: source:"))
+}
+
 /// Text the CLI puts into a transcript as a user message that no person wrote.
 fn is_noise(content: &Value) -> bool {
     let s = content.as_str().map(String::from).unwrap_or_else(|| {
         content.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("")
     });
+    if is_scale_note(content) {
+        return true;
+    }
     let t = s.trim_start();
     !t.is_empty() && (t.starts_with("<command-") || t.starts_with("<local-command") || t.starts_with("<system-reminder>"))
 }
@@ -499,7 +529,7 @@ impl Spawner for CliSpawner {
         let stdout = child.stdout.take().unwrap();
         let mut stderr = child.stderr.take().unwrap();
         let stdin = child.stdin.take();
-        let log = Arc::new(Mutex::new(ChatLog::new(spec.history.clone())));
+        let log = Arc::new(Mutex::new(ChatLog::with_images(spec.history.clone(), spec.images.clone())));
         let child = Arc::new(Mutex::new(child));
         let events: Arc<EventSink> = Arc::new(events);
 
@@ -572,9 +602,10 @@ impl CliProc {
 }
 
 impl Proc for CliProc {
-    fn send(&self, text: &str) -> anyhow::Result<()> {
-        self.write_line(&user_line(text))?;
-        self.log.lock().unwrap().push(json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": text }] } }));
+    fn send_blocks(&self, blocks: Vec<Value>) -> anyhow::Result<()> {
+        let message = user_message(&blocks);
+        self.write_line(&message.to_string())?;
+        self.log.lock().unwrap().push(message);
         Ok(())
     }
 
@@ -685,10 +716,33 @@ mod tests {
     }
 
     #[test]
+    fn claude_codes_own_line_about_a_scaled_picture_is_not_something_the_person_said() {
+        let mut log = ChatLog::default();
+        log.feed(r#"{"type":"user","isSynthetic":true,"message":{"role":"user","content":[{"type":"text","text":"[Image: original 3200x1800, displayed at 2576x1449. Multiply coordinates by 1.24 to map to original image.]"}]},"parent_tool_use_id":null}"#);
+        assert_eq!(log.text(10), "");
+        assert!(is_noise(&json!([{ "type": "text", "text": "[Image: original 3200x1800, displayed at 2576x1449.]" }])), "from a transcript too");
+        assert!(!is_noise(&json!([{ "type": "text", "text": "[Image: what is this?]" }])));
+    }
+
+    #[test]
+    fn a_picture_in_an_event_is_kept_as_a_file_and_named() {
+        let d = tempfile::tempdir().unwrap();
+        let mut log = ChatLog::with_images(vec![], Some(d.path().to_path_buf()));
+        log.feed(r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"aGk="}}]}]},"parent_tool_use_id":null}"#);
+        let got = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+        let g = got.clone();
+        log.attach(Box::new(move |batch| g.lock().unwrap().extend(batch)));
+        let image = got.lock().unwrap()[0]["message"]["content"][0]["content"][0].clone();
+        assert!(image["source"].is_null(), "no picture data kept in memory");
+        let name = image["file"].as_str().unwrap();
+        assert_eq!(std::fs::read(d.path().join(name)).unwrap(), b"hi");
+    }
+
+    #[test]
     fn long_fields_are_cut_to_head_and_tail_and_pictures_lose_their_data() {
         let big = format!("START{}END", "x".repeat(FIELD_CHARS * 3));
         let mut v = json!({ "a": [big], "img": { "type": "image", "source": { "data": "AAAA" } } });
-        slim(&mut v);
+        slim(&mut v, None);
         let s = v["a"][0].as_str().unwrap();
         assert!(s.starts_with("START") && s.ends_with("END") && s.contains("characters not shown"));
         assert!(s.chars().count() < FIELD_CHARS + 200);

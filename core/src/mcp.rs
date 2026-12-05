@@ -86,6 +86,7 @@ async fn mcp_post(State(core): State<Arc<Core>>, headers: HeaderMap, body: Bytes
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "tandem", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": SHOW_TEXT,
             }),
         ),
         "ping" => rpc_result(id, json!({})),
@@ -117,8 +118,23 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 }
 
 fn tools_for(caller: &Caller, core: &Core) -> Value {
-    if let Caller::Worker(_) = caller {
-        return json!([{
+    if let Caller::Worker(t) = caller {
+        let show = json!({
+            "name": "show_images",
+            "description": SHOW_TEXT,
+            "inputSchema": { "type": "object", "properties": {
+                "images": { "type": "array", "minItems": 1, "maxItems": crate::images::MOST, "items": { "type": "object", "properties": {
+                    "path": { "type": "string", "description": "The picture file (png, jpg, gif, webp, bmp, svg): absolute, or from your working folder." },
+                    "caption": { "type": "string", "description": "A few words under it: what to look at." }
+                }, "required": ["path"] } },
+                "title": { "type": "string", "description": "What the pictures are, in a few words." }
+            }, "required": ["images"] }
+        });
+        // A thread started from the window is nobody's worker: it has nothing to report to.
+        if t.role == Role::Manual {
+            return json!([show]);
+        }
+        return json!([show, {
             "name": "report_result",
             "description": "Tell whoever started you that you are finished (or stuck). Call it once at the end of the task, then stop. Use status 'done' when the task is complete and checked, 'blocked' when you need a decision or something you cannot get, 'failed' when it cannot be done. The summary is what they read first: what you changed (files, functions), how you checked it, anything left.",
             "inputSchema": { "type": "object", "properties": {
@@ -164,6 +180,8 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
     ])
 }
 
+const SHOW_TEXT: &str = "Show the person pictures: large, in the middle of the chat, with < and > between them when there are several. Use it whenever you have made or changed something they should look at (a render, a screenshot, a chart, a mock-up), and when they ask to see a picture. Reading a file only shows them a small thumbnail.";
+
 const STATUS_TEXT_LIST: &str = "Every thread in the app, as data (from what the app tracks, not from its screen): id, number, title, account, state (working; waiting = for a person; done = reported done, blocked or failed and given nothing since, see report; idle = running, its turn over; ended = its process is not running; limited = usage limit hit and its reset not come yet), status (the app's own word), running, busy, limit (when one was hit: resetsAt, ISO with offset; resetKnown = Claude Code named it, else 5 hours after seenAt; passed = the reset has come, so the limit is stale), lastActivity (ISO), model, effort, context (used tokens, window, cost in USD), cwd, worktree, report (status, summary, at), now.";
 
 fn config_of(args: &Value) -> crate::threads::Config {
@@ -181,7 +199,10 @@ pub async fn call_tool(core: &Arc<Core>, caller: &Caller, name: &str, args: &Val
         Caller::Worker(t) => t,
         Caller::External => return call_external(core, name, args).await,
     };
-    if name != "report_result" {
+    if name == "show_images" {
+        return core.show_images(t.id, args);
+    }
+    if name != "report_result" || t.role == Role::Manual {
         anyhow::bail!("unknown tool '{name}'");
     }
     let status = args["status"].as_str().unwrap_or("");
@@ -317,8 +338,22 @@ mod tests {
 
         let mut wc = client(port, core.token_of(w).unwrap());
         let tools = wc.rpc("tools/list", json!({})).await;
-        assert_eq!(tools["result"]["tools"][0]["name"], "report_result");
+        let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["show_images", "report_result"]);
+
+        // A thread started from the window can show pictures, and that is all.
+        let m = core.spawn(SpawnReq { role: Some(Role::Manual), account: "main".into(), cwd: Some(_d.path().to_string_lossy().into_owned()), ..Default::default() }).unwrap();
+        let mut mc = client(port, core.token_of(m).unwrap());
+        let tools = mc.rpc("tools/list", json!({})).await;
         assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 1);
+        assert_eq!(tools["result"]["tools"][0]["name"], "show_images");
+        let (_, err) = mc.call("report_result", json!({ "status": "done", "summary": "x" })).await;
+        assert!(err, "nothing to report to");
+        std::fs::write(_d.path().join("render.png"), b"png").unwrap();
+        let (text, err) = mc.call("show_images", json!({ "images": [{ "path": "render.png" }] })).await;
+        assert!(!err && text.contains("ember-gallery "), "{text}");
+        let (_, err) = x.call("show_images", json!({ "images": [{ "path": "render.png" }] })).await;
+        assert!(err, "the outside key has no chat to show into");
 
         let r = x.http.post(&x.url).header("Authorization", "Bearer nope").body("{}").send().await.unwrap();
         assert_eq!(r.status(), 401);

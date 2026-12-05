@@ -1,11 +1,13 @@
 // Turns the CLI's stream-json events into the chat's items: what was sent, what Claude wrote
-// (live while it streams), its tool calls with their results, the end of each turn.
+// (live while it streams), its tool calls with their results, the end of each turn, and the
+// pictures among them.
+import { galleryIn, PASTED, picturesIn, type Gallery, type Shot } from "./pictures";
 
 export type Item =
-  | { kind: "user"; key: string; text: string; history?: boolean }
+  | { kind: "user"; key: string; text: string; pictures: Shot[]; history?: boolean }
   | { kind: "text"; key: string; text: string; live: boolean }
   | { kind: "thinking"; key: string; text: string }
-  | { kind: "tool"; key: string; id: string; name: string; input: any; result?: string; error?: boolean; steps: Step[] }
+  | { kind: "tool"; key: string; id: string; name: string; input: any; result?: string; error?: boolean; steps: Step[]; pictures?: Shot[]; gallery?: Gallery }
   | { kind: "turn"; key: string; error: boolean; text: string; ms?: number; cost?: number }
   | { kind: "note"; key: string; text: string };
 
@@ -126,23 +128,29 @@ export class Chat {
     const c = m?.content;
     if (typeof c === "string") {
       if (this.local(c.trim())) return;
-      if (c.trim()) this.add({ kind: "user", key: this.key(), text: c, history });
+      if (c.trim()) this.add({ kind: "user", key: this.key(), text: c, pictures: [], history });
       return;
     }
     const texts: string[] = [];
     for (const b of Array.isArray(c) ? c : []) {
-      if (b.type === "text") texts.push(b.text ?? "");
+      // A pasted picture's file line is for the agent; the chat shows the picture.
+      if (b.type === "text") {
+        if (!String(b.text).startsWith(PASTED)) texts.push(b.text ?? "");
+      }
       else if (b.type === "tool_result") {
         const t = this.tools.get(b.tool_use_id);
         if (t) {
           t.result = resultText(b.content);
           t.error = !!b.is_error;
+          t.pictures = picturesIn(b.content);
+          if (t.name === "mcp__tandem__show_images" && !t.error) t.gallery = galleryIn(t.result);
         }
       }
     }
     const text = texts.join("\n").trim();
     if (this.local(text)) return;
-    if (text) this.add({ kind: "user", key: this.key(), text, history });
+    const pictures = picturesIn(c);
+    if (text || pictures.length) this.add({ kind: "user", key: this.key(), text, pictures, history });
   }
 
   /** Claude Code's own lines (a slash command, a model switch): a note, or nothing. */

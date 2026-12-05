@@ -35,6 +35,8 @@ Each thread is launched with:
 
 **Worker tool**: `report_result(status: done | blocked | failed, summary, details?)`.
 
+**Pictures**: paste from the clipboard into the message box (the agent gets the picture and its file's path; very large ones are made smaller). A picture an agent reads shows small under that step. Every thread, however it was started, has `show_images(images: [{path, caption?}], title?)`: the pictures appear large and centred in its chat, with `<` `>` between them. A click on any picture opens it over the window (arrow keys, Esc).
+
 
 ## Usage
 

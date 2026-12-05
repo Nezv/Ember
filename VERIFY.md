@@ -152,3 +152,17 @@ These commands work once the Master has merged Workstation's branch `s008-automa
   - src: ui/NewThreadDialog.svelte, ui/projects.ts
 - [ ] **f003-window** · Threads stop at 256k (F003) — after the next install, start a thread and type `/context` in it: the total reads 256k, not 1m.
   - see: core/src/hooks.rs
+
+## Pictures
+
+These need the branch `s009-images` merged and a new install.
+
+- [ ] **pictures-paste** · Pasting a picture (S009) — copy a screenshot, Ctrl+V in the message box: it waits above the text with a ✕; sent, it shows small in your message and the agent can say what is in it.
+  - see: ../Shell/.probe/shot/pictures-box-light.png, ../Shell/.probe/shot/pictures-box-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **pictures-read** · A picture an agent reads (S009) — ask a thread to look at a picture file: a small thumbnail sits under the Read line; a click opens it over the window.
+  - see: ../Shell/.probe/shot/pictures-chat-light.png, ../Shell/.probe/shot/pictures-chat-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+- [ ] **pictures-show** · Work shown (S009) — ask a thread to show you two pictures: one is large and centred in the chat, `<` `>` go round them; a click opens it over the window, arrow keys and Esc work. Also say whether it should open over the window by itself (SPECS Q1).
+  - see: ../Shell/.probe/shot/pictures-chat-light.png, ../Shell/.probe/shot/pictures-viewer-light.png, ../Shell/.probe/shot/pictures-viewer-dark.png
+  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"

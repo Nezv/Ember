@@ -8,7 +8,11 @@
   import ConfigBar from "./ConfigBar.svelte";
   import Icon from "@shell/Icon.svelte";
   import { api, attach, type ThreadInfo } from "./ipc";
+  import Gallery from "./Gallery.svelte";
   import Markdown from "./Markdown.svelte";
+  import { prepare, type Attached, type Shot } from "./pictures";
+  import Thumbs from "./Thumbs.svelte";
+  import Viewer from "./Viewer.svelte";
   import { accountLabel, showError, shown, tokens } from "./store.svelte";
 
   let { thread }: { thread: ThreadInfo } = $props();
@@ -24,6 +28,13 @@
   let limit = $state(PAGE);
   /** What was typed in each thread and not sent yet. */
   let drafts = $state<Record<number, string>>({});
+  /** The pictures pasted into each thread's box and not sent yet. */
+  let attachments = $state<Record<number, Attached[]>>({});
+  /** Pasted pictures still being made ready: nothing is sent without them. */
+  let preparing = $state(0);
+  /** The pictures open over the window, and the one shown first. */
+  let viewing = $state<{ pictures: Shot[]; at: number } | null>(null);
+  const look = (pictures: Shot[], at: number) => (viewing = { pictures, at });
 
   let ended = $derived(thread.status === "exited");
   let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
@@ -31,6 +42,8 @@
   let visible = $derived(hidden > 0 ? chat.items.slice(hidden) : chat.items);
   let usage = $derived(thread.usage);
   let fill = $derived(usage?.window ? Math.min(1, usage.context / usage.window) : null);
+  let attached = $derived(attachments[thread.id] ?? []);
+  let sendable = $derived(!preparing && (!!(drafts[thread.id] ?? "").trim() || attached.length > 0));
 
   // Only these restart the view: the thread object itself is new at every status change.
   let tid = $derived(thread.id);
@@ -45,6 +58,7 @@
     chat = c;
     shown.chat = c;
     open = {};
+    viewing = null;
     limit = PAGE;
     stick = true;
     let queue: any[] = [];
@@ -92,16 +106,37 @@
   async function send() {
     const id = thread.id;
     const text = (drafts[id] ?? "").trim();
-    if (!text) return;
+    const pictures = attachments[id] ?? [];
+    if (preparing || (!text && !pictures.length)) return;
     try {
-      await api.send(id, text);
+      await api.send(id, text, pictures.map(({ mediaType, data }) => ({ mediaType, data })));
       drafts[id] = "";
+      attachments[id] = [];
       stick = true;
       await tick();
       grow();
       follow();
     } catch (e) {
       showError(e);
+    }
+  }
+
+  /** Pictures on the clipboard go to the box; words are pasted by the box itself. */
+  async function onPaste(e: ClipboardEvent) {
+    const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f) => f !== null);
+    if (!files.length) return;
+    e.preventDefault();
+    const id = thread.id;
+    preparing++;
+    try {
+      for (const f of files) {
+        const ready = await prepare(f);
+        attachments[id] = [...(attachments[id] ?? []), ready];
+      }
+    } catch (err) {
+      showError(err);
+    } finally {
+      preparing--;
     }
   }
 
@@ -149,7 +184,10 @@
       {/if}
       {#each visible as it (it.key)}
         {#if it.kind === "user"}
-          <div class="user"><div class="bubble selectable">{it.text}</div></div>
+          <div class="user">
+            {#if it.pictures.length}<Thumbs pictures={it.pictures} open={look} />{/if}
+            {#if it.text}<div class="bubble selectable">{it.text}</div>{/if}
+          </div>
         {:else if it.kind === "text"}
           <div class="claude" class:live={it.live}><Markdown text={it.text} /></div>
         {:else if it.kind === "thinking"}
@@ -160,6 +198,8 @@
           {#if open[it.key]}
             <div class="thinking selectable">{it.text}</div>
           {/if}
+        {:else if it.kind === "tool" && it.gallery}
+          <Gallery gallery={it.gallery} open={look} />
         {:else if it.kind === "tool"}
           <div class="tool-call" class:err={it.error}>
             <button class="fold" onclick={() => toggle(it)}>
@@ -174,6 +214,9 @@
                   <div class="step"><b>{s.name}</b> <span class="arg">{s.summary}</span></div>
                 {/each}
               </div>
+            {/if}
+            {#if it.pictures?.length}
+              <div class="read"><Thumbs pictures={it.pictures} open={look} /></div>
             {/if}
             {#if open[it.key]}
               <div class="detail selectable">
@@ -209,12 +252,23 @@
       <div class="under"><ConfigBar {thread} /></div>
     {:else}
       <div class="box">
+        {#if attached.length}
+          <div class="attached">
+            {#each attached as a, i (a)}
+              <span>
+                <img src={a.url} alt="Pasted, to send" />
+                <button class="remove" title="Take this picture out" onclick={() => (attachments[thread.id] = attached.filter((_, k) => k !== i))}>✕</button>
+              </span>
+            {/each}
+          </div>
+        {/if}
         <textarea
           bind:this={input}
           bind:value={drafts[thread.id]}
           rows="1"
           placeholder={working ? "Write while it works: sent after this step" : `Message Thread #${thread.number} on ${accountLabel(thread.account)}`}
           onkeydown={onKey}
+          onpaste={onPaste}
           oninput={grow}
         ></textarea>
         <div class="row">
@@ -235,12 +289,16 @@
               <Icon name="stop" size={14} />
             </button>
           {/if}
-          <button class="round" title="Send (Enter)" disabled={!(drafts[thread.id] ?? "").trim()} onclick={send}><Icon name="send" size={16} /></button>
+          <button class="round" title="Send (Enter)" disabled={!sendable} onclick={send}><Icon name="send" size={16} /></button>
         </div>
       </div>
     {/if}
   </div>
 </section>
+
+{#if viewing}
+  <Viewer pictures={viewing.pictures} start={viewing.at} close={() => (viewing = null)} />
+{/if}
 
 <style>
   .chat {
@@ -266,8 +324,45 @@
   }
   .user {
     display: flex;
-    justify-content: flex-end;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
     margin: 6px 0;
+  }
+  .read {
+    margin: 2px 0 8px 21px;
+  }
+  .attached {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px 0;
+  }
+  .attached span {
+    position: relative;
+  }
+  .attached img {
+    display: block;
+    height: 64px;
+    max-width: 140px;
+    object-fit: contain;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+  }
+  .remove {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: var(--paper);
+    color: var(--ink-2);
+    font-size: 10px;
+    cursor: pointer;
   }
   .bubble {
     max-width: 85%;

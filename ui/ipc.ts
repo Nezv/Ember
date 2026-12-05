@@ -188,7 +188,7 @@ export const api = {
   setConfig: (id: number | null, model: string | null, effort: string | null) =>
     call("set_thread_config", { id, model, effort }),
   discardSaved: () => call("discard_saved"),
-  send: (id: number, text: string) => call("chat_send", { id, text }),
+  send: (id: number, text: string, images: { mediaType: string; data: string }[] = []) => call("chat_send", { id, text, images }),
   interrupt: (id: number) => call("chat_interrupt", { id }),
   newThread: (account: string, cwd: string | null, item: string | null = null, title: string | null = null) =>
     call<number>("new_thread", { account, cwd, item, title }),

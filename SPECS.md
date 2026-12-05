@@ -20,6 +20,10 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
 - **D12** · 2026-12-03 · "Replace the Fold button for a History one, it shows the ended threads on click, otherwise they do not show up, folders and dropdowns are gone." · chat 2026-12-03
 - **D13** · 2026-12-03 · "I need you to improve the test suite to cover all workflows, everything a user will do, open, create a thread, change accounts, change projects." · chat 2026-12-03
 
+- **D14** · 2026-12-05 · "Introduce image support. Pasting images from clipboard to the chat here in Ember should make available the image to the agents." · chat 2026-12-05
+- **D15** · 2026-12-05 · "Agents reading an image should display it small in the chat." · chat 2026-12-05
+- **D16** · 2026-12-05 · "Agents should have a way to show their work, a bigger view centred, with gallery commands < and > in case they have more." · chat 2026-12-05
+
 ## References
 
 - **R1** · `library/reference/ref_project_map.png` · the project map's look: a central box with the system, coloured boxes around it, orthogonal connector lines with short labels (D10)
@@ -27,6 +31,11 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
 ## Questions for Nez
 
 The agent adds a question here when a choice is not settled by the entries above, or when two entries disagree: `- **Q1** · the question`, then `  - options: A / B / C`, `  - picked meanwhile: A`, `  - asked: date`, and `  - from: conflict with D2` for a conflict. It keeps working with what it picked and never settles a conflict alone.
+
+- **Q1** · Shown work (D16): does the big view open over the window by itself when an agent shows pictures, or does it wait in the chat?
+  - options: it waits in the chat, large and centred, and a click opens it over the window / it opens over the window by itself
+  - picked meanwhile: it waits in the chat (it never takes the window while you are typing)
+  - asked: 2026-12-05
 
 ## Answers
 

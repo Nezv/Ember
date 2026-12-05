@@ -39,7 +39,7 @@ events = ["threads", "usage"]
 streams = ["chat"]
 settings = ["accounts", "claudePath", "skipPermissions", "extraArgs", "projectDir", "defaultModel", "defaultEffort", "projects"]
 data = [
-  '%APPDATA%\Tandem (threads.json, usage.json, external.json, run\)',
+  '%APPDATA%\Tandem (threads.json, usage.json, external.json, run\, images\)',
   "reads each account's saved conversations (<config folder>/projects)",
   "core/data/inheritance.json: the threads from before the Tandem split, compiled in",
 ]
