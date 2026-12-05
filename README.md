@@ -4,7 +4,7 @@
 
 Ember runs the official `claude.exe` in print mode with JSON in and out (`-p --input-format stream-json --output-format stream-json`), so each thread is an ordinary Claude Code session signed in with its own account, and Ember draws the chat itself. It never reads or uses the accounts' tokens.
 
-Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell (the window) and Ember. It is a Rust crate (`core/`) and Svelte views (`ui/`); Shell builds and installs them as part of the app.
+Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell (the window) and Ember. It is a package of Shell: a Rust program (`core/`) and Svelte views (`ui/`), built here and installed into Shell, which loads them.
 
 ## What you see
 
@@ -63,10 +63,10 @@ Each thread is launched with:
 
 ## Building
 
-Ember is built with Shell (`..\Shell`, `npm run tauri dev` or `npm run tauri build` there). Here:
+Ember is built here and installed into Shell ([Shell's PACKAGES.md](../Shell/PACKAGES.md)). Here:
 
 ```powershell
 npm test         # Ember's core (registry, hooks, MCP server, items, inheritance, commands) and the project rules
 npm run check    # the views' types (through Shell)
-npm run export   # check package.toml and pack Ember into dist\ember-<version>.zip (Shell's PACKAGES.md)
+npm run export   # build Ember into builds\ (add it, or upload it as a new version, in Shell)
 ```
