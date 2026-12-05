@@ -502,7 +502,7 @@ mod real {
             std::fs::copy(data.join(f), d.path().join(f)).unwrap();
         }
         let core = crate::threads::Core::new(d.path().to_path_buf(), Box::new(std::sync::Arc::new(crate::threads::testing::FakeSpawner::default())));
-        let inherit = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Shell/data/inheritance.json")).unwrap();
+        let inherit = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/data/inheritance.json")).unwrap();
         core.set_inheritance(crate::inherit::Inheritance::parse(&inherit).unwrap());
         for t in core.saved() {
             let project = t.project.unwrap_or_default();

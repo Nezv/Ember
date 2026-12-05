@@ -1,0 +1,137 @@
+{
+  "about": "Manual inheritance, written by hand, never guessed again. Three kinds of entry: the threads that ran in Tandem's folder (or its worktrees) before Tandem was split into Shell and Ember (S006, 2026-12-03), each assigned to the project it belongs to now; and threads of Make Alive's, and one of Tandem's, that came out unnamed or badly named (Ember S005); and threads that had been filed under a step but did a fix (Ember S006): those say refile, and get their item (the fix) and title again, once, only on the conversation named by sessionId. A thread matches by its id and a folder under oldFolder, so a later thread with the same id elsewhere is never moved. An entry's item is the one of that project's plan it worked under, used when its title names none; its title is the short name (at most 4 words, without the item id) it gets when the saved list is first sorted, the old one kept. was is the title it had when listed. New threads never need this: they run in their project's folder.",
+  "threads": [
+    {
+      "id": 10,
+      "number": 10,
+      "was": "New thread",
+      "title": "Chat redesign and models",
+      "sessionId": "68dd1142-212c-4843-95a4-1a5470388225",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Ember",
+      "why": "Redesigned Tandem around its own chat, then added model and effort switching (Tandem's work, run in Make Alive's folder). Shown under Ember: the chat is Ember's."
+    },
+    {
+      "id": 11,
+      "number": 11,
+      "was": "New thread",
+      "title": "Finish building models",
+      "sessionId": "9d38972c-f303-400b-9a81-5744fe199bb9",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "item": "S009",
+      "why": "Finished and wrote up S009 to S011; the first of the range is its item, as for other ranges."
+    },
+    {
+      "id": 13,
+      "number": 13,
+      "was": "New thread",
+      "title": "Plan generated street",
+      "sessionId": "bb088a2b-0dab-4534-8ad8-7ca6ebda9ca9",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "why": "Planned S012 to S014 and handed them to thread #15."
+    },
+    {
+      "id": 14,
+      "number": 14,
+      "was": "New thread",
+      "title": "Empty thread",
+      "sessionId": "a9c4d385-3a2d-410c-9d99-37558e2dacb5",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "why": "Opened and never used: no conversation saved."
+    },
+    {
+      "id": 16,
+      "number": 16,
+      "was": "New thread",
+      "title": "Obsidian-style layout",
+      "sessionId": "843342cd-b65f-41a0-94ac-1fad4018ce7d",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Shell",
+      "why": "Redesigned Tandem's window after ref_UI.png: layout, maximise, model controls (Tandem's work, run in Make Alive's folder). Shown under Shell: the window is Shell's."
+    },
+    {
+      "id": 19,
+      "number": 19,
+      "was": "Thread status and default model",
+      "sessionId": "16f3e31d-a13d-4ab9-ada2-4fc394844210",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Tandem",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Ember",
+      "why": "The front door's thread states, limits and the default model for new threads: Ember's core."
+    },
+    {
+      "id": 20,
+      "number": 20,
+      "was": "Burst icon and new name",
+      "title": "Bench icon and name",
+      "sessionId": "4a9fea62-6a63-4b77-888c-10fc62fbdb9c",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Tandem",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Shell",
+      "why": "The app's name and its own icon (the workbench), the window and installer: Shell's. The burst it moved to Ember's ribbon is a small part."
+    },
+    {
+      "id": 21,
+      "number": 21,
+      "was": "Usage panel",
+      "sessionId": "12629d63-d258-48dc-a606-aefb5697afd4",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Tandem",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Ember",
+      "why": "The right pane's Claude usage per account (limits, tokens, heatmap): Ember's usage pane."
+    },
+    {
+      "id": 22,
+      "number": 22,
+      "was": "Bench modules: Ember and Breeze",
+      "sessionId": "95ad2507-f803-49ee-988d-392f88facda8",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Tandem",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Shell",
+      "item": "S001",
+      "why": "The shell of modules: the module switch, the contract, Ember moved in and Breeze added (S001-S005): Shell's."
+    },
+    {
+      "id": 23,
+      "number": 23,
+      "was": "1.1 Finish Bench modules",
+      "sessionId": "34fdbf8c-0363-45b1-8eac-fbe2d13dcd4b",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Tandem",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Shell",
+      "item": "S001",
+      "why": "Finished thread #22's bench-modules branch (in Tandem's .worktrees\\bench-modules): Shell's."
+    },
+    {
+      "id": 24,
+      "number": 24,
+      "was": "S006 Split Shell and Ember",
+      "sessionId": "9a6c29c1-1742-4a90-92e2-045c560d209e",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Tandem",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Shell",
+      "why": "S006, the split into Shell and Ember and the rename to Shell: an item of Shell's plan."
+    },
+    {
+      "id": 34,
+      "number": 34,
+      "was": "S025 Combat feel",
+      "title": "Ragdolls rest",
+      "item": "F001",
+      "refile": true,
+      "sessionId": "5b68dbb8-3791-4add-9892-d9c998c3c68c",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "why": "Made the ragdolls come to rest every time: a repair of S025, Make Alive's fix F001, not a step."
+    },
+    {
+      "id": 36,
+      "number": 36,
+      "was": "S028 City fully textured",
+      "title": "City textured",
+      "item": "F002",
+      "refile": true,
+      "sessionId": "0111e7b0-401c-4475-9b5f-35c4f6bc66a2",
+      "oldFolder": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "project": "C:\\Users\\Nez\\Desktop\\GitHub\\Make Alive",
+      "why": "Textured the whole city and wrote its shots: a repair of S015 and S027, Make Alive's fix F002; S028 left its plan."
+    }
+  ]
+}

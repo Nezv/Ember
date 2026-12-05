@@ -818,9 +818,10 @@ dependencies = [
 
 [[package]]
 name = "shell-contract"
-version = "0.5.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
+ "serde",
  "serde_json",
 ]
 

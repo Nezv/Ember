@@ -21,7 +21,7 @@ Ember was the whole of Tandem until 2026-12-03, when Tandem was split into Shell
 - When Shell closes, the thread list is kept. The next start brings the list back with every conversation readable, and runs again only the ones you tick (ticked already: the ones that were working).
 - **Big sessions**: long tool inputs and outputs (a big file read or written) are cut to their head and tail in the window (the transcript keeps everything); a long chat shows its last part, with "Show earlier"; a subagent's steps show as lines under its Task call; a thread you are not looking at doesn't stream to the window.
 
-- **Threads from before the split**: the threads that ran in Tandem's folder show under the project they were assigned to (Shell or Ember; Shell's `data/inheritance.json`).
+- **Threads from before the split**: the threads that ran in Tandem's folder show under the project they were assigned to (Shell or Ember; `core/data/inheritance.json`).
 
 ## How orchestration works
 

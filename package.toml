@@ -1,6 +1,6 @@
 # Ember's package file: what this package is and what it asks of Shell.
 # Every field is described in Shell's PACKAGES.md. `npm run export` checks this file against the
-# folder and packs the package into dist\ember-<version>.zip.
+# folder, builds it and keeps the build as builds\ember-<date>-<time>-<version>.zip.
 
 format = 1
 id = "ember"
@@ -25,7 +25,8 @@ module = "emberModule"
 # What it asks of Shell.
 
 [shell]
-contract = "0.5"
+contract = "1"        # the line between its core and Shell
+panel = "1"           # what its screens get from Shell (Shell's PANEL.md)
 panes = ["page", "left", "right", "ribbon", "status", "settings", "overlay"]
 imports = ["@shell/Icon.svelte", "@shell/WindowControls.svelte", "@shell/shell.svelte", "@shell/types"]
 libraries = ["svelte", "marked", "@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-opener"]
@@ -33,7 +34,6 @@ gets = [
   "the data folder",
   "the shared settings file",
   "something that starts claude.exe",
-  "the list of threads from before the Tandem split (Shell's data/inheritance.json)",
 ]
 events = ["threads", "usage"]
 streams = ["chat"]
@@ -41,6 +41,7 @@ settings = ["accounts", "claudePath", "skipPermissions", "extraArgs", "projectDi
 data = [
   '%APPDATA%\Tandem (threads.json, usage.json, external.json, run\)',
   "reads each account's saved conversations (<config folder>/projects)",
+  "core/data/inheritance.json: the threads from before the Tandem split, compiled in",
 ]
 
 # Programs with admin rights.
