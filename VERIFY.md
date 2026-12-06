@@ -1,8 +1,8 @@
 # Ember · To verify by a person
 
-What a person must judge by eye, ear or hand, and no test can. `ws verify` draws the page (`.ws/verify.html`): every check with its pictures, sounds and pages, OK / Issue and a note kept in the browser, and "Copy verdicts" to paste them back.
+What a person must judge by eye, ear or hand, and no test can.
 
-## Format (ws verify reads it)
+## Format
 
 - `## name` is a section of the page.
 - `- [ ] **id** · title (S001) — what to judge` is one check; `[x]` once Nez has passed it. Only Nez ticks.
@@ -30,19 +30,9 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
 
 ## Thread status as data
 
-- [ ] **status-list** · A Master's thread list — it says what each thread is doing (working, waiting, done, idle, ended, limited), when it last did something, and a usage limit's reset time, with "(stale)" once that time has passed.
-  - see: core/src/threads.rs
-  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py list
-  - note: With Shell open, run `python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py list` and `python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py status <id>`; the states match the sidebar.
 - [ ] **status-limit-tooltip** · The limit's reset — when a thread hits the usage limit, hovering its square in the sidebar says when the limit resets; after that time (within a minute) the square leaves "limit" by itself.
   - see: ui/Sidebar.svelte
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **status-output-header** · A thread's output — `tandem.py output <id>` starts with a line giving the thread's state, its newest activity and the time now; for a resumed thread, a line "this session starts here" separates the earlier sessions' text from the current one.
-  - see: core/src/chat.rs
-  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py output <id> --lines 30
-- [ ] **status-default-model** · The default model — a thread a Master starts without naming a model runs Sonnet at medium effort (shown under its message box).
-  - see: C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py
-  - note: From a Master chat, start a thread with `/ws:tandem` and no model; check its model menu in Shell.
 
 ## Usage pane
 
@@ -120,26 +110,6 @@ Every step below is also done by a test in `test/ui/` (`npm run test:ui`), in Sh
 - [ ] **reopen-list** · Bringing back the threads (S007) — after a restart, "Bring back" with no thread ticked lists them all at once, ended: with History on, or with the hidden count shown.
   - see: core/src/threads.rs, ui/ResumeDialog.svelte
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-
-## The Master's routine (S008)
-
-These commands work once the Master has merged Workstation's branch `s008-automation`; none of them starts, merges or deletes anything.
-
-- [ ] **s008-ranking** · What the chats repeat (S008) — the list reads true to how the threads have been run: waiting for threads, merging, line endings, picking the account, worktrees, fixes and results at the top, each with how often it came up and what replaces it; the proposals at the end (A to G) are ones worth deciding.
-  - see: ../Workstation/library/reference/S008_repetitive_tasks.md
-  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tools\chat_digest.py $env:TEMP\s008_digest --threads 41 42 43 44 45 46 47 48
-- [ ] **s008-usage** · Which account a new thread takes (S008) — one line per account (5-hour and weekly use, when each resets, threads working), then "New threads: …" naming the account the Master is not on, unless that one is nearly full. It should match the usage pane on the right of Shell.
-  - see: ../Workstation/tandem.py
-  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py usage --master main
-- [ ] **s008-worktrees** · A project's worktrees at a glance (S008) — every worktree of Make Alive with its branch, how many commits it is ahead, merged or not, and any uncommitted work: the merged ones can go.
-  - see: ../Workstation/wslib/worktree.py
-  - make: cd "C:\Users\Nez\Desktop\GitHub\Make Alive"; python C:\Users\Nez\Desktop\GitHub\Workstation\ws.py worktree list
-- [ ] **s008-merge-check** · The check before a merge (S008) — for a branch waiting to merge it says, in plain lines, whether it merges cleanly, and what would go wrong (conflicts, line endings, .import files, unsaved work); nothing is merged. Today F004's branch shows a conflict in PROGRESS.md and 14 changed .import files.
-  - see: ../Workstation/wslib/worktree.py
-  - make: cd "C:\Users\Nez\Desktop\GitHub\Make Alive"; python C:\Users\Nez\Desktop\GitHub\Workstation\ws.py merge-check f004-body-density
-- [ ] **s008-report** · A thread's report as text (S008) — F004's report in plain words, then the line "4 pictures in …library\gated\F004: …" naming its pictures.
-  - see: ../Workstation/tandem.py
-  - make: python C:\Users\Nez\Desktop\GitHub\Workstation\tandem.py result 48 --report
 
 ## Fixes
 
