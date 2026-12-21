@@ -11,6 +11,7 @@
     { "match": "opus-5-5",   "input": 4.0,  "output": 20.0, "write5m": 5.0,   "write1h": 8.0,  "read": 0.20 },
     { "match": "opus-5",     "input": 5.0,  "output": 25.0, "write5m": 6.25,  "write1h": 10.0, "read": 0.50 },
     { "match": "opus-4",     "input": 5.0,  "output": 25.0, "write5m": 6.25,  "write1h": 10.0, "read": 0.50 },
+    { "match": "sonnet-5-6", "input": 2.0,  "output": 10.0, "write5m": 2.5,   "write1h": 4.0,  "read": 0.10 },
     { "match": "sonnet-5-5", "input": 2.0,  "output": 10.0, "write5m": 2.5,   "write1h": 4.0,  "read": 0.10 },
     { "match": "sonnet-5",   "input": 2.0,  "output": 10.0, "write5m": 2.5,   "write1h": 4.0,  "read": 0.20 },
     { "match": "sonnet-4",   "input": 3.0,  "output": 15.0, "write5m": 3.75,  "write1h": 6.0,  "read": 0.30 },
