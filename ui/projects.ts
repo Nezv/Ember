@@ -1,7 +1,7 @@
 // Projects are separate worlds. Pure rules, no window state (tested by test/projects.test.ts with
-// Node alone): which threads a project lists, the flat list, its tabs and history, the switcher's
-// counts, and the new-thread picker. A thread's project and item come from the core.
-import type { PlanItem, Project, ThreadInfo } from "./ipc";
+// Node alone): which threads a project lists, the list's sections, its history, the switcher's
+// counts. A thread's project comes from the core.
+import type { Project, ThreadInfo } from "./ipc";
 
 export function norm(p: string): string {
   return p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -37,11 +37,62 @@ export function isEnded(t: ThreadInfo): boolean {
   return t.status === "exited" || !!t.archived;
 }
 
-/** The list as shown, with no folders: the live threads, then with History on the ended ones;
- * `hidden` counts the ended ones History would show. */
-export function flat(list: ThreadInfo[], history: boolean): { live: ThreadInfo[]; ended: ThreadInfo[]; hidden: number } {
-  const ended = list.filter(isEnded);
-  return { live: list.filter((t) => !isEnded(t)), ended: history ? ended : [], hidden: history ? 0 : ended.length };
+/** The Orchestrator and the Evaluator: they have their own place at the top. */
+export function isSeat(t: ThreadInfo): boolean {
+  return t.role === "orchestrator" || t.role === "evaluator";
+}
+
+export function isWorking(t: ThreadInfo): boolean {
+  return t.busy || t.status === "running" || t.status === "starting" || t.background > 0;
+}
+
+/** It waits for the person: a question, a blocked report, a usage limit. */
+export function needsYou(t: ThreadInfo): boolean {
+  return !t.archived && (t.status === "attention" || t.status === "blocked" || t.status === "limited" || t.status === "failed");
+}
+
+/** When something last happened in it. */
+export function lastAt(t: ThreadInfo): number {
+  return Math.max(t.activityAt || 0, t.promptAt || 0, t.report?.at || 0, t.statusAt || 0, t.startedAt || 0);
+}
+
+export interface Section {
+  name: string;
+  threads: ThreadInfo[];
+}
+
+/** The list: what needs the person and what works always on top, then the rest from the newest to
+ * the oldest; the ended ones only with History on (`hidden` counts what it would show). */
+export function sections(list: ThreadInfo[], history: boolean, now: number): { sections: Section[]; hidden: number } {
+  const rest = list.filter((t) => !isSeat(t));
+  const newest = (a: ThreadInfo, b: ThreadInfo) => lastAt(b) - lastAt(a) || b.number - a.number;
+  const open = rest.filter((t) => !isEnded(t));
+  const you = open.filter(needsYou);
+  const working = open.filter((t) => !needsYou(t) && isWorking(t));
+  const quiet = open.filter((t) => !needsYou(t) && !isWorking(t));
+  // Ended by themselves or put away: a day's name says enough about when.
+  const ended = rest.filter(isEnded).sort(newest);
+  const out: Section[] = [
+    { name: "Needs you", threads: you.sort(newest) },
+    { name: "Working", threads: working.sort((a, b) => a.promptAt - b.promptAt) },
+    { name: "Open", threads: quiet.sort(newest) },
+  ];
+  if (history) for (const t of ended) {
+    const name = dayName(lastAt(t), now);
+    const last = out[out.length - 1];
+    if (last.name === name) last.threads.push(t);
+    else out.push({ name, threads: [t] });
+  }
+  return { sections: out.filter((s) => s.threads.length), hidden: history ? 0 : ended.length };
+}
+
+/** "Ended today", "Ended yesterday", then the date. */
+export function dayName(at: number, now: number): string {
+  const day = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  if (days <= 0) return "Ended today";
+  if (days === 1) return "Ended yesterday";
+  return `Ended ${new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: days > 300 ? "numeric" : undefined })}`;
 }
 
 export interface Counts {
@@ -53,8 +104,8 @@ export interface Counts {
 function count(threads: ThreadInfo[]): Counts {
   const live = threads.filter((t) => !t.archived);
   return {
-    working: live.filter((t) => t.status === "running" || t.status === "starting").length,
-    waiting: live.filter((t) => t.status === "attention" || t.status === "blocked" || t.status === "limited").length,
+    working: live.filter((t) => !needsYou(t) && isWorking(t)).length,
+    waiting: live.filter(needsYou).length,
   };
 }
 
@@ -78,8 +129,10 @@ export interface View {
   forward: number[];
   /** Never shown with threads: it opens the newest one. */
   fresh: boolean;
-  /** The project's map is shown instead of the selected thread. */
-  map?: boolean;
+  /** The project's map or its reports are shown instead of a chat. */
+  page?: "map" | "reports" | null;
+  /** The Orchestrator or the Evaluator is shown. */
+  seat?: "orchestrator" | "evaluator" | null;
 }
 
 export function emptyView(): View {
@@ -91,7 +144,7 @@ export function emptyView(): View {
 export function switchRoot(views: Record<string, View>, from: string, shown: View, to: string): View {
   views[from] = { ...shown, tabs: [...shown.tabs], back: [...shown.back], forward: [...shown.forward] };
   const kept = views[to] ?? emptyView();
-  return { ...kept, tabs: [...kept.tabs], back: [...kept.back], forward: [...kept.forward], selected: null, map: false, fresh: false };
+  return { ...kept, tabs: [...kept.tabs], back: [...kept.back], forward: [...kept.forward], selected: null, page: null, seat: null, fresh: false };
 }
 
 /** Shows a thread in its tab, opening one after the current tab when it has none. */
@@ -106,24 +159,36 @@ export function openIn(view: View, id: number) {
   }
   view.selected = id;
   view.fresh = false;
-  view.map = false;
+  view.page = null;
+  view.seat = null;
 }
 
-/** Shows the project's map; the tabs stay as they are. */
-export function showMapIn(view: View) {
-  view.map = true;
+/** Shows the project's map or reports; what was open stays underneath. */
+export function showPageIn(view: View, page: "map" | "reports") {
+  view.page = page;
   view.fresh = false;
 }
 
-/** Shows the chat page again (a thread, or a new chat when none is selected); the map's pair. */
+/** Shows the chat again (a thread, or a new chat when none is selected). */
 export function showChatIn(view: View) {
-  view.map = false;
+  view.page = null;
 }
 
-/** Lands on a new chat: nothing selected, no map; the tabs stay kept underneath. */
-export function newChatIn(view: View) {
+/** Shows the project's Orchestrator or Evaluator. */
+export function showSeatIn(view: View, seat: "orchestrator" | "evaluator") {
+  if (view.selected !== null) view.back.push(view.selected);
   view.selected = null;
-  view.map = false;
+  view.page = null;
+  view.seat = seat;
+  view.fresh = false;
+}
+
+/** Lands on a new chat: nothing selected; what was open stays in the history. */
+export function newChatIn(view: View) {
+  if (view.selected !== null) view.back.push(view.selected);
+  view.selected = null;
+  view.page = null;
+  view.seat = null;
   view.fresh = false;
 }
 
@@ -143,7 +208,8 @@ export function goIn(view: View, dir: "back" | "forward", exists: (id: number) =
     if (view.selected !== null) to.push(view.selected);
     if (!view.tabs.includes(id)) view.tabs.push(id);
     view.selected = id;
-    view.map = false;
+    view.page = null;
+    view.seat = null;
     break;
   }
 }
@@ -180,66 +246,4 @@ export function viewsFromTabs(tabs: number[], threads: ThreadInfo[]): Record<str
     v.tabs.push(t.id);
   }
   return views;
-}
-
-// --- The new-thread picker -------------------------------------------------------------------
-
-const NAME_WORDS = 4;
-const NAME_CHARS = 40;
-
-/** The Now items first, then started, open and done ones; `query` matches id, name or area. */
-export function pickerItems(items: PlanItem[], query: string): PlanItem[] {
-  const q = query.trim().toLowerCase();
-  const rank = (i: PlanItem) => (i.now && i.status !== "x" ? 0 : i.status === "~" ? 1 : i.status === " " ? 2 : 3);
-  return items.filter((i) => !q || `${i.id} ${i.name} ${i.area}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
-}
-
-/** The picker's fixes: started, then open, then merged; found by id or name. */
-export function pickerFixes(fixes: PlanItem[], query: string): PlanItem[] {
-  const q = query.trim().toLowerCase();
-  const rank = (f: PlanItem) => (f.status === "~" ? 0 : f.status === " " ? 1 : 2);
-  return fixes.filter((f) => !q || `${f.id} ${f.name}`.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
-}
-
-/** An item or fix id typed at the start of a name (`F003 Latest fixes`, `f003 …`), and the rest. */
-export function typedId(name: string): { id: string; rest: string } | null {
-  const m = /^\s*([SF]\d{3})(?![\w])[^\p{L}\p{N}]*(.*)$/iu.exec(name);
-  return m ? { id: m[1].toUpperCase(), rest: m[2].trim() } : null;
-}
-
-/** What a new thread works under: an item of the plan (or none, with no plan), or a fix. */
-export type Kind = "item" | "fix";
-
-/** What a typed id picks: its kind, the id and the name left. A listed id, or any `F###` where the
- * folder keeps fixes (a new one). Unless `whole`, only once something follows the id. */
-export function takeTyped(name: string, whole: boolean, known: { items: string[]; fixes: string[]; canFix: boolean }): { kind: Kind; id: string; name: string } | null {
-  const t = typedId(name);
-  if (!t || (!whole && !/^\s*[SF]\d{3}[^\p{L}\p{N}]/iu.test(name))) return null;
-  if (known.items.includes(t.id)) return { kind: "item", id: t.id, name: t.rest };
-  if (known.fixes.includes(t.id) || (known.canFix && t.id.startsWith("F"))) return { kind: "fix", id: t.id, name: t.rest };
-  return null;
-}
-
-/** Why the thread can't start yet ("" when it can): the kind, then the id, then the name. */
-export function startError(at: { kind: Kind | null; id: string | null; name: string; hasPlan: boolean; canFix: boolean }): string {
-  if (at.canFix && !at.kind) return `Pick the kind first: ${at.hasPlan ? "a plan item" : "no item"} or a fix`;
-  if (at.kind === "fix" && !at.id) return "Pick a fix, or New fix";
-  if (at.hasPlan && !at.id) return "Pick the item the thread works under";
-  const left = typedId(at.name);
-  if (left) return `There is no ${left.id} here: pick from the list`;
-  return shortNameError(at.name);
-}
-
-/** A short name to start with, from an item's name. */
-export function suggestName(name: string): string {
-  const words = name.split(/[,;:(]/)[0].trim().split(/\s+/).slice(0, NAME_WORDS);
-  while (words.length > 1 && (words.join(" ").length > NAME_CHARS || /^(and|or|the|a|an|of|to|with|in|into|for|on|at|from)$/i.test(words[words.length - 1]))) words.pop();
-  return words.join(" ").slice(0, NAME_CHARS);
-}
-
-/** Why a short name won't do ("" when it will). */
-export function shortNameError(name: string): string {
-  const n = name.trim();
-  if (!n) return "A short name is needed";
-  return n.split(/\s+/).length > NAME_WORDS || n.length > NAME_CHARS ? `At most ${NAME_WORDS} words and ${NAME_CHARS} characters` : "";
 }

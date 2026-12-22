@@ -2,11 +2,13 @@
   // What can be done to a thread: from the page's ⋮ or a right-click in the list.
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, settings, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, forgetThread, openThread, shell, showError } from "./store.svelte";
+  import { isSeat } from "./projects";
+  import { accountLabel, app, forgetThread, openThread, showError } from "./store.svelte";
 
   let { thread, x, y, onClose }: { thread: ThreadInfo; x: number; y: number; onClose: () => void } = $props();
 
-  let other = $derived(settings()?.accounts.find((a) => a.id !== thread.account));
+  let other = $derived(thread.account ? settings()?.accounts.find((a) => a.id !== thread.account) : undefined);
+  let seat = $derived(isSeat(thread));
   let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
 
   // Every action takes the thread as the menu opened on it: closing the menu can change
@@ -29,8 +31,8 @@
     const busy = working;
     onClose();
     if (busy) {
-      const ok = await ask(`Thread #${t.number} is working. Archive it anyway? Its session ends; the conversation is kept.`, {
-        title: "Archive thread",
+      const ok = await ask(`#${t.number} is working. Put it away anyway? Its session ends; the conversation is kept.`, {
+        title: "Archive",
         kind: "warning",
       });
       if (!ok) return;
@@ -44,7 +46,7 @@
     onClose();
     if (t.status !== "exited") {
       const ok = await ask(`End Thread #${t.number} and remove it from the list? Its conversation stays on disk.`, {
-        title: "Close thread",
+        title: "Remove thread",
         kind: "warning",
       });
       if (!ok) return;
@@ -63,24 +65,25 @@
   onclick={(e) => e.stopPropagation()}
   onkeydown={() => {}}
 >
-  <button onclick={rename}>Rename</button>
-  {#if thread.status === "exited"}
-    <button onclick={() => act((t) => api.resume(t.id))}>Resume</button>
-  {:else}
-    {#if thread.busy || thread.status === "running"}
-      <button onclick={() => act((t) => api.interrupt(t.id))}>Stop this turn</button>
-    {/if}
+  {#if !seat}<button onclick={rename}>Rename</button>{/if}
+  {#if thread.busy || thread.status === "running"}
+    <button onclick={() => act((t) => api.interrupt(t.id))}>Stop this turn</button>
+  {/if}
+  {#if thread.status !== "exited"}
     <button onclick={() => act((t) => api.stop(t.id))}>End session</button>
   {/if}
   {#if other}
     <button onclick={() => act((t) => api.move(t.id))}>Move to {accountLabel(other.id)}</button>
   {/if}
+  <button onclick={() => ((app.sent = thread.id), onClose())}>What was sent</button>
   <button onclick={() => act((t) => navigator.clipboard.writeText(t.sessionId))}>Copy session id</button>
   <hr />
-  {#if thread.archived}
+  {#if seat && !thread.archived}
+    <button onclick={archive}>Start afresh</button>
+  {:else if thread.archived}
     <button onclick={() => act((t) => api.archive(t.id, false))}>Take out of the archive</button>
   {:else}
     <button onclick={archive}>Archive</button>
   {/if}
-  <button class="danger" onclick={closeThread}>Close</button>
+  {#if !seat || thread.archived}<button class="danger" onclick={closeThread}>Remove from the list</button>{/if}
 </div>

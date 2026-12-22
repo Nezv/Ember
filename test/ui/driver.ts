@@ -128,10 +128,12 @@ export function workflows() {
 interface Server {
   proc: ChildProcess;
   port: number;
+  /** The same app as another device gets it (Shell's remote.rs), and the key of a paired one. */
+  remote: { port: number; key: string };
 }
 
 async function serve(dir: string, port = 0): Promise<Server> {
-  const proc = spawn(HARNESS, ["--dist", DIST, "--build", BUILD, "--fake", FAKE, "--dir", dir, "--port", String(port)], { stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(HARNESS, ["--dist", DIST, "--build", BUILD, "--fake", FAKE, "--dir", dir, "--port", String(port), "--remote"], { stdio: ["ignore", "pipe", "pipe"] });
   let out = "";
   let err = "";
   proc.stderr!.on("data", (d) => (err += d));
@@ -144,7 +146,8 @@ async function serve(dir: string, port = 0): Promise<Server> {
     proc.once("exit", (code) => no(new Error(`the harness ended (${code}): ${err}`)));
     setTimeout(() => no(new Error(`the harness did not start in 20 s: ${err}`)), 20000);
   });
-  return { proc, port: JSON.parse(line).port };
+  const said = JSON.parse(line);
+  return { proc, port: said.port, remote: said.remote };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -165,6 +168,12 @@ export interface Thread {
   title: string;
   account: string;
   item: string | null;
+  role: string;
+  provider: string;
+  model: string | null;
+  effort: string | null;
+  access: string;
+  busy: boolean;
   status: string;
   archived: boolean;
   project: string;
@@ -186,6 +195,8 @@ export class App {
   private contextId = "";
   private server!: Server;
   private e: Edge;
+  /** A phone beside the desktop: the same app, its window over the remote. */
+  private far = false;
   readonly dir: string;
   private constructor(e: Edge, dir: string) {
     this.e = e;
@@ -200,6 +211,22 @@ export class App {
   static async open(e: Edge, opts: { storage?: Record<string, unknown>; size?: [number, number] } = {}): Promise<App> {
     const app = new App(e, fs.mkdtempSync(path.join(os.tmpdir(), "ember-ui-")));
     app.server = await serve(app.dir);
+    await app.page(opts);
+    return app;
+  }
+
+  /** The same app on a paired phone, beside this window. */
+  async phone(opts: { storage?: Record<string, unknown> } = {}): Promise<App> {
+    const p = new App(this.e, this.dir);
+    p.server = this.server;
+    p.far = true;
+    await p.page(opts);
+    return p;
+  }
+
+  private async page(opts: { storage?: Record<string, unknown>; size?: [number, number] }) {
+    const app = this;
+    const e = this.e;
     const { browserContextId } = await e.cdp.send("Target.createBrowserContext");
     app.contextId = browserContextId;
     const { targetId } = await e.cdp.send("Target.createTarget", { url: "about:blank", browserContextId });
@@ -212,13 +239,17 @@ export class App {
     });
     await app.send("Runtime.enable");
     await app.send("Page.enable");
-    await app.send("Emulation.setDeviceMetricsOverride", { width: opts.size?.[0] ?? WIDTH, height: opts.size?.[1] ?? HEIGHT, deviceScaleFactor: 1, mobile: false });
+    if (app.far) {
+      // The test phone's own measures (Redmi Note 12), fingers and all.
+      await app.send("Emulation.setDeviceMetricsOverride", { width: 393, height: 830, deviceScaleFactor: 2, mobile: true });
+      await app.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+      await app.send("Network.setCookie", { name: "workstation", value: app.server.remote.key, url: `http://127.0.0.1:${app.server.remote.port}/`, httpOnly: true, sameSite: "Strict" });
+    } else await app.send("Emulation.setDeviceMetricsOverride", { width: opts.size?.[0] ?? WIDTH, height: opts.size?.[1] ?? HEIGHT, deviceScaleFactor: 1, mobile: false });
     if (opts.storage) {
       const set = Object.entries(opts.storage).map(([k, v]) => `localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(JSON.stringify(v))});`).join("");
       await app.send("Page.addScriptToEvaluateOnNewDocument", { source: `if (!sessionStorage.seeded) { ${set} sessionStorage.seeded = 1; }` });
     }
     await app.load();
-    return app;
   }
 
   private send(method: string, params: object = {}) {
@@ -233,7 +264,7 @@ export class App {
   }
 
   private async load() {
-    await this.send("Page.navigate", { url: `http://127.0.0.1:${this.server.port}/` });
+    await this.send("Page.navigate", { url: `http://127.0.0.1:${this.far ? this.server.remote.port : this.server.port}/` });
     await this.until(`!!document.querySelector(".side .nav .new") && !document.querySelector(".side .nav .new").disabled`, "the window is ready");
     await this.watchToasts();
   }
@@ -255,6 +286,7 @@ export class App {
   }
 
   async close() {
+    if (this.far) return void (await this.e.cdp.send("Target.disposeBrowserContext", { browserContextId: this.contextId }).catch(() => {}));
     await this.quit().catch(() => {});
     await this.e.cdp.send("Target.disposeBrowserContext", { browserContextId: this.contextId }).catch(() => {});
     fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

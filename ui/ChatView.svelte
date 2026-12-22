@@ -1,64 +1,74 @@
 <script lang="ts">
-  // One thread's conversation, drawn from the CLI's events, and the box to write in.
-  // Built for long agentic sessions: events are drawn once per frame, only the last part of a
-  // long conversation is in the page (earlier parts on request), and a thread that is no
-  // longer shown stops streaming to the window.
+  // One chat, whatever it runs on: the conversation, what it is doing now, and the message box.
+  // Built for long work: events are drawn once per frame, runs of steps fold into a line, only the
+  // last part of a long conversation is in the page, and a chat no longer shown stops streaming.
   import { tick } from "svelte";
+  import Activity from "./Activity.svelte";
+  import AskCard from "./AskCard.svelte";
   import BurstIcon from "./BurstIcon.svelte";
-  import { Chat, toolSummary, type Item } from "./chat.svelte";
-  import ConfigBar from "./ConfigBar.svelte";
+  import { Chat, type Item } from "./chat.svelte";
+  import Composer from "./Composer.svelte";
+  import { pieces } from "./dispatch";
+  import DispatchCard from "./DispatchCard.svelte";
+  import Gallery from "./Gallery.svelte";
   import Icon from "@shell/Icon.svelte";
   import { api, attach, type ThreadInfo } from "./ipc";
-  import Gallery from "./Gallery.svelte";
   import Markdown from "./Markdown.svelte";
-  import { prepare, type Attached, type Shot } from "./pictures";
+  import type { Shot } from "./pictures";
+  import { isSeat, isWorking } from "./projects";
+  import Steps from "./Steps.svelte";
+  import { app, change, clock, openThread, setupOf, shell, showError, tokens } from "./store.svelte";
   import Thumbs from "./Thumbs.svelte";
   import Viewer from "./Viewer.svelte";
-  import { accountLabel, showError, shown, tokens } from "./store.svelte";
 
   let { thread }: { thread: ThreadInfo } = $props();
 
   /** Items in the page at first; "Show earlier" adds as many again. */
-  const PAGE = 160;
+  const PAGE = 140;
 
-  let chat = $state(new Chat());
+  let chat = $state.raw(new Chat());
+  let loaded = $state(false);
   let scroller: HTMLDivElement;
-  let input: HTMLTextAreaElement | undefined = $state();
-  let stick = true;
-  let open = $state<Record<string, boolean>>({});
+  let stick = $state(true);
   let limit = $state(PAGE);
-  /** What was typed in each thread and not sent yet. */
-  let drafts = $state<Record<number, string>>({});
-  /** The pictures pasted into each thread's box and not sent yet. */
-  let attachments = $state<Record<number, Attached[]>>({});
-  /** Pasted pictures still being made ready: nothing is sent without them. */
-  let preparing = $state(0);
+  let earlier = $state(false);
   /** The pictures open over the window, and the one shown first. */
   let viewing = $state<{ pictures: Shot[]; at: number } | null>(null);
   const look = (pictures: Shot[], at: number) => (viewing = { pictures, at });
 
-  let ended = $derived(thread.status === "exited");
-  let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
+  let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting" || thread.status === "attention");
   let hidden = $derived(Math.max(0, chat.items.length - limit));
-  let visible = $derived(hidden > 0 ? chat.items.slice(hidden) : chat.items);
+  let more = $derived(hidden > 0 || chat.from > chat.first);
   let usage = $derived(thread.usage);
   let fill = $derived(usage?.window ? Math.min(1, usage.context / usage.window) : null);
-  let attached = $derived(attachments[thread.id] ?? []);
-  let sendable = $derived(!preparing && (!!(drafts[thread.id] ?? "").trim() || attached.length > 0));
+  let wake = $derived(app.wakes.find((w) => w.thread === thread.id));
+
+  type Row = { key: string; item: Item } | { key: string; steps: Item[] };
+  /** The items, runs of plain steps put together. */
+  let rows = $derived.by(() => {
+    const out: Row[] = [];
+    for (const it of hidden > 0 ? chat.items.slice(hidden) : chat.items) {
+      const plain = it.kind === "thinking" || (it.kind === "tool" && !it.gallery && !it.card && it.name !== "AskUserQuestion" && it.name !== "ExitPlanMode");
+      if (it.kind === "tool" && (it.name === "AskUserQuestion" || it.name === "ExitPlanMode")) continue;
+      const last = out[out.length - 1];
+      if (!plain) out.push({ key: it.key, item: it });
+      else if (last && "steps" in last) last.steps.push(it);
+      else out.push({ key: `s${it.key}`, steps: [it] });
+    }
+    return out;
+  });
 
   // Only these restart the view: the thread object itself is new at every status change.
   let tid = $derived(thread.id);
   let tlaunch = $derived(thread.launch);
 
-  // A new launch (resume, move) or another thread: start over and attach again. Events wait in
-  // a queue and are drawn once per frame, however many arrive.
+  // A new launch (resume, move, another provider) or another thread: start over and attach again.
+  // Events wait in a queue and are drawn once per frame, however many arrive.
   $effect(() => {
     const id = tid;
     void tlaunch;
-    const c = new Chat();
-    chat = c;
-    shown.chat = c;
-    open = {};
+    chat = new Chat();
+    loaded = false;
     viewing = null;
     limit = PAGE;
     stick = true;
@@ -69,21 +79,19 @@
       frame = 0;
       const batch = queue;
       queue = [];
-      for (const v of batch) c.feed(v);
-      follow();
+      for (const v of batch) chat.feed(v);
+      loaded = true;
+      void follow();
     };
     attach(id, (batch) => {
       if (gone) return;
-      for (const v of batch) queue.push(v);
+      queue.push(...batch);
       if (!frame) frame = requestAnimationFrame(flush);
-    }).catch(() => {
-      // Nothing to show yet.
-    });
+    }).catch((e) => !gone && showError(e));
     return () => {
       gone = true;
       if (frame) cancelAnimationFrame(frame);
       api.detach(id).catch(() => {});
-      if (shown.chat === c) shown.chat = null;
     };
   });
 
@@ -94,67 +102,37 @@
   }
 
   function onScroll() {
-    stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40;
+    stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60;
   }
 
   async function showEarlier() {
+    if (earlier) return;
+    earlier = true;
     const before = scroller.scrollHeight;
-    limit += PAGE;
-    await tick();
-    scroller.scrollTop += scroller.scrollHeight - before;
-  }
-
-  async function send() {
-    const id = thread.id;
-    const text = (drafts[id] ?? "").trim();
-    const pictures = attachments[id] ?? [];
-    if (preparing || (!text && !pictures.length)) return;
     try {
-      await api.send(id, text, pictures.map(({ mediaType, data }) => ({ mediaType, data })));
-      drafts[id] = "";
-      attachments[id] = [];
-      stick = true;
+      if (hidden > 0) limit += PAGE;
+      else {
+        const r = await api.earlier(thread.id, chat.from, 400);
+        chat = chat.withEarlier(r.from, r.events);
+        limit += PAGE;
+      }
       await tick();
-      grow();
-      follow();
+      scroller.scrollTop += scroller.scrollHeight - before;
     } catch (e) {
       showError(e);
-    }
-  }
-
-  /** Pictures on the clipboard go to the box; words are pasted by the box itself. */
-  async function onPaste(e: ClipboardEvent) {
-    const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f) => f !== null);
-    if (!files.length) return;
-    e.preventDefault();
-    const id = thread.id;
-    preparing++;
-    try {
-      for (const f of files) {
-        const ready = await prepare(f);
-        attachments[id] = [...(attachments[id] ?? []), ready];
-      }
-    } catch (err) {
-      showError(err);
     } finally {
-      preparing--;
+      earlier = false;
     }
   }
 
-  function onKey(e: KeyboardEvent) {
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      send();
-    } else if (e.key === "Escape" && working) {
-      api.interrupt(thread.id).catch(showError);
-    }
-  }
-
-  function grow() {
-    if (!input) return;
-    input.style.height = "auto";
-    input.style.height = Math.min(input.scrollHeight, 260) + "px";
-  }
+  // The dock and the box grow and shrink under the conversation: the end stays in sight.
+  let column: HTMLDivElement;
+  $effect(() => {
+    const o = new ResizeObserver(() => void follow());
+    o.observe(column);
+    o.observe(scroller);
+    return () => o.disconnect();
+  });
 
   function seconds(ms?: number) {
     if (!ms) return "";
@@ -162,141 +140,110 @@
     return s < 60 ? `${s.toFixed(s < 10 ? 1 : 0)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
   }
 
-  function toggle(it: Item) {
-    open[it.key] = !open[it.key];
-  }
-
-  /** A tool's input, without what is already on its line. */
-  function inputText(input: any): string {
-    const s = JSON.stringify(input, null, 2);
-    return s.length > 20000 ? s.slice(0, 20000) + "\n…" : s;
-  }
+  /** The thread a notice is about ("Thread #12 …"), to open it. */
+  const about = (head: string) => {
+    const n = Number(/Thread #(\d+)/.exec(head)?.[1]);
+    return app.threads.find((t) => t.number === n);
+  };
+  const cardByKey = (key: string) => Object.values(app.cards).find((c) => c.key === key);
 </script>
 
-<section class="chat">
+<section class="chat" data-thread={thread.id} data-loaded={loaded}>
   <div class="scroll" bind:this={scroller} onscroll={onScroll}>
-    <div class="column">
-      <h1 class="title selectable">{thread.title}</h1>
-      {#if hidden > 0}
-        <button class="earlier" onclick={showEarlier}>Show earlier ({hidden} more)</button>
+    <div class="column" bind:this={column}>
+      {#if more}
+        <button class="earlier" disabled={earlier} onclick={showEarlier}>{earlier ? "…" : "Show earlier"}</button>
+      {:else if !isSeat(thread) && !shell.narrow}
+        <h1 class="title selectable">{thread.title}</h1>
       {/if}
-      {#if thread.task && !chat.items.some((i) => i.kind === "user")}
-        <div class="user"><div class="bubble selectable">{thread.task}</div></div>
+      {#if loaded && !chat.items.length}
+        <div class="bare"><BurstIcon size={44} /></div>
       {/if}
-      {#if !chat.items.length && !thread.task}
-        <div class="bare"><BurstIcon size={48} /></div>
-      {/if}
-      {#each visible as it (it.key)}
-        {#if it.kind === "user"}
+      {#each rows as r, i (r.key)}
+        {#if "steps" in r}
+          <Steps items={r.steps} going={working && i === rows.length - 1} {look} />
+        {:else if r.item.kind === "user"}
           <div class="user">
-            {#if it.pictures.length}<Thumbs pictures={it.pictures} open={look} />{/if}
-            {#if it.text}<div class="bubble selectable">{it.text}</div>{/if}
+            {#if r.item.pictures.length}<Thumbs pictures={r.item.pictures} open={look} />{/if}
+            {#if r.item.text}<div class="bubble selectable">{r.item.text}</div>{/if}
           </div>
-        {:else if it.kind === "text"}
-          <div class="claude" class:live={it.live}><Markdown text={it.text} /></div>
-        {:else if it.kind === "thinking"}
-          <button class="fold" onclick={() => toggle(it)}>
-            <span class="what muted">Thinking</span>
-            <span class="chev" class:down={open[it.key]}><Icon name="chevron" size={14} /></span>
-          </button>
-          {#if open[it.key]}
-            <div class="thinking selectable">{it.text}</div>
-          {/if}
-        {:else if it.kind === "tool" && it.gallery}
-          <Gallery gallery={it.gallery} open={look} />
-        {:else if it.kind === "tool"}
-          <div class="tool-call" class:err={it.error}>
-            <button class="fold" onclick={() => toggle(it)}>
-              <span class="mark" class:pending={it.result === undefined}></span>
-              <span class="what"><b>{it.name}</b> <span class="arg">{toolSummary(it.name, it.input)}</span></span>
-              {#if it.steps.length}<span class="steps">{it.steps.length} step{it.steps.length === 1 ? "" : "s"}</span>{/if}
-              <span class="chev" class:down={open[it.key]}><Icon name="chevron" size={14} /></span>
-            </button>
-            {#if it.steps.length && (it.result === undefined || open[it.key])}
-              <div class="sub">
-                {#each open[it.key] ? it.steps : it.steps.slice(-3) as s, i (i)}
-                  <div class="step"><b>{s.name}</b> <span class="arg">{s.summary}</span></div>
-                {/each}
-              </div>
-            {/if}
-            {#if it.pictures?.length}
-              <div class="read"><Thumbs pictures={it.pictures} open={look} /></div>
-            {/if}
-            {#if open[it.key]}
-              <div class="detail selectable">
-                <pre>{inputText(it.input)}</pre>
-                {#if it.result !== undefined}
-                  <pre class="out">{it.result || "(no output)"}</pre>
-                {/if}
-              </div>
-            {/if}
+        {:else if r.item.kind === "text"}
+          <div class="said" class:live={r.item.live}>
+            {#each pieces(thread.id, r.item.text) as p, k (k)}
+              {#if "text" in p}<Markdown text={p.text} folder={thread.cwd} />
+              {:else}
+                {@const c = cardByKey(p.key)}
+                {#if c}<DispatchCard card={c} />{/if}
+              {/if}
+            {/each}
           </div>
-        {:else if it.kind === "turn"}
-          {#if it.error}
-            <div class="note err selectable">{it.text}</div>
-          {:else}
-            <div class="turn">{seconds(it.ms)}</div>
-          {/if}
-        {:else if it.kind === "note"}
-          <div class="note selectable">{it.text}</div>
+        {:else if r.item.kind === "tool" && r.item.gallery}
+          <Gallery gallery={r.item.gallery} open={look} />
+        {:else if r.item.kind === "tool" && r.item.card}
+          {@const c = app.cards[r.item.card]}
+          {#if c}<DispatchCard card={c} />{:else}<div class="note">Card {r.item.card} is no longer kept.</div>{/if}
+        {:else if r.item.kind === "ask"}
+          {@const ask = r.item}
+          <AskCard {ask} answer={(said) => api.answer(thread.id, ask.ask, said).catch(showError)} />
+        {:else if r.item.kind === "notice"}
+          {@const n = r.item}
+          {@const t = about(n.head)}
+          <details class="notice">
+            <summary><span class="dot {t?.status ?? ''}"></span>{n.head}</summary>
+            {#if n.body}<div class="told"><Markdown text={n.body} folder={thread.cwd} /></div>{/if}
+            {#if t}<button class="btn" onclick={() => openThread(t.id)}>Open #{t.number}</button>{/if}
+          </details>
+        {:else if r.item.kind === "turn"}
+          {#if r.item.error}<div class="note err selectable">{r.item.text}</div>
+          {:else if r.item.ms}<div class="turn">{seconds(r.item.ms)}</div>{/if}
+        {:else if r.item.kind === "note"}
+          <div class={r.item.mark ? "divider" : "note selectable"}>{r.item.text}</div>
         {/if}
       {/each}
-      {#if working && !ended}
-        <div class="working"><span class="dot running"></span>{thread.status === "starting" ? "Starting…" : "Working…"}</div>
-      {/if}
     </div>
+    {#if !stick}
+      <button class="down" title="To the end" onclick={() => ((stick = true), void follow())}><Icon name="chevron" size={18} /></button>
+    {/if}
   </div>
 
   <div class="composer">
-    {#if ended}
-      <div class="ended">
-        <span>{thread.archived ? "Archived." : "This session has ended."} Resuming starts it again{thread.archived ? " and takes it out of the archive" : ""}.</span>
-        <button class="btn primary" onclick={() => api.resume(thread.id).catch(showError)}>Resume</button>
-      </div>
-      <div class="under"><ConfigBar {thread} /></div>
-    {:else}
-      <div class="box">
-        {#if attached.length}
-          <div class="attached">
-            {#each attached as a, i (a)}
-              <span>
-                <img src={a.url} alt="Pasted, to send" />
-                <button class="remove" title="Take this picture out" onclick={() => (attachments[thread.id] = attached.filter((_, k) => k !== i))}>✕</button>
-              </span>
-            {/each}
-          </div>
-        {/if}
-        <textarea
-          bind:this={input}
-          bind:value={drafts[thread.id]}
-          rows="1"
-          placeholder={working ? "Write while it works: sent after this step" : `Message Thread #${thread.number} on ${accountLabel(thread.account)}`}
-          onkeydown={onKey}
-          onpaste={onPaste}
-          oninput={grow}
-        ></textarea>
-        <div class="row">
-          <ConfigBar {thread} />
-          <span class="grow"></span>
-          {#if usage && usage.context > 0}
-            <span
-              class="ctx"
-              class:warn={fill !== null && fill > 0.8}
-              title="Context: {usage.context.toLocaleString()} tokens{usage.window ? ` of ${usage.window.toLocaleString()}` : ''}. Claude Code compacts it on its own when it is nearly full.{usage.cost ? ` This session so far: $${usage.cost.toFixed(2)}.` : ''}"
-            >
-              {#if fill !== null}<span class="meter"><span style:width="{fill * 100}%"></span></span>{/if}
-              {tokens(usage.context)}{#if usage.window}{" / "}{tokens(usage.window)}{/if}
-            </span>
-          {/if}
-          {#if working}
-            <button class="round stop" title="Stop this turn (Esc)" onclick={() => api.interrupt(thread.id).catch(showError)}>
-              <Icon name="stop" size={14} />
-            </button>
-          {/if}
-          <button class="round" title="Send (Enter)" disabled={!sendable} onclick={send}><Icon name="send" size={16} /></button>
-        </div>
+    {#if wake}
+      <div class="wake">
+        <span>Goes on by itself at <b>{clock(wake.at)}</b>: {wake.why}.</span>
+        <button class="btn" onclick={() => api.cancelWake(thread.id).catch(showError)}>Don't</button>
       </div>
     {/if}
+    <Activity {chat} {thread} {working} />
+    <Composer
+      id="t{thread.id}"
+      placeholder={working ? "Write while it works" : thread.status === "exited" ? "A message starts it again" : "Message"}
+      setup={setupOf(thread)}
+      change={(s) => void change(thread, s)}
+      send={async (text, images) => {
+        await api.send(thread.id, text, images);
+        stick = true;
+        void follow();
+      }}
+      stop={() => api.interrupt(thread.id).catch(showError)}
+      {working}
+      open
+      commands={chat.commands}
+      focus
+    >
+      {#snippet extra()}
+        {#if usage && usage.context > 0 && !(shell.narrow && working)}
+          <button
+            class="ctx"
+            class:warn={fill !== null && fill > 0.8}
+            title="Context: {usage.context.toLocaleString()} tokens{usage.window ? ` of ${usage.window.toLocaleString()}` : ''}. It is compacted by itself when nearly full.{usage.cost ? ` So far $${usage.cost.toFixed(2)} at the API's prices.` : ''} Click: what was sent"
+            onclick={() => (app.sent = thread.id)}
+          >
+            {#if fill !== null}<span class="meter"><span style:width="{fill * 100}%"></span></span>{/if}
+            {tokens(usage.context)}
+          </button>
+        {/if}
+      {/snippet}
+    </Composer>
   </div>
 </section>
 
@@ -317,70 +264,55 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+    position: relative;
   }
   .column {
     max-width: 760px;
     margin: 0 auto;
-    padding: 12px 28px 12px;
+    padding: 12px 28px 16px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
+  }
+  .down {
+    position: sticky;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    border: 1px solid var(--line);
+    background: var(--paper);
+    box-shadow: var(--shadow);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
   }
   .user {
     display: flex;
     flex-direction: column;
     align-items: flex-end;
     gap: 4px;
-    margin: 6px 0;
-  }
-  .read {
-    margin: 2px 0 8px 21px;
-  }
-  .attached {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px 12px 0;
-  }
-  .attached span {
-    position: relative;
-  }
-  .attached img {
-    display: block;
-    height: 64px;
-    max-width: 140px;
-    object-fit: contain;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--panel);
-  }
-  .remove {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 50%;
-    background: var(--paper);
-    color: var(--ink-2);
-    font-size: 10px;
-    cursor: pointer;
+    margin: 8px 0 4px;
   }
   .bubble {
     max-width: 85%;
     background: var(--sunken);
-    border-radius: 14px;
+    border-radius: 16px;
     padding: 8px 14px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.55;
   }
-  .claude {
-    padding: 0 2px;
+  .said {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
   }
-  .claude.live :global(.md > :last-child)::after {
+  .said.live :global(.md:last-child > :last-child)::after {
     content: "";
     display: inline-block;
     width: 7px;
@@ -390,104 +322,12 @@
     background: var(--accent);
     animation: pulse 1s ease-in-out infinite;
   }
-  .fold {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    background: none;
-    border: none;
-    padding: 4px 6px;
-    border-radius: 6px;
-    cursor: pointer;
-    text-align: left;
-    color: var(--ink-2);
-    font-size: 12.5px;
-  }
-  .fold:hover {
-    background: var(--panel);
-  }
-  .what {
-    flex: 1;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .what b {
-    font-weight: 600;
-    color: var(--ink);
-  }
-  .arg {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--muted);
-  }
-  .muted {
-    color: var(--muted);
-  }
-  .chev {
-    color: var(--muted);
-    display: inline-flex;
-    transform: rotate(-90deg);
-    transition: transform 0.1s;
-  }
-  .chev.down {
-    transform: none;
-  }
-  .mark {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--good);
-    flex: none;
-  }
-  .mark.pending {
-    background: var(--accent);
-    animation: pulse 1s ease-in-out infinite;
-  }
-  .err .mark {
-    background: var(--critical);
-  }
-  .tool-call {
-    margin: -4px 0;
-  }
-  .detail {
-    margin: 4px 0 6px 21px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  pre {
-    margin: 0;
-    font-family: var(--mono);
-    font-size: 12px;
-    line-height: 1.45;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    padding: 8px 10px;
-    max-height: 320px;
-    overflow: auto;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  pre.out {
-    color: var(--ink-2);
-  }
-  .thinking {
-    margin: 0 0 4px 6px;
-    padding-left: 12px;
-    border-left: 2px solid var(--line);
-    color: var(--muted);
-    white-space: pre-wrap;
-    font-size: 12.5px;
-  }
   .turn {
     align-self: flex-end;
     font-size: 11px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+    margin-top: -6px;
   }
   .note {
     align-self: center;
@@ -495,76 +335,76 @@
     color: var(--muted);
     background: var(--panel);
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 10px;
     padding: 5px 12px;
     max-width: 100%;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .note.err {
     color: var(--critical);
     align-self: stretch;
   }
-  .working {
+  .divider {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
+    font-size: 12px;
     color: var(--muted);
-    font-size: 12.5px;
-    padding: 4px 2px;
+    margin: 8px 0;
   }
-
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    border-top: 1px solid var(--line);
+  }
+  .notice {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--panel);
+    padding: 8px 12px;
+    font-size: 12.5px;
+  }
+  .notice summary {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    cursor: pointer;
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+  .notice .btn {
+    margin-top: 8px;
+    padding: 3px 10px;
+  }
+  .told {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
   .composer {
     padding: 8px 28px 16px;
   }
-  .box,
-  .ended {
+  .wake {
     max-width: 760px;
-    margin: 0 auto;
-    background: var(--paper);
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.05);
-  }
-  .box:focus-within {
-    border-color: var(--rule);
-  }
-  textarea {
-    display: block;
-    width: 100%;
-    resize: none;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--ink);
-    font: inherit;
-    font-size: 14px;
-    line-height: 1.5;
-    padding: 12px 14px 4px;
-    max-height: 260px;
-  }
-  textarea::placeholder {
-    color: var(--muted);
-  }
-  .row {
+    margin: 0 auto 8px;
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 2px 8px 8px 6px;
-  }
-  .grow {
-    flex: 1;
-  }
-  .under {
-    max-width: 760px;
-    margin: 4px auto 0;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 6px 8px 6px 14px;
   }
   .title {
     font-family: var(--display);
     font-weight: 700;
-    font-size: 26px;
+    font-size: 24px;
     text-align: center;
-    margin: 18px 0 14px;
-    color: var(--ink);
+    margin: 18px 0 12px;
     overflow-wrap: anywhere;
   }
   .bare {
@@ -573,90 +413,38 @@
     padding: 48px 0 8px;
     opacity: 0.85;
   }
-  .round {
-    width: 30px;
-    height: 30px;
-    border-radius: 8px;
-    border: none;
-    display: grid;
-    place-items: center;
-    background: var(--accent);
-    color: var(--on-accent);
-    cursor: pointer;
-  }
-  .round:hover {
-    background: var(--accent-ink);
-  }
-  .round:disabled {
-    background: var(--sunken);
-    color: var(--muted);
-    cursor: default;
-  }
-  .round.stop {
-    background: var(--sunken);
-    color: var(--ink);
-  }
-  .round.stop:hover {
-    background: var(--line);
-  }
-  .ended {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 10px 10px 10px 16px;
-    color: var(--muted);
-  }
   .earlier {
     align-self: center;
     border: 1px solid var(--line);
     background: var(--paper);
     color: var(--ink-2);
-    border-radius: 8px;
-    padding: 4px 12px;
+    border-radius: 10px;
+    padding: 5px 14px;
     cursor: pointer;
     font-size: 12.5px;
-  }
-  .earlier:hover {
-    background: var(--panel);
-  }
-  .steps {
-    font-size: 11.5px;
-    color: var(--muted);
-    flex: none;
-  }
-  .sub {
-    margin: 0 0 4px 24px;
-    padding-left: 10px;
-    border-left: 2px solid var(--line);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 12px;
-    color: var(--ink-2);
-  }
-  .step {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .step b {
-    font-weight: 600;
   }
   .ctx {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    border: none;
+    background: none;
+    border-radius: 8px;
+    padding: 4px 6px;
     font-size: 11.5px;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
+    cursor: pointer;
     flex: none;
-    margin-right: 4px;
+  }
+  .ctx:hover {
+    background: var(--panel);
   }
   .ctx.warn {
-    color: var(--warning);
+    color: var(--ink);
   }
   .meter {
-    width: 44px;
+    width: 34px;
     height: 4px;
     border-radius: 2px;
     background: var(--sunken);
@@ -668,7 +456,28 @@
     background: var(--muted);
   }
   .ctx.warn .meter span {
-    background: var(--warning);
+    background: var(--ink);
+  }
+  @media (max-width: 760px) {
+    .column {
+      padding: 10px 16px 14px;
+    }
+    .composer {
+      padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
+    }
+    .bubble {
+      max-width: 90%;
+      font-size: 15px;
+    }
+    .said {
+      font-size: 15px;
+    }
+    .title {
+      font-size: 20px;
+      margin: 8px 0;
+    }
+    .meter {
+      display: none;
+    }
   }
 </style>
-

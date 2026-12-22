@@ -1,63 +1,34 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
+  // The left pane (D21): the project on top, the tools under it, then the project's Orchestrator and
+  // Evaluator and its threads: what needs you and what works first, the rest from the newest to
+  // the oldest, the ended ones with History on.
   import Icon from "@shell/Icon.svelte";
-  import { api, settings, type ThreadInfo } from "./ipc";
+  import { flipTheme } from "@shell/shell.svelte";
+  import * as cat from "./catalog";
+  import FolderPicker from "./FolderPicker.svelte";
+  import type { SeatRole, ThreadInfo } from "./ipc";
   import * as rules from "./projects";
-  import { accountLabel, app, baseName, fixSelection, keep, listed, newThread, openThread, projectName, projects, root, showChat, showError, showMap } from "./store.svelte";
-  import { shell, flipTheme } from "@shell/shell.svelte";
+  import { addProject, app, clock, elapsed, keep, listed, modelLabel, newThread, openSeat, openThread, placeLabel, projectName, projects, root, seatOf, shell, showPage, STATUS_TEXT, switchProject } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
-  $effect(() => {
-    let live = true;
-    const check = () => api.station<{ok:boolean}>("/health",{}).then(() => {if(live) app.connected=true;}).catch(() => {if(live) app.connected=false;});
-    check();
-    const timer=setInterval(check,15000);
-    return () => {live=false; clearInterval(timer);};
-  });
-
-  let accounts = $derived(settings()?.accounts ?? []);
-  const seats = ["Orchestration", "Evaluator"] as const;
-  let leads = $derived(seats.flatMap(title => {
-    const lead = app.threads.find(t => !t.archived && t.title === title && rules.norm(t.project) === rules.norm(root()));
-    return lead ? [lead] : [];
-  }));
-  let shown = $derived(rules.flat(listed().filter(t => !leads.includes(t)), app.history));
-
-  async function visit(t: ThreadInfo) {
-    if (rules.norm(t.project) !== rules.norm(root())) await switchProject(t.project);
-    openThread(t.id);
-  }
-  let project = $derived(settings()?.projectDir ?? null);
-  let name = $derived(project ? projectName(project) : null);
-
+  let shown = $derived(rules.sections(listed(), app.history, app.now));
+  let other = $derived(rules.elsewhere(app.threads, root()));
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
   let pop = $state<{ kind: "filter" | "project"; x: number; y: number } | null>(null);
+  let picking = $state(false);
+  const SEATS: [SeatRole, string][] = [["orchestrator", "Orchestrator"], ["evaluator", "Evaluator"]];
 
-  /** The word under a thread's square. */
-  const SHORT: Record<string, string> = {
-    starting: "starting",
-    running: "working",
-    idle: "ready",
-    attention: "needs you",
-    done: "done",
-    blocked: "blocked",
-    failed: "failed",
-    limited: "limit",
-    exited: "ended",
-  };
-
-  /** When a limited thread's limit resets. */
-  function limitText(t: ThreadInfo): string | undefined {
-    if (t.status !== "limited" || !t.limit) return undefined;
-    const at = t.limit.resetsAt ?? t.limit.seenAt + 5 * 3600 * 1000;
-    const time = new Date(at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
-    return `Usage limit: resets ${time}${t.limit.resetsAt ? "" : " (about)"}`;
-  }
+  /** What the filter offers: each Claude account, then the other providers. */
+  let filters = $derived([
+    { id: "all", label: "Everything" },
+    ...(cat.provider(app.catalog, "claude")?.accounts ?? []).map((a) => ({ id: a.id, label: a.label })),
+    ...app.catalog.providers.filter((p) => p.id !== "claude" && p.found).map((p) => ({ id: p.id, label: p.label })),
+  ]);
 
   function popAt(kind: "filter" | "project", e: MouseEvent) {
     e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    pop = pop?.kind === kind ? null : { kind, x: r.left, y: r.bottom + 4 };
+    pop = pop?.kind === kind ? null : { kind, x: Math.max(6, r.left), y: r.bottom + 4 };
   }
 
   function setFilter(id: string) {
@@ -71,109 +42,109 @@
     keep("history", app.history);
   }
 
-  async function switchProject(dir: string) {
-    pop = null;
-    app.seat = "Orchestration";
-    if (project && rules.norm(dir) === rules.norm(project)) return;
-    try {
-      // The view moves first, so the list the core sends back lands in the new project.
-      const s = settings();
-      if (s) s.projectDir = dir;
-      fixSelection();
-      await api.setProject(dir);
-    } catch (e) {
-      showError(e);
+  /** The line under a thread's name: what it does, asks or waits for. */
+  function line(t: ThreadInfo): string {
+    if (t.status === "limited") {
+      const wake = app.wakes.find((w) => w.thread === t.id);
+      return wake ? `Usage limit · goes on at ${clock(wake.at)}` : `Usage limit${t.limit?.resetsAt ? ` until ${clock(t.limit.resetsAt)}` : ""}`;
     }
+    if (t.doing) return t.doing;
+    if (rules.isWorking(t)) return t.background ? `${t.background} in the background` : STATUS_TEXT[t.status];
+    if (t.status === "blocked" || t.status === "failed") return t.report?.summary.split("\n")[0] || STATUS_TEXT[t.status];
+    return "";
   }
 
-  async function addProject() {
-    pop = null;
-    const dir = await open({ directory: true, defaultPath: project ?? undefined, title: "Open a project folder" });
-    const s = settings();
-    if (typeof dir !== "string" || !s) return;
-    if (!(s.projects ?? []).some((p) => rules.norm(p.path) === rules.norm(dir))) {
-      s.projects = [...(s.projects ?? []), { name: baseName(dir), path: dir }];
-      await api.saveSettings($state.snapshot(s)).catch(showError);
-    }
-    await switchProject(dir);
+  let press: ReturnType<typeof setTimeout> | undefined;
+  /** Held on a phone, right-clicked on the desktop: what can be done to the thread. */
+  function hold(e: PointerEvent, t: ThreadInfo) {
+    if (e.pointerType !== "touch") return;
+    const { clientX: x, clientY: y } = e;
+    clearTimeout(press);
+    press = setTimeout(() => {
+      navigator.vibrate?.(12);
+      menu = { x, y, t };
+    }, 480);
   }
+  const release = () => clearTimeout(press);
 </script>
+
+<svelte:window onclick={() => (pop = null)} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
 
 {#snippet marks(c: rules.Counts)}
   {#if c.working}<span class="busy" title="{c.working} working"><span class="sq running"></span>{c.working}</span>{/if}
   {#if c.waiting}<span class="wait" title="{c.waiting} waiting for you">{c.waiting}</span>{/if}
 {/snippet}
 
-<svelte:window onclick={() => (pop = null)} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
-
-{#snippet row(t: ThreadInfo)}
-  <div
+{#snippet row(t: ThreadInfo, name: string, active: boolean, go: () => void)}
+  {@const under = line(t)}
+  <button
     class="row"
-    class:active={!app.seat && !app.view.map && app.view.selected === t.id}
+    class:active
     class:ended={rules.isEnded(t)}
     data-id={t.id}
-    role="button"
-    tabindex="0"
-    aria-pressed={app.view.selected === t.id}
-    title="Thread #{t.number} · {t.title}"
-    onclick={() => visit(t)}
-    onkeydown={(e) => e.key === "Enter" && visit(t)}
+    aria-pressed={active}
+    title="#{t.number} {t.title} · {modelLabel(t.model)}"
+    onclick={() => (menu ? null : go())}
+    onpointerdown={(e) => hold(e, t)}
+    onpointerup={release}
+    onpointermove={(e) => Math.abs(e.movementX) + Math.abs(e.movementY) > 6 && release()}
+    onpointercancel={release}
     oncontextmenu={(e) => {
       e.preventDefault();
+      release();
       menu = { x: e.clientX, y: e.clientY, t };
     }}
   >
-    <span class="state" title={limitText(t)}><span class="sq {t.status}"></span><span class="word">{t.archived ? "archived" : SHORT[t.status]}</span></span>
-    <span class="name">{leads.includes(t) && t.title === "Orchestration" ? "Orchestrator" : t.title}</span>
-    <span class="acc" class:first={t.account === accounts[0]?.id}>{accountLabel(t.account)}</span>
-  </div>
+    <span class="sq {t.status}"></span>
+    <span class="text">
+      <span class="name">{name}</span>
+      {#if under}<span class="under">{under}</span>{/if}
+    </span>
+    <span class="meta">
+      {#if t.tasks && rules.isWorking(t)}<span class="tag">{t.tasks[0]}/{t.tasks[1]}</span>{:else}<span class="tag">{placeLabel(t)}</span>{/if}
+      <span class="when">{elapsed(rules.isWorking(t) ? t.promptAt || t.statusAt : rules.lastAt(t))}</span>
+    </span>
+  </button>
 {/snippet}
 
 <aside class="side">
   <div class="top" data-tauri-drag-region>
-    <button class="project-name" title={project ?? "Choose a project"} onclick={(e) => popAt("project", e)}>
-      <span>{name ?? "Choose a project"}</span>
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <button class="project-name" title={root()} onclick={(e) => popAt("project", e)}>
+      <Icon name="menu" size={15} />
+      <span>{projectName(root())}</span>
+      <span class="spare">{@render marks(other)}</span>
     </button>
     <button class="tool" title="Settings" onclick={() => (shell.showSettings = true)}><Icon name="gear" size={17} /></button>
   </div>
 
   <div class="nav">
-    <button class="tool threads" class:on={!app.view.map} aria-pressed={!app.view.map} title="Threads: the chat page" onclick={() => showChat()}>
-      <Icon name="threads" size={18} />
+    <button class="tool new" title="New chat" onclick={newThread} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
+    <button class="tool map" class:on={app.view.page === "map"} title="Map: the project's plan" onclick={() => showPage("map")}><Icon name="map" size={18} /></button>
+    <button class="tool reports" class:on={app.view.page === "reports"} title="Reports" onclick={() => showPage("reports")}>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6" /></svg>
     </button>
-    <button class="tool new" title="New thread" onclick={() => newThread()} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
-    <button class="tool map" class:on={app.view.map} aria-pressed={app.view.map} title="Map: the project map" onclick={() => showMap()}>
-      <!-- Inline, as the old Map tab drew it: the "map" icon only exists in newer Shell builds;
-           in an older one Icon falls back to a square. -->
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" /></svg>
-    </button>
-    <button class="tool filter" class:on={app.filter !== "all"} title="Show the threads of: {app.filter === 'all' ? 'every account' : accountLabel(app.filter)}" onclick={(e) => popAt("filter", e)}>
-      <Icon name="filter" size={18} />
-    </button>
-    <button class="tool history" class:on={app.history} aria-pressed={app.history} title={app.history ? "Hide the ended threads" : "History: show the ended threads"} onclick={flipHistory}>
-      <Icon name="history" size={18} />
-    </button>
+    <button class="tool filter" class:on={app.filter !== "all"} title="Show: {filters.find((f) => f.id === app.filter)?.label ?? 'everything'}" onclick={(e) => popAt("filter", e)}><Icon name="filter" size={18} /></button>
+    <button class="tool history" class:on={app.history} aria-pressed={app.history} title={app.history ? "Hide the ended threads" : "History: show the ended threads"} onclick={flipHistory}><Icon name="history" size={18} /></button>
     <button class="tool theme" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={17} /></button>
   </div>
 
-  <div class="leads">
-    <button class="lead" class:selected={!!app.seat} onclick={() => app.seat="Orchestration"}>
-      <span class="lamp" class:online={app.connected}></span>Orchestrator
-    </button>
-    <div class="rule">Threads</div>
-  </div>
   <div class="list">
-    {#each shown.live as t (t.id)}{@render row(t)}{/each}
-    {#if !shown.live.length && !shown.ended.length}
-      <p class="empty">
-        No threads here yet.
-        {#if shown.hidden}<br />{shown.hidden} ended: History shows {shown.hidden === 1 ? "it" : "them"}.{/if}
-      </p>
-    {/if}
-    {#if shown.ended.length}
-      <div class="rule">Ended</div>
-      {#each shown.ended as t (t.id)}{@render row(t)}{/each}
+    <div class="seats">
+      {#each SEATS as [role, name] (role)}
+        {@const t = seatOf(role)}
+        {@const active = !app.view.page && app.view.seat === role}
+        {#if t}{@render row(t, name, active, () => openSeat(role))}
+        {:else}
+          <button class="row" class:active data-seat={role} aria-pressed={active} onclick={() => openSeat(role)}><span class="sq exited"></span><span class="text"><span class="name">{name}</span></span></button>
+        {/if}
+      {/each}
+    </div>
+    {#each shown.sections as s (s.name)}
+      <div class="rule" data-section={s.name}>{s.name}{#if s.threads.length > 1}<small>{s.threads.length}</small>{/if}</div>
+      {#each s.threads as t (t.id)}{@render row(t, t.title, !app.view.page && app.view.selected === t.id, () => openThread(t.id))}{/each}
+    {/each}
+    {#if !shown.sections.length}
+      <p class="empty">Nothing open here.{#if shown.hidden}<br />{shown.hidden} ended: History shows {shown.hidden === 1 ? "it" : "them"}.{/if}</p>
     {/if}
   </div>
 </aside>
@@ -185,19 +156,15 @@
 {#if pop?.kind === "filter"}
   <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
     <div class="label">Show the threads of</div>
-    {#each [{ id: "all", label: "Every account" }, ...accounts] as a (a.id)}
-      <button onclick={() => setFilter(a.id)}>
-        <span class="check">{#if app.filter === a.id}<Icon name="check" size={14} />{/if}</span>
-        {a.label}
-      </button>
+    {#each filters as f (f.id)}
+      <button onclick={() => setFilter(f.id)}><span class="check">{#if app.filter === f.id}<Icon name="check" size={14} />{/if}</span>{f.label}</button>
     {/each}
   </div>
 {:else if pop?.kind === "project"}
-  <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
-    <div class="label">Projects</div>
+  <div class="menu projects-menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
     <div class="projects">
       {#each projects() as p (p.path)}
-        <button title={p.path} onclick={() => switchProject(p.path)}>
+        <button title={p.path} onclick={() => ((pop = null), void switchProject(p.path))}>
           <span class="check">{#if rules.norm(p.path) === rules.norm(root())}<Icon name="check" size={14} />{/if}</span>
           <span class="grow">{p.name}</span>
           {@render marks(rules.counts(app.threads, p.path))}
@@ -205,12 +172,16 @@
       {/each}
     </div>
     <hr />
-    <button onclick={addProject}><span class="check"></span>Open another folder…</button>
+    <button onclick={() => ((pop = null), (picking = true))}><span class="check"></span>Open another folder…</button>
   </div>
 {/if}
 
+{#if picking}
+  <FolderPicker start={root()} pick={(dir) => ((picking = false), void addProject(dir))} close={() => (picking = false)} />
+{/if}
+
 <style>
-  .side {
+  aside {
     width: var(--left);
     flex: none;
     font-size: 12.5px;
@@ -222,128 +193,125 @@
   }
   .top {
     height: var(--header);
-    display: grid;
-    grid-template-columns: 28px 1fr 28px;
+    display: flex;
     align-items: center;
     padding: 0 6px;
+    gap: 2px;
     flex: none;
     border-bottom: 1px solid var(--line);
   }
-  .top .tool {
+  .tool {
     color: var(--muted);
   }
   .project-name {
-    grid-column: 2;
-    display: flex;
+    flex: 1;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: center;
     gap: 6px;
     border: none;
     background: none;
-    color: var(--ink);
-    font: inherit;
     font-family: var(--display);
     font-size: 14px;
-    text-align: center;
-    padding: 4px 8px;
-    border-radius: 6px;
-    cursor: default;
+    padding: 5px 8px;
+    border-radius: 8px;
+    cursor: pointer;
     min-width: 0;
   }
-  .project-name svg { flex: none; }
-  .project-name span {
-    display: block;
+  .project-name > span:first-of-type {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .project-name :global(svg) {
+    color: var(--muted);
+  }
   .project-name:hover {
     background: var(--sunken);
+  }
+  .spare {
+    display: inline-flex;
+    justify-content: flex-end;
+    gap: 6px;
+    font-family: "Segoe UI", system-ui, sans-serif;
   }
   .nav {
     display: flex;
     justify-content: center;
     gap: 6px;
-    padding: 6px 0 10px;
+    padding: 6px 0 8px;
     flex: none;
   }
-  .tool {
-    color: var(--muted);
-  }
-  .leads { flex: none; padding: 0 8px; }
-  .lead { display:flex; width:100%; align-items:center; gap:16px; color:var(--ink-2); font:600 13px var(--sans,system-ui); padding:10px 12px; border-radius:7px; }
-  .lead:hover,.lead.selected { background:var(--sunken); color:var(--ink); }
-  .lamp { width:14px; height:14px; border-radius:5px; background:var(--muted); }
-  .lamp.online { background:#25b761; }
   .list {
     flex: 1;
     overflow-y: auto;
+    overscroll-behavior: contain;
     min-height: 0;
-    padding: 0 8px 8px;
+    padding: 0 8px 12px;
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 3px 8px 3px 6px;
-    border-radius: 6px;
-    cursor: default;
-    outline: none;
+    gap: 10px;
+    width: 100%;
+    border: none;
+    background: none;
+    text-align: left;
+    padding: 5px 8px;
+    border-radius: 8px;
+    cursor: pointer;
     color: var(--ink-2);
+    -webkit-touch-callout: none;
   }
-  .row:hover {
-    background: var(--sunken);
-    color: var(--ink);
-  }
+  .row:hover,
   .row.active {
     background: var(--sunken);
     color: var(--ink);
   }
-  .row:focus-visible {
-    box-shadow: inset 0 0 0 1px var(--accent);
+  .seats .name {
+    font-weight: 600;
+    color: var(--ink);
   }
-  .state {
-    width: 40px;
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 2px;
-  }
-  .word {
-    font-family: "Segoe UI", system-ui, sans-serif;
-    font-size: 9.5px;
-    line-height: 1;
-    color: var(--muted);
-    white-space: nowrap;
-  }
-  .name {
+  .text {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .name,
+  .under {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .acc {
+  .under {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .meta {
     flex: none;
-    border-radius: 4px;
-    padding: 0 5px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 1px;
+    font-family: "Segoe UI", system-ui, sans-serif;
     font-size: 10.5px;
-    background: var(--line);
+    line-height: 1.25;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .tag {
     color: var(--ink-2);
   }
-  .acc.first {
-    background: var(--accent-tint);
-    color: var(--accent-ink);
-  }
-  .row.ended .name {
+  .ended .name,
+  .ended .tag {
     color: var(--muted);
   }
   .rule {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 6px 4px;
+    margin: 12px 8px 4px;
     font-size: 11px;
     color: var(--muted);
   }
@@ -355,11 +323,15 @@
   .empty {
     color: var(--muted);
     font-size: 12px;
-    margin: 4px 12px;
+    margin: 12px 8px;
+    line-height: 1.5;
   }
   .projects {
     max-height: 60vh;
     overflow-y: auto;
+  }
+  .grow {
+    flex: 1;
   }
   .busy {
     display: inline-flex;
@@ -368,11 +340,48 @@
     font-size: 11px;
     color: var(--ink-2);
   }
+  .busy .sq {
+    width: 9px;
+    height: 9px;
+  }
   .wait {
     background: var(--ink);
     color: var(--paper);
     border-radius: 8px;
     font-size: 11px;
     padding: 0 6px;
+  }
+  @media (max-width: 760px) {
+    aside {
+      font-size: 14.5px;
+      border-right: none;
+    }
+    .nav {
+      justify-content: space-between;
+      padding: 8px 14px;
+    }
+    .nav .tool,
+    .top .tool {
+      min-width: 40px;
+      min-height: 40px;
+    }
+    .row {
+      padding: 9px 10px;
+      gap: 12px;
+      user-select: none;
+    }
+    .under {
+      font-size: 12.5px;
+    }
+    .meta {
+      font-size: 11.5px;
+    }
+    .project-name {
+      font-size: 16px;
+      padding: 8px;
+    }
+    .list {
+      padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    }
   }
 </style>

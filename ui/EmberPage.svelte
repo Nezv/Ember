@@ -1,31 +1,30 @@
 <script lang="ts">
-  // Ember's page: the page header and the open thread's chat, the project's map, or a new
-  // chat page when no thread is open. (No tab strip: the list and the map open threads.)
-  import Station from "./Station.svelte";
+  // Ember's page: the header, then the chat that is open, the project's Orchestrator or Evaluator, a
+  // new chat, the map or the reports. (No tab strip: the list opens threads.)
   import ChatView from "./ChatView.svelte";
   import MapView from "./MapView.svelte";
   import NewChat from "./NewChat.svelte";
-  import { untrack } from "svelte";
-  import { settings } from "./ipc";
-  import { app, fixSelection, root } from "./store.svelte";
+  import Reports from "./Reports.svelte";
+  import Sent from "./Sent.svelte";
+  import { app, current, root } from "./store.svelte";
   import ViewHeader from "./ViewHeader.svelte";
 
-  let current = $derived(app.threads.find((t) => t.id === app.view.selected));
-
-  // The project can change anywhere the settings can: the view follows it.
-  $effect(() => {
-    settings()?.projectDir;
-    untrack(fixSelection);
-  });
+  let thread = $derived(current());
 </script>
 
-<ViewHeader thread={app.seat || app.view.map ? undefined : current} />
-{#if app.seat}
-  {#key app.seat + root()}<Station project={root()} role={app.seat} />{/key}
-{:else if current && !app.view.map}
-  <ChatView thread={current} />
-{:else if app.ready && app.view.map}
+<ViewHeader {thread} />
+{#if !app.ready}
+  <span></span>
+{:else if app.view.page === "map"}
   <MapView />
-{:else if app.ready}
-  <NewChat />
+{:else if app.view.page === "reports"}
+  {#key root()}<Reports />{/key}
+{:else if thread}
+  <ChatView {thread} />
+{:else}
+  {#key `${app.view.seat} ${root()}`}<NewChat role={app.view.seat ?? undefined} />{/key}
+{/if}
+
+{#if app.sent !== null}
+  <Sent id={app.sent} close={() => (app.sent = null)} />
 {/if}

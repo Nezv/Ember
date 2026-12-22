@@ -8,7 +8,7 @@
   let total = $derived(mine().filter((t) => !t.archived).length);
 </script>
 
-<span title={ember.port ? `The front door a Master chat uses: port ${ember.port} (${ember.dataDir}\external.json)` : ""}>{total} threads</span>
+<span title={ember.port ? `Where other agents reach it: port ${ember.port} (${ember.dataDir}\\external.json)` : ""}>{total} threads</span>
 {#if here.working}<span>{here.working} working</span>{/if}
 {#if here.waiting}<span class="warn">{here.waiting} waiting for you</span>{/if}
 

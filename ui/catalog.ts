@@ -1,233 +1,159 @@
-// The one model catalog every Workstation selector uses (Orchestrator, Evaluator, Dispatch Card
-// workers, settings). Its source of truth is the bridge's `/models` answer, which is Android's
-// `workstation/jobs.py::catalog()`; `FALLBACK` mirrors that function's built-in lists (plus the
-// models its Orchestrator prompt names) for when the bridge can't be reached. Pure: tested by
-// test/catalog.test.ts with Node alone.
+// What a chat can run on, as the core lists it (core/src/catalog.rs), and the rules the controls
+// follow: which model belongs to which provider, which efforts it takes, whether there is an account
+// to choose. Pure: tested by test/catalog.test.ts with Node alone.
 
-export interface CatalogModel {
+export type Access = "full" | "write" | "read";
+
+export interface Model {
   id: string;
   label: string;
+  note?: string;
   efforts: string[];
+  /** An earlier version: listed after the others. */
+  older?: boolean;
 }
-export interface CatalogProvider {
+
+export interface Provider {
   id: string;
   label: string;
-  models: CatalogModel[];
-  accounts: string[];
-  sandboxes: string[];
-  contexts: string[];
+  models: Model[];
+  /** Claude only: whose subscription it runs on. */
+  accounts: { id: string; label: string }[];
+  access: Access[];
+  /** Its program is on this PC. */
+  found: boolean;
 }
+
 export interface Catalog {
-  providers: CatalogProvider[];
-  workspaces: { name: string; path: string }[];
+  providers: Provider[];
 }
 
-const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
-const CODEX_EFFORTS = ["low", "medium", "high", "xhigh", "max", "ultra"];
-const GEMINI_EFFORTS = ["low", "medium", "high", "xhigh"];
+export interface Choice {
+  model: string | null;
+  effort: string | null;
+  account: string | null;
+  access: Access | null;
+}
 
-/** The efforts a seat (Orchestrator / Evaluator) accepts: the bridge's `conversation.EFFORTS`. */
-export const SEAT_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+/** What new chats start with: the last choices, per provider. */
+export interface Choices {
+  provider: string;
+  choices: Record<string, Choice>;
+}
+
+/** What the controls show and change, for a new chat or an open one. */
+export interface Setup {
+  provider: string;
+  model: string | null;
+  effort: string | null;
+  /** null = the account with most room. */
+  account: string | null;
+  access: Access;
+}
+
 export const EFFORT_LABEL: Record<string, string> = {
-  none: "None", low: "Low", medium: "Medium", high: "High", xhigh: "Extra High", max: "Max", ultra: "Ultra", persistent: "Persistent",
+  none: "None",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+  ultra: "Ultra",
+  persistent: "Persistent",
 };
 
-/** Android's `jobs.catalog()` built-in lists, plus gpt-6.1-terra which its Orchestrator offers. */
-export const FALLBACK: Catalog = {
-  providers: [
-    {
-      id: "claude", label: "Claude (Ember)", accounts: ["auto", "main", "sub"], sandboxes: ["workspace-write"], contexts: ["default", "1m"],
-      models: [
-        { id: "opus", label: "Opus 5.6", efforts: CLAUDE_EFFORTS },
-        { id: "sonnet", label: "Sonnet 5.6", efforts: CLAUDE_EFFORTS },
-        { id: "haiku", label: "Claude Haiku", efforts: ["low", "medium", "high"] },
-      ],
-    },
-    {
-      id: "codex", label: "Codex (OpenAI)", accounts: [], sandboxes: ["read-only", "workspace-write"], contexts: ["default", "128k", "200k", "272k", "500k", "872k"],
-      models: [
-        { id: "gpt-6.3-astra", label: "Astra 6.3", efforts: [...CODEX_EFFORTS, "persistent"] },
-        { id: "gpt-6.2-sol", label: "GPT-6.2-Sol", efforts: CODEX_EFFORTS },
-        { id: "gpt-6.1-terra", label: "GPT-6.1 Terra", efforts: CODEX_EFFORTS },
-      ],
-    },
-    {
-      id: "gemini", label: "Gemini (agy)", accounts: [], sandboxes: ["read-only", "workspace-write"], contexts: ["default"],
-      models: [
-        { id: "gemini-4-neon", label: "Neon 4", efforts: GEMINI_EFFORTS },
-        { id: "gemini-4-carbon", label: "Carbon 4", efforts: ["low", "medium", "high"] },
-        { id: "gemini-helium", label: "Gemini Helium", efforts: GEMINI_EFFORTS },
-        { id: "gemini-4-hydrogen", label: "Gemini Hydrogen", efforts: GEMINI_EFFORTS },
-      ],
-    },
-    // jobs.PROVIDERS has "review" (an Evaluator-only pass, no model of its own); Android's worker editor lists it.
-    { id: "review", label: "Review (Evaluator)", accounts: [], sandboxes: ["read-only"], contexts: ["default"], models: [] },
-  ],
-  workspaces: [],
+export const EFFORT_NOTE: Record<string, string> = {
+  low: "Quick answers, little thinking",
+  medium: "The usual balance",
+  high: "Thinks longer, for harder work",
+  xhigh: "For hard problems",
+  max: "The most thinking, slowest",
+  ultra: "Beyond max, for the hardest work",
+  persistent: "Keeps at it until it is done",
 };
 
-/** Display names the bridge leaves generic. */
-const LABELS = new Map(FALLBACK.providers.flatMap(p => p.models.map(m => [m.id, m.label] as const)));
+export const ACCESS_LABEL: Record<Access, string> = { full: "Full access", write: "This folder", read: "Read only" };
+/** The same where there is little room (a phone). */
+export const ACCESS_SHORT: Record<Access, string> = { full: "Full", write: "Folder", read: "Read" };
+export const ACCESS_NOTE: Record<Access, string> = {
+  full: "Everything on this PC, without asking",
+  write: "Changes files in the project's folder",
+  read: "Reads and plans, changes nothing",
+};
 
-function asList(v: unknown): string[] {
-  return Array.isArray(v) ? v.map(String).filter(Boolean) : [];
-}
+const LADDER = Object.keys(EFFORT_LABEL);
 
-/** The bridge's `/models` answer as a Catalog, with every FALLBACK provider and model kept, so a
- * partial answer (agy or codex missing on this PC) never hides a model Android lists. */
-export function fromBridge(raw: unknown): Catalog {
-  const live = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
-  const providers: CatalogProvider[] = [];
-  const liveProviders: any[] = Array.isArray(live.providers) ? live.providers : [];
-  const ids = [...new Set([...liveProviders.map((p) => String(p?.id ?? "")).filter(Boolean), ...FALLBACK.providers.map((p) => p.id)])];
-  for (const id of ids) {
-    const lp = liveProviders.find((p) => p?.id === id);
-    const fp = FALLBACK.providers.find((p) => p.id === id);
-    const models: CatalogModel[] = [];
-    for (const m of [...(Array.isArray(lp?.models) ? lp.models : []), ...(fp?.models ?? [])]) {
-      const mid = String(m?.id ?? "");
-      if (!mid || models.some((x) => x.id === mid)) continue;
-      const efforts = asList(m.efforts);
-      // agy lists efforts in any order: keep the catalog's ladder order.
-      const order = Object.keys(EFFORT_LABEL);
-      efforts.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-      models.push({ id: mid, label: LABELS.get(mid) ?? (String(m.label || mid)), efforts: efforts.length ? efforts : ["high"] });
-    }
-    const contexts = asList(lp?.context_presets ?? lp?.contexts);
-    providers.push({
-      id,
-      label: String(lp?.label || fp?.label || id),
-      models,
-      accounts: lp ? asList(lp.accounts) : (fp?.accounts ?? []),
-      sandboxes: asList(lp?.sandboxes).length ? asList(lp.sandboxes) : (fp?.sandboxes ?? ["read-only", "workspace-write"]),
-      contexts: contexts.length ? contexts : (fp?.contexts ?? ["default"]),
-    });
-  }
-  const workspaces = Array.isArray(live.workspaces)
-    ? live.workspaces.filter((w: any) => w && w.name && w.path).map((w: any) => ({ name: String(w.name), path: String(w.path) }))
-    : [];
-  return { providers, workspaces };
-}
-
-export function provider(cat: Catalog, id: string): CatalogProvider | undefined {
+export function provider(cat: Catalog, id: string): Provider | undefined {
   return cat.providers.find((p) => p.id === id);
 }
 
-export function model(cat: Catalog, providerId: string, modelId: string): CatalogModel | undefined {
-  return provider(cat, providerId)?.models.find((m) => m.id === modelId);
-}
-
-/** Every provider/model pair, in catalog order. */
-export function allModels(cat: Catalog): { provider: string; id: string; label: string }[] {
-  return cat.providers.flatMap((p) => p.models.map((m) => ({ provider: p.id, id: m.id, label: m.label })));
-}
-
-// --- Seats (Orchestrator / Evaluator) ------------------------------------------------------------
-
-/** What the running bridge's seat accepts as `choice` (Android `conversation.MODEL_CHOICES`), and
- * the catalog model each one is. Any other catalog model is listed in the seat's menu but can't be
- * picked until the bridge routes it. */
-export const SEAT_CHOICES: Record<string, { provider: string; model: string }> = {
-  neon: { provider: "gemini", model: "gemini-4-neon" },
-  carbon: { provider: "gemini", model: "gemini-4-carbon" },
-  astra: { provider: "codex", model: "gpt-6.3-astra" },
-  opus: { provider: "claude", model: "opus" },
-  sonnet: { provider: "claude", model: "sonnet" },
-  haiku: { provider: "claude", model: "haiku" },
-};
-
-/** Match the effort limits enforced by the conversation bridge, including Auto's current route. */
-export function seatEfforts(effective: string): string[] {
-  const route = SEAT_CHOICES[effective];
-  const supported = route && model(FALLBACK, route.provider, route.model)?.efforts;
-  return SEAT_EFFORTS.filter(e => !supported || supported.includes(e));
-}
-
-export interface SeatOption {
-  /** The `<option>` value: the seat choice when the bridge takes it, else `provider:model`. */
-  value: string;
-  label: string;
-  /** The seat choice to send to `/config`, or null when the bridge doesn't route this model. */
-  choice: string | null;
-}
-export interface SeatGroup {
-  label: string;
-  options: SeatOption[];
-}
-
-function seatChoiceOf(providerId: string, modelId: string): string | null {
-  for (const [choice, m] of Object.entries(SEAT_CHOICES)) if (m.provider === providerId && m.model === modelId) return choice;
+/** The provider and model behind a model's id ("opus", "claude-opus-5-6", "gpt-6.2-sol"). */
+export function find(cat: Catalog, model: string | null): { provider: Provider; model: Model } | null {
+  if (!model) return null;
+  for (const p of cat.providers) {
+    const m = p.models.find((m) => m.id === model);
+    if (m) return { provider: p, model: m };
+  }
   return null;
 }
 
-/** The label of what the seat runs: `opus` → "Opus 5.6", `neon` → "Neon 4". */
-export function seatModelLabel(cat: Catalog, choiceOrModel: string | null | undefined): string {
-  if (!choiceOrModel) return "—";
-  const m = SEAT_CHOICES[choiceOrModel];
-  if (m) return model(cat, m.provider, m.model)?.label ?? choiceOrModel;
-  return allModels(cat).find((x) => x.id === choiceOrModel)?.label ?? choiceOrModel;
+/** "Opus 5.6"; a model the list doesn't know by its own name, made readable. */
+export function modelLabel(cat: Catalog, id: string | null | undefined): string {
+  if (!id) return "Default model";
+  const known = find(cat, id);
+  if (known) return known.model.label;
+  const v = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id);
+  return v ? `${v[1][0].toUpperCase()}${v[1].slice(1)} ${v[2]}.${v[3]}` : id;
 }
 
-/** The seat's model menu: Auto, then every provider's models. `current` (the seat's choice) always
- * has an option, so the menu is never blank, even for a choice this list doesn't know. */
-export function seatGroups(cat: Catalog, current: string, effective: string): SeatGroup[] {
-  // Only Auto has an automatic route. Keep usable choices together above worker-only models.
-  const auto = current === "auto" ? `Auto · ${seatModelLabel(cat, effective)}` : "Auto";
-  const options: SeatOption[] = [{ value: "auto", label: auto, choice: "auto" }];
-  for (const choice of Object.keys(SEAT_CHOICES)) {
-    options.push({ value: choice, label: seatModelLabel(cat, choice), choice });
-  }
-  const groups: SeatGroup[] = [{ label: "", options }];
-  for (const p of cat.providers) {
-    const workers = p.models.filter(m => !seatChoiceOf(p.id, m.id));
-    if (workers.length) groups.push({
-      label: p.label,
-      options: workers.map(m => ({ value: `${p.id}:${m.id}`, label: m.label, choice: null })),
-    });
-  }
-  const known = groups.some((g) => g.options.some((o) => o.value === current));
-  if (current && !known) groups[0].options.push({ value: current, label: current, choice: current });
-  return groups;
+/** The efforts the controls offer; none = the model takes none, so there is nothing to choose. */
+export function efforts(cat: Catalog, model: string | null): string[] {
+  const m = find(cat, model)?.model;
+  if (!m) return ["low", "medium", "high", "xhigh", "max"];
+  return [...m.efforts].sort((a, b) => LADDER.indexOf(a) - LADDER.indexOf(b));
 }
 
-// --- Quotas (the bridge's `/consumption`, Android's Usage page) ---------------------------------
-
-export interface QuotaRow {
-  key: string;
-  name: string;
-  tag: string;
-  /** Percent used in the 5-hour and 7-day windows; null when unknown. */
-  short: number | null;
-  week: number | null;
-  balance: string;
-  stale: boolean;
-  limited: boolean;
-  resetsAt: string;
+/** The effort as a model takes it: the same, else the nearest below. */
+export function fitEffort(cat: Catalog, model: string | null, effort: string | null): string | null {
+  const has = efforts(cat, model);
+  if (!has.length) return null;
+  if (!effort) return has.includes("high") ? "high" : has[has.length - 1];
+  if (has.includes(effort)) return effort;
+  const below = has.filter((e) => LADDER.indexOf(e) <= LADDER.indexOf(effort));
+  return below[below.length - 1] ?? has[0];
 }
 
-/** Android's `usageProviders`, in its order. */
-export const QUOTA_PROVIDERS = [
-  { key: "AnthropicX", name: "Claude Main", tag: "MAIN" },
-  { key: "AnthropicY", name: "Claude Sub", tag: "SUB" },
-  { key: "OpenAI", name: "Codex", tag: "CODEX" },
-  { key: "Google", name: "Gemini / AGY", tag: "GEMINI" },
-  { key: "DeepSeek", name: "DeepSeek", tag: "API" },
-];
+/** The setup a provider starts with: its last choices, made to fit. */
+export function setupFor(cat: Catalog, choices: Choices, id: string): Setup {
+  const p = provider(cat, id) ?? cat.providers[0];
+  const c = choices.choices[p?.id ?? ""];
+  const model = c?.model ?? p?.models[0]?.id ?? null;
+  const usual: Access = p?.access.includes("write") ? "write" : "full";
+  return {
+    provider: p?.id ?? id,
+    model,
+    effort: fitEffort(cat, model, c?.effort ?? null),
+    account: p?.accounts.some((a) => a.id === c?.account) ? c!.account : null,
+    access: c?.access && p?.access.includes(c.access) ? c.access : usual,
+  };
+}
 
-const pct = (v: unknown) => (typeof v === "number" && isFinite(v) ? Math.max(0, Math.min(100, Math.round(v))) : null);
+/** The setup after picking a model: another provider's brings that provider's own choices. */
+export function pickModel(cat: Catalog, choices: Choices, now: Setup, model: string): Setup {
+  const to = find(cat, model)?.provider.id ?? now.provider;
+  const base = to === now.provider ? now : setupFor(cat, choices, to);
+  return { ...base, model, effort: fitEffort(cat, model, to === now.provider ? now.effort : base.effort) };
+}
 
-export function quotaRows(raw: unknown): QuotaRow[] {
-  const accounts = ((raw as any)?.accounts ?? {}) as Record<string, any>;
-  return QUOTA_PROVIDERS.map((p) => {
-    const d = accounts[p.key] ?? {};
-    return {
-      ...p,
-      short: pct(d.short),
-      week: pct(d.week),
-      balance: String(d.balance ?? ""),
-      stale: !!d.stale,
-      limited: !!d.limited,
-      resetsAt: String(d.resets_at ?? ""),
-    };
-  });
+/** Which controls make sense for a setup. */
+export function controls(cat: Catalog, s: Setup): { account: boolean; effort: boolean; access: Access[] } {
+  const p = provider(cat, s.provider);
+  return { account: (p?.accounts.length ?? 0) > 1, effort: efforts(cat, s.model).length > 0, access: p?.access ?? ["full"] };
+}
+
+/** The model menu: a group per provider whose program is here, newest models first. */
+export function groups(cat: Catalog): { provider: Provider; models: Model[]; older: Model[] }[] {
+  return cat.providers
+    .filter((p) => p.found)
+    .map((p) => ({ provider: p, models: p.models.filter((m) => !m.older), older: p.models.filter((m) => m.older) }));
 }

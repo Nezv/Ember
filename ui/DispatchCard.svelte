@@ -1,173 +1,272 @@
 <script lang="ts">
-  // The Orchestrator's Dispatch Card (Android `buildDispatchCard` / `editProposalWorker`): its
-  // workers, each editable from the catalog while pending; Review on/off, Cancel, Run. Once run,
-  // each worker shows its job, the Ember thread it runs in, and Stop.
-  import type { Catalog } from "./catalog";
-  import { EFFORT_LABEL } from "./catalog";
-  import * as d from "./dispatch";
+  // The Orchestrator's card: the workers it proposes, wave by wave, each one's provider, model,
+  // effort, account and access editable until Run. Then it follows them: the thread each became,
+  // what it does now, how it ended and what the Evaluator said.
+  import Icon from "@shell/Icon.svelte";
+  import Controls from "./Controls.svelte";
+  import * as cat from "./catalog";
+  import type { Setup } from "./catalog";
+  import { standing, waves, type Card, type Worker } from "./dispatch";
+  import { api } from "./ipc";
+  import { isWorking } from "./projects";
+  import { accountLabel, app, modelLabel, openThread, showError } from "./store.svelte";
 
-  let { proposal, catalog, disabled = false, act, open }: {
-    proposal: d.Proposal;
-    catalog: Catalog;
-    disabled?: boolean;
-    act: (path: string, body: Record<string, unknown>) => Promise<unknown>;
-    open: (thread: number) => void;
-  } = $props();
+  let { card }: { card: Card } = $props();
 
-  const pending = $derived(proposal.status === "pending");
-  const jobs = $derived(d.jobsByWorker(proposal));
-  const n = $derived(proposal.workers.length);
+  let pending = $derived(card.status === "pending");
+  let live = $derived(pending || !!card.held);
+  let list = $derived(waves(card));
+  let n = $derived(card.workers.length);
+  let open = $state<Record<number, boolean>>({});
   let editing = $state<number | null>(null);
-  let draft = $state<d.Worker>(d.worker({}));
+  let draft = $state<Worker | null>(null);
   let files = $state("");
-  let briefs = $state<Record<number, boolean>>({});
+  let busy = $state(false);
 
-  const prov = $derived(catalog.providers.find((p) => p.id === draft.provider));
-  const efforts = $derived(prov?.models.find((m) => m.id === draft.model)?.efforts ?? Object.keys(EFFORT_LABEL));
-  const workspaces = $derived(catalog.workspaces);
+  async function act(f: () => Promise<unknown>) {
+    if (busy) return;
+    busy = true;
+    try {
+      await f();
+    } catch (e) {
+      showError(e);
+    } finally {
+      busy = false;
+    }
+  }
 
-  function edit(i: number) {
-    draft = d.worker(proposal.workers[i]);
+  function edit(at: number) {
+    draft = $state.snapshot(card.workers[at]) as Worker;
     files = draft.files.join("\n");
-    editing = i;
+    editing = at;
   }
-  async function save() {
-    if (editing === null) return;
-    const w = { ...draft, files: files.split(/[\n,]/).map((f) => f.trim()).filter(Boolean) };
-    await act("/proposal/update", d.updatePayload(proposal, editing, w));
-    editing = null;
+  function save(at: number, w: Worker | null) {
+    const workers = $state.snapshot(card.workers) as Worker[];
+    if (w) workers[at] = { ...w, files: files.split(/[\n,]/).map((f) => f.trim()).filter(Boolean) };
+    else workers.splice(at, 1);
+    void act(async () => {
+      await api.editCard(card.id, { workers });
+      editing = null;
+    });
   }
-  async function remove(i: number) {
-    await act("/proposal/update", d.updatePayload(proposal, i, null));
-    editing = null;
+  const setup = (w: Worker): Setup => {
+    const usual = cat.setupFor(app.catalog, app.choices, w.provider);
+    return { provider: w.provider, model: w.model ?? usual.model, effort: w.effort ?? usual.effort, account: w.account, access: w.access };
+  };
+  /** "Sonnet 5.6 · High · Sub" */
+  function runs(w: Worker): string {
+    const s = setup(w);
+    const p = cat.provider(app.catalog, w.provider);
+    return [modelLabel(s.model), cat.EFFORT_LABEL[s.effort ?? ""], p?.accounts.length ? (w.account ? accountLabel(w.account) : "Auto") : p?.label, w.access === "full" ? "" : cat.ACCESS_LABEL[w.access]].filter(Boolean).join(" · ");
   }
-  const base = (p: string) => p.replace(/\\/g, "/").replace(/\/$/, "").split("/").pop() ?? p;
+  const thread = (w: Worker) => (w.thread === null ? undefined : app.threads.find((t) => t.id === w.thread));
 </script>
 
-<div class="card" class:live={pending} data-proposal={proposal.id}>
+<div class="card" class:live data-card={card.id} data-status={card.status}>
   <div class="head">
-    <b>DISPATCH · {n} WORKER{n === 1 ? "" : "S"}</b>
-    <span class="status">{proposal.status.toUpperCase()}</span>
+    <b>{n} worker{n === 1 ? "" : "s"}</b>
+    <span class="state">{pending ? "waits for you" : card.status}</span>
   </div>
-  {#each proposal.workers as raw, i}
-    {@const w = d.worker(raw)}
-    {@const job = jobs[i]}
-    {@const thread = d.emberThread(job)}
-    <div class="worker">
-      {#if editing === i}
-        <div class="edit">
-          <label>Title <input bind:value={draft.title} /></label>
-          <div class="grid">
-            <label>Provider
-              <select aria-label="Provider" value={draft.provider} onchange={(e) => (draft = d.withProvider(catalog, draft, e.currentTarget.value))}>
-                {#each catalog.providers as p}<option value={p.id}>{p.label}</option>{/each}
-              </select>
-            </label>
-            <label>Model
-              <select aria-label="Worker model" value={draft.model} disabled={!prov?.models.length} onchange={(e) => (draft = d.withModel(catalog, draft, e.currentTarget.value))}>
-                {#if !prov?.models.length}<option value="">—</option>{/if}
-                {#each prov?.models ?? [] as m}<option value={m.id}>{m.label}</option>{/each}
-                {#if draft.model && !prov?.models.some((m) => m.id === draft.model)}<option value={draft.model}>{draft.model}</option>{/if}
-              </select>
-            </label>
-            <label>Effort
-              <select aria-label="Worker effort" bind:value={draft.effort}>
-                {#each efforts as e}<option value={e}>{EFFORT_LABEL[e] ?? e}</option>{/each}
-                {#if !efforts.includes(draft.effort)}<option value={draft.effort}>{draft.effort}</option>{/if}
-              </select>
-            </label>
-            <label>Account
-              <select aria-label="Account" bind:value={draft.account} disabled={!prov?.accounts.length}>
-                {#each prov?.accounts.length ? prov.accounts : ["auto"] as a}<option value={a}>{a}</option>{/each}
-              </select>
-            </label>
-            <label>Sandbox
-              <select aria-label="Sandbox" bind:value={draft.sandbox}>
-                {#each prov?.sandboxes ?? ["read-only", "workspace-write"] as s}<option value={s}>{s}</option>{/each}
-                {#if !(prov?.sandboxes ?? []).includes(draft.sandbox)}<option value={draft.sandbox}>{draft.sandbox}</option>{/if}
-              </select>
-            </label>
-            <label>Context
-              <select aria-label="Context window" value={draft.context_window || "default"} onchange={(e) => (draft.context_window = e.currentTarget.value === "default" ? "" : e.currentTarget.value)}>
-                {#each prov?.contexts ?? ["default"] as c}<option value={c}>{c}</option>{/each}
-                {#if draft.context_window && !(prov?.contexts ?? []).includes(draft.context_window)}<option value={draft.context_window}>{draft.context_window}</option>{/if}
-              </select>
-            </label>
-          </div>
-          <label>Folder
-            <select aria-label="Folder" bind:value={draft.cwd}>
-              <option value="active">Active project</option>
-              {#each workspaces as ws}<option value={ws.path}>{ws.name}</option>{/each}
-              {#if draft.cwd !== "active" && !workspaces.some((ws) => ws.path === draft.cwd)}<option value={draft.cwd}>{base(draft.cwd)}</option>{/if}
-            </select>
-          </label>
-          <label>Files (one per line) <textarea rows="2" bind:value={files}></textarea></label>
-          <label>Brief <textarea rows="5" bind:value={draft.brief}></textarea></label>
+  {#if card.summary}<p class="summary selectable">{card.summary}</p>{/if}
+  {#each list as g (g.wave)}
+    {#if list.length > 1}<div class="wave">Wave {g.wave}</div>{/if}
+    {#each g.workers as { at, w } (at)}
+      {@const t = thread(w)}
+      {@const stands = standing(w, card.status)}
+      {@const how = stands === "working" && t && !isWorking(t) && !t.doing ? "ending" : stands}
+      <div class="worker">
+        {#if editing === at && draft}
+          <input class="field name" aria-label="Title" bind:value={draft.title} />
+          <Controls setup={setup(draft)} change={(s) => (draft = { ...draft!, provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access })} />
+          <label>Task <textarea class="field" rows="7" bind:value={draft.brief}></textarea></label>
+          <label>Its files, one per line <textarea class="field" rows="2" bind:value={files}></textarea></label>
+          <label class="inline">Wave <input class="field num" type="number" min="1" max="20" bind:value={draft.wave} /></label>
           <div class="row">
-            {#if n > 1}<button {disabled} onclick={() => remove(i)}>Remove</button>{/if}
-            <span class="space"></span>
-            <button {disabled} onclick={() => (editing = null)}>Close</button>
-            <button class="go" {disabled} onclick={save}>Save</button>
+            <button class="btn" disabled={busy} onclick={() => save(at, null)}>Remove</button>
+            <span class="grow"></span>
+            <button class="btn" onclick={() => (editing = null)}>Back</button>
+            <button class="btn primary" disabled={busy || !draft.brief.trim()} onclick={() => save(at, draft)}>Save</button>
           </div>
-        </div>
-      {:else}
-        <div class="row">
-          <b class="title">{w.title}</b>
-          {#if pending}<button class="pill" {disabled} onclick={() => edit(i)}>Edit</button>
-          {:else if job}<span class="chip" class:passed={job.state === "passed"}>{d.jobLabel(job)}</span>{/if}
-        </div>
-        <div class="meta">{d.workerMeta(w)}</div>
-        <div class="meta">{w.cwd === "active" ? "active project" : base(w.cwd)}{w.files.length ? ` · ${w.files.length} file${w.files.length === 1 ? "" : "s"}: ${w.files.join(", ")}` : ""}</div>
-        <button class="link" onclick={() => (briefs[i] = !briefs[i])}>{briefs[i] ? "Hide brief ↑" : "Show brief ↓"}</button>
-        {#if briefs[i]}<div class="brief">{w.brief}</div>{/if}
-        {#if job?.error && (job.state === "failed" || job.state === "interrupted")}<div class="error" role="alert">{job.error}</div>{/if}
-        {#if job}
+        {:else}
           <div class="row">
-            {#if thread !== null}<button class="pill" onclick={() => open(thread)}>Thread #{thread} ↗</button>{/if}
-            <span class="space"></span>
-            {#if !d.TERMINAL.has(job.state)}<button class="pill strong" {disabled} onclick={() => act("/job/cancel", { id: job.id })}>Stop</button>{/if}
+            {#if t}<span class="dot {t.status}"></span>{/if}
+            <button class="title" onclick={() => (open[at] = !open[at])}>{w.title}</button>
+            {#if how}<span class="how" class:good={how === "passed" || how === "done"}>{how}</span>{/if}
+            {#if pending}<button class="btn small" onclick={() => edit(at)}>Edit</button>
+            {:else if w.thread !== null}<button class="btn small" onclick={() => openThread(w.thread!)}>#{t?.number ?? w.thread}</button>{/if}
           </div>
+          <div class="runs">{runs(w)}{#if w.files.length}{" · "}{w.files.length} file{w.files.length === 1 ? "" : "s"}{/if}</div>
+          {#if t?.doing}<div class="doing">{t.doing}{#if t.tasks}{" · "}{t.tasks[0]}/{t.tasks[1]}{/if}</div>{/if}
+          {#if w.error}<div class="error">{w.error}</div>{/if}
+          {#if open[at]}
+            <div class="brief selectable">{w.brief}</div>
+            {#if w.files.length}<div class="brief files selectable">{w.files.join("\n")}</div>{/if}
+            {#if w.review?.findings}<div class="brief selectable"><b>Evaluator</b>{"\n"}{w.review.findings}</div>{/if}
+          {/if}
         {/if}
-      {/if}
-    </div>
+      </div>
+    {/each}
   {/each}
-  {#if pending}
+  {#if card.held}<p class="held">Wave {list.find((g) => g.workers.some((x) => x.w.thread === null))?.wave} waits: {card.held}.</p>{/if}
+  {#if live && editing === null}
     <div class="row foot">
-      <button class="pill" class:on={proposal.auto_review} {disabled} onclick={() => act("/proposal/update", d.reviewPayload(proposal))}>Review: {proposal.auto_review ? "ON" : "OFF"}</button>
-      <span class="space"></span>
-      <button {disabled} onclick={() => act("/proposal/cancel", { id: proposal.id })}>Cancel</button>
-      <button class="go" {disabled} onclick={() => act("/proposal/approve", d.runPayload(proposal))}>Run {n}</button>
+      {#if pending}
+        <button class="btn small" aria-pressed={card.review} title="The Evaluator checks each result first" disabled={busy} onclick={() => act(() => api.editCard(card.id, { review: !card.review }))}>
+          <span class="tick" class:on={card.review}>{#if card.review}<Icon name="check" size={11} stroke={2.6} />{/if}</span> Review
+        </button>
+      {/if}
+      <span class="grow"></span>
+      <button class="btn" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Cancel</button>
+      <button class="btn primary run" disabled={busy} onclick={() => act(() => api.runCard(card.id))}>{card.held ? "Start anyway" : "Run"}</button>
     </div>
-  {:else if !proposal.jobs?.length && proposal.job_ids?.length}
-    <div class="row">{#each proposal.job_ids as j}<span class="chip">job #{j}</span>{/each}</div>
+  {:else if card.status === "running"}
+    <div class="row foot"><span class="grow"></span><button class="btn small" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Stop all</button></div>
   {/if}
 </div>
 
 <style>
-  .card{border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:8px 0 4px;background:var(--panel);font:13px/1.45 system-ui}
-  .card.live{border-color:var(--ink)}
-  .head,.row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-  .head b{font-size:11px;letter-spacing:.08em}
-  .status,.meta{color:var(--muted);font-size:11.5px}
-  .status{margin-left:auto;font-weight:600}
-  .worker{background:var(--sunken);border-radius:12px;padding:9px 11px;margin-top:8px}
-  .title{font-size:13.5px}
-  .space{flex:1}
-  .brief{white-space:pre-wrap;margin:4px 0;color:var(--ink)}
-  .error{color:var(--ink);border-left:2px solid var(--ink);padding-left:8px;margin:4px 0;white-space:pre-wrap}
-  .foot{margin-top:10px}
-  button,select,input,textarea{font:500 12.5px system-ui;color:var(--ink)}
-  button{padding:5px 10px;border-radius:14px;border:1px solid var(--line);background:var(--paper);cursor:pointer}
-  button:disabled{opacity:.45;cursor:default}
-  .pill{font-size:11.5px;padding:3px 10px}
-  .pill.strong,.pill.on{border-color:var(--ink)}
-  .link{border:0;background:none;padding:2px 0;color:var(--muted);font-size:11.5px}
-  .chip{font-size:11px;font-weight:600;color:var(--muted);background:var(--paper);border-radius:8px;padding:2px 8px;margin-left:auto}
-  .chip.passed{color:var(--ink)}
-  .go{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-  .edit{display:flex;flex-direction:column;gap:7px}
-  .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-  label{display:flex;flex-direction:column;gap:3px;color:var(--muted);font-size:11.5px}
-  select,input,textarea{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:5px 7px;width:100%;box-sizing:border-box}
-  textarea{resize:vertical;font-weight:400}
+  .card {
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 12px;
+    background: var(--panel);
+    font-size: 13px;
+  }
+  .card.live {
+    border-color: var(--ink);
+  }
+  .head,
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .state {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .summary {
+    margin: 4px 0 0;
+    color: var(--ink-2);
+  }
+  .wave {
+    margin: 10px 2px 0;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .worker {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 9px 11px;
+    margin-top: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .title {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: none;
+    padding: 0;
+    text-align: left;
+    font-weight: 600;
+    font-size: 13.5px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .how {
+    color: var(--muted);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .how.good {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .runs,
+  .doing,
+  .held {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .doing {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .held {
+    margin: 8px 2px 0;
+    color: var(--ink);
+  }
+  .error {
+    border-left: 2px solid var(--ink);
+    padding-left: 8px;
+    font-size: 12px;
+  }
+  .brief {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+    font-size: 12.5px;
+    max-height: 40vh;
+    overflow-y: auto;
+  }
+  .files {
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .foot {
+    margin-top: 10px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .small {
+    padding: 3px 9px;
+    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .tick {
+    width: 13px;
+    height: 13px;
+    border-radius: 3px;
+    display: grid;
+    place-items: center;
+    box-shadow: inset 0 0 0 1.5px var(--rule);
+  }
+  .tick.on {
+    background: var(--ink);
+    color: var(--paper);
+    box-shadow: none;
+  }
+  .run {
+    min-width: 74px;
+  }
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  label.inline {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+  }
+  .num {
+    width: 60px;
+  }
+  textarea {
+    resize: vertical;
+    font-size: 12.5px;
+  }
 </style>

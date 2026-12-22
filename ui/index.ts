@@ -1,19 +1,17 @@
-// Ember, the agentic-coding module: Claude Code worker threads on two accounts, their chat, and the
-// accounts' usage. Its core is GitHub\Ember\core (`ember_core`), reached through Shell's module_call.
+// Ember, the agentic-coding module: chats with Claude, Codex and Gemini in the project's folder, the
+// Orchestrator and the Evaluator, and the accounts' usage. Its core is GitHub\Ember\core
+// (`ember_core`), reached through Shell's module_call.
 import type { ShellModule } from "@shell/types";
 import BurstIcon from "./BurstIcon.svelte";
+import type { Catalog, Choices } from "./catalog";
+import type { Card } from "./dispatch";
 import EmberPage from "./EmberPage.svelte";
 import EmberRight from "./EmberRight.svelte";
 import EmberSettings from "./EmberSettings.svelte";
 import EmberStatus from "./EmberStatus.svelte";
-import { api, onThreads, type InitData, type ThreadInfo } from "./ipc";
+import { api, on, settings, type InitData, type Project, type Quota, type ThreadInfo, type Wake } from "./ipc";
 import Sidebar from "./Sidebar.svelte";
-import { app, ember, fixSelection, showError } from "./store.svelte";
-
-function setThreads(list: ThreadInfo[]) {
-  app.threads = list;
-  fixSelection();
-}
+import { app, ember, fixSelection, showError, takeCards, takeThreads } from "./store.svelte";
 
 export const emberModule: ShellModule = {
   id: "ember",
@@ -28,12 +26,28 @@ export const emberModule: ShellModule = {
     ember.port = d.port;
     ember.dataDir = d.dataDir;
     ember.home = d.home;
+    app.catalog = d.catalog;
+    app.choices = d.choices;
+    app.wakes = d.wakes;
+    takeCards(d.cards);
     app.ready = true;
-    setThreads(d.threads);
-    const off = onThreads(setThreads);
-    // The threads saved at the last close come back listed at once, ended under History:
-    // none of them relaunches on its own (Resume on a thread still does, by hand).
+    app.threads = d.threads;
+    fixSelection();
+    const off = [
+      on<{ changed: ThreadInfo[]; gone: number[] }>("threads", takeThreads),
+      on<Card[]>("cards", takeCards),
+      on<Wake[]>("wakes", (w) => (app.wakes = w)),
+      on<Catalog>("catalog", (c) => (app.catalog = c)),
+      on<Choices>("choices", (c) => (app.choices = c)),
+      on<{ items: Quota[] }>("quotas", (q) => (app.quotas = q.items)),
+      on<Project[]>("projects", (p) => {
+        const s = settings();
+        if (s) s.projects = p;
+      }),
+    ];
+    // The threads saved at the last close come back listed at once, ended under History: none of
+    // them starts by itself (D18); a message starts one again.
     if (d.saved.length) api.resumeSaved([]).catch(showError);
-    return () => void off.then((f) => f());
+    return () => off.forEach((o) => void o.then((f) => f()));
   },
 };

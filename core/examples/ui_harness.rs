@@ -114,6 +114,8 @@ fn fixture(dir: &Path, fake: &str) {
             { "id": "sub", "label": "Sub", "configDir": s(dir.join("cfg-sub")) },
         ],
         "claudePath": fake,
+        "codexPath": fake,
+        "agyPath": fake,
         "skipPermissions": true,
         "extraArgs": [],
         "projectDir": s(p("Alpha")),

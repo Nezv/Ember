@@ -1,20 +1,25 @@
 <script lang="ts">
-  // The right pane: each account's usage. Two thin bars (the 5-hour and the weekly limit), the
+  // The right pane: each Claude account's usage, then the other providers' limits. Two thin bars (the 5-hour and the weekly limit), the
   // tokens and their API price for the current 5-hour window and the month, and a heatmap of
   // the last 16 weeks. Numbers come from the core (`usage` events); the refresh button makes
   // one tiny call on that account, never by itself.
   import { onMount } from "svelte";
   import Icon from "@shell/Icon.svelte";
   import { api, onUsage, settings, type AccountUsage, type LimitWindow, type Totals, type UsageView } from "./ipc";
-  import { app, shell, keep, showError, tokens } from "./store.svelte";
+  import { app, keep, loadQuotas, showError, tokens } from "./store.svelte";
 
   let view = $state<UsageView | null>(null);
   let who = $state<string>(JSON.parse(localStorage.getItem("usageWho") ?? '"both"'));
 
   onMount(() => {
     const off = onUsage((v) => (view = v));
+    loadQuotas();
+    const again = setInterval(() => loadQuotas(), 300_000);
     api.usageView().then((v) => (view = v)).catch(() => {});
-    return () => void off.then((f) => f());
+    return () => {
+      clearInterval(again);
+      void off.then((f) => f());
+    };
   });
 
   function pick(id: string) {
@@ -146,6 +151,25 @@
             <span class="pct">{r.b.pct === null ? "–" : `${r.b.pct}%`}</span>
           </div>
           {#if r.b.note}<div class="note">{r.b.note}</div>{/if}
+        {/each}
+      </section>
+    {/each}
+
+    {#each ["codex", "gemini", "deepseek"].flatMap((id) => app.quotas.filter((q) => q.id === id)) as q, i (q.id)}
+      <section class="limits" data-quota={q.id}>
+        <div class="who">
+          <span>{q.label}</span>
+          <span class="age">{app.now - q.seenAt > 10 * 60e3 ? age(q.seenAt) : ""}</span>
+          {#if q.balance}<span class="pct">{q.balance}</span>
+          {:else if i === 0}<button class="tool" title="Ask the other providers now" onclick={() => loadQuotas(true)}><Icon name="refresh" size={13} /></button>{/if}
+        </div>
+        {#each [{ k: "5 h", w: q.fiveHour }, { k: "week", w: q.sevenDay }].filter((r) => r.w) as r (r.k)}
+          {@const pct = Math.round(r.w!.utilization * 100)}
+          <div class="bar" title={r.w!.resetsAt ? `resets ${clock(r.w!.resetsAt)}` : ""}>
+            <span class="k">{r.k}</span>
+            <span class="track"><span class="fill" style="width:{pct}%"></span></span>
+            <span class="pct">{pct}%</span>
+          </div>
         {/each}
       </section>
     {/each}
