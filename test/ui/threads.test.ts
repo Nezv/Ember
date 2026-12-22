@@ -7,13 +7,13 @@ import { workflows } from "./driver.ts";
 
 const flow = workflows();
 
-const dialog = `document.querySelector('[role=dialog][aria-label="New thread"]')`;
+const dialog = `document.querySelector(".newchat[data-loaded='true'] textarea")`;
 
-flow("opening: the project's name at the bottom left, an empty list, the map tab", async (app) => {
-  assert.equal(await app.text(".side .bottom .project"), "Alpha");
+flow("opening: the project's name centred at the top of the pane, an empty list, the map button", async (app) => {
+  assert.equal(await app.text(".side .top .project-name"), "Alpha");
   assert.deepEqual(await app.rows(), []);
   assert.match(await app.text(".side .list"), /No threads here yet/);
-  assert.equal(await app.count(".tab.map"), 1);
+  assert.equal(await app.count(".side .nav .map"), 1);
   assert.equal(await app.count(".toast"), 0);
 });
 
@@ -28,54 +28,54 @@ flow("a new thread on Main runs on Main's account", async (app) => {
   assert.deepEqual(await app.rows(), ["S002 Lamps at dusk"]);
 });
 
-flow("a new thread on Sub runs on Sub's account, and the dialog remembers Sub", async (app) => {
+flow("a new thread on Sub runs on Sub's account, and the new chat page remembers Sub", async (app) => {
   const t = await app.newThread({ account: "sub", item: "S003", name: "Shop signs" });
   assert.equal(t.account, "sub");
   assert.equal(path.basename((await app.launch(1)).configDir), "cfg-sub");
   assert.equal(await app.text(".head .acc"), "Sub");
   await app.click(".side .nav .new");
   await app.until(dialog);
-  assert.equal(await app.text('.accounts [aria-checked="true"]'), "Sub", "the next new thread starts on the account chosen last");
+  assert.equal(await app.text('.newchat .accounts [aria-checked="true"]'), "Sub", "the next new thread starts on the account chosen last");
   await app.kind("item");
-  await app.click(".items [role=option]", "Shop signs");
-  assert.match(await app.text(".card .note"), /Starts on Sub/);
-  await app.click(".accounts [data-account=main]");
-  assert.match(await app.text(".card .note"), /Starts on Main/);
-  await app.press("Escape");
-  await app.until(`!${dialog}`, "Esc closes the dialog");
-  assert.equal((await app.threads()).length, 1, "Esc starts nothing");
+  await app.click(".newchat .items [role=option]", "Shop signs");
+  assert.match(await app.text(".newchat .note"), /Starts on Sub/);
+  await app.click(".newchat .accounts [data-account=main]");
+  assert.match(await app.text(".newchat .note"), /Starts on Main/);
+  await app.click(".side .list .row", "S003 Shop signs");
+  await app.until(`!${dialog}`, "opening the thread leaves the new chat page");
+  assert.equal((await app.threads()).length, 1, "leaving starts nothing");
 });
 
 flow("the name and the item are given before the thread starts", async (app) => {
   await app.click(".side .nav .new");
   await app.until(dialog);
-  assert.equal((await app.threads()).length, 0, "nothing runs while the dialog is open");
+  assert.equal((await app.threads()).length, 0, "nothing runs while the new chat page is up");
   // Nothing is chosen for the person: the kind first, then the id.
-  const startOff = `document.querySelector(".btn.primary.start").disabled`;
-  assert.equal(await app.count('.kinds [aria-selected="true"]'), 0, "no kind picked");
-  assert.equal(await app.count(".card [role=option]"), 0, "no item or fix picked");
-  assert.equal(await app.count(".card .title .id"), 0, "no prefix on the name");
-  assert.match(await app.text(".card .note"), /Pick the kind first/);
+  const startOff = `document.querySelector(".newchat .send").disabled`;
+  assert.equal(await app.count('.newchat .kinds [aria-selected="true"]'), 0, "no kind picked");
+  assert.equal(await app.count(".newchat [role=option]"), 0, "no item or fix picked");
+  assert.equal(await app.count(".newchat .title .id"), 0, "no prefix on the name");
+  assert.match(await app.text(".newchat .note"), /Pick the kind first/);
   assert.equal(await app.js(startOff), true);
   await app.press("Enter");
   await app.kind("item");
-  assert.deepEqual(await app.texts(".items [role=option] .id"), ["S002", "S003", "S004", "S001"], "the Now item and the open ones first");
-  assert.equal(await app.count(".items [aria-selected=true]"), 0, "no item picked yet, the done one neither");
-  assert.match(await app.text(".card .note"), /Pick the item/);
+  assert.deepEqual(await app.texts(".newchat .items [role=option] .id"), ["S002", "S003", "S004", "S001"], "the Now item and the open ones first");
+  assert.equal(await app.count(".newchat .items [aria-selected=true]"), 0, "no item picked yet, the done one neither");
+  assert.match(await app.text(".newchat .note"), /Pick the item/);
   assert.equal(await app.js(startOff), true);
-  await app.click(".items [role=option]", "Street lamps");
-  assert.equal(await app.js(`document.querySelector(".field.name").value`), "Street lamps", "its name is offered");
-  await app.fill(".field.name", "");
-  assert.match(await app.text(".card .note"), /A short name is needed/);
-  assert.equal(await app.js(`document.querySelector(".btn.primary.start").disabled`), true);
-  await app.fill(".field.name", "One two three four five");
-  assert.match(await app.text(".card .note"), /At most 4 words/);
-  assert.equal(await app.js(`document.querySelector(".btn.primary.start").disabled`), true);
+  await app.click(".newchat .items [role=option]", "Street lamps");
+  assert.equal(await app.js(`document.querySelector(".newchat .field.name").value`), "Street lamps", "its name is offered");
+  await app.fill(".newchat .field.name", "");
+  assert.match(await app.text(".newchat .note"), /A short name is needed/);
+  assert.equal(await app.js(`document.querySelector(".newchat .send").disabled`), true);
+  await app.fill(".newchat .field.name", "One two three four five");
+  assert.match(await app.text(".newchat .note"), /At most 4 words/);
+  assert.equal(await app.js(`document.querySelector(".newchat .send").disabled`), true);
   // The search narrows the list; a click picks.
-  await app.fill(".card > input.field", "rain");
-  assert.deepEqual(await app.texts(".items [role=option] .id"), ["S004"]);
-  await app.click(".items [role=option]", "Rain on windows");
-  await app.fill(".field.name", "Drops on glass");
+  await app.fill(".newchat .search", "rain");
+  assert.deepEqual(await app.texts(".newchat .items [role=option] .id"), ["S004"]);
+  await app.click(".newchat .items [role=option]", "Rain on windows");
+  await app.fill(".newchat .field.name", "Drops on glass");
   await app.press("Enter");
   await app.until(`!${dialog}`, "Enter starts it");
   const t = await app.untilCore(() => app.threads(), (l) => l.length === 1, "one thread");
@@ -86,12 +86,12 @@ flow("the name and the item are given before the thread starts", async (app) => 
 flow("an id typed at the start of the name picks its item", async (app) => {
   await app.click(".side .nav .new");
   await app.until(dialog);
-  await app.fill(".field.name", "S003 Shop signs");
-  assert.equal(await app.text('.kinds [aria-selected="true"]'), "Plan item");
-  assert.equal(await app.text(".items [aria-selected=true] .id"), "S003");
-  assert.equal(await app.text(".card .title .id"), "S003");
-  assert.equal(await app.js(`document.querySelector(".field.name").value`), "Shop signs", "the id moves out of the name");
-  await app.click(".btn.primary.start");
+  await app.fill(".newchat .field.name", "S003 Shop signs");
+  assert.equal(await app.text('.newchat .kinds [aria-selected="true"]'), "Plan item");
+  assert.equal(await app.text(".newchat .items [aria-selected=true] .id"), "S003");
+  assert.equal(await app.text(".newchat .title .id"), "S003");
+  assert.equal(await app.js(`document.querySelector(".newchat .field.name").value`), "Shop signs", "the id moves out of the name");
+  await app.click(".newchat .send");
   assert.equal((await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread"))[0].title, "S003 Shop signs");
 });
 
@@ -106,22 +106,22 @@ flow("a fix: a listed one, or a new one written to FIXES.md", async (app) => {
   await app.click(".side .nav .new");
   await app.until(dialog);
   await app.kind("fix");
-  assert.deepEqual(await app.texts(".items [role=option] .id"), ["F002", "F001", "F003"], "the fixes, then a new one with the next free id");
-  await app.press("Escape");
-  await app.until(`!${dialog}`, "the dialog closes");
+  assert.deepEqual(await app.texts(".newchat .items [role=option] .id"), ["F002", "F001", "F003"], "the fixes, then a new one with the next free id");
+  await app.click(".side .list .row", "F002 Stair rails");
+  await app.until(`!${dialog}`, "opening a thread leaves the new chat page");
   // A fix is no step: the map leaves it out.
-  await app.click(".tab.map");
-  await app.until(`document.querySelector("div.map svg .area")`, "the map");
+  await app.click(".side .nav .map");
+  await app.until(`document.querySelector("div.map .area")`, "the map");
   assert.doesNotMatch(await app.text("div.map"), /F00/);
 });
 
 flow("an id typed for a fix that isn't listed becomes the new fix", async (app) => {
   await app.click(".side .nav .new");
   await app.until(dialog);
-  await app.fill(".field.name", "F002 Latest fixes");
-  assert.equal(await app.text(".items [aria-selected=true] .id"), "F002");
-  assert.match(await app.text(".card .note"), /F002 is added to FIXES.md/);
-  await app.click(".btn.primary.start");
+  await app.fill(".newchat .field.name", "F002 Latest fixes");
+  assert.equal(await app.text(".newchat .items [aria-selected=true] .id"), "F002");
+  assert.match(await app.text(".newchat .note"), /F002 is added to FIXES.md/);
+  await app.click(".newchat .send");
   await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread");
   assert.equal((await app.threads())[0].title, "F002 Latest fixes");
 });
@@ -130,17 +130,17 @@ flow("the fix tab: New fix gives the F prefix and the thread starts as that fix"
   await app.click(".side .nav .new");
   await app.until(dialog);
   await app.kind("item");
-  await app.click(".items [role=option]", "Street lamps");
+  await app.click(".newchat .items [role=option]", "Street lamps");
   await app.kind("fix");
-  assert.equal(await app.count(".card .title .id"), 0, "the item picked before is dropped");
-  assert.equal(await app.count(".items [aria-selected=true]"), 0, "no fix picked for the person");
-  assert.match(await app.text(".card .note"), /A short name is needed|Pick a fix/);
-  await app.click(".items [role=option]", "New fix");
-  assert.equal(await app.text(".card .title .id"), "F002");
-  assert.equal(await app.js(`document.querySelector(".field.name").value`), "", "the item's name doesn't stay");
-  await app.fill(".field.name", "Lamp flicker");
-  assert.match(await app.text(".card .note"), /F002 is added to FIXES.md/);
-  await app.click(".btn.primary.start");
+  assert.equal(await app.count(".newchat .title .id"), 0, "the item picked before is dropped");
+  assert.equal(await app.count(".newchat .items [aria-selected=true]"), 0, "no fix picked for the person");
+  assert.match(await app.text(".newchat .note"), /A short name is needed|Pick a fix/);
+  await app.click(".newchat .items [role=option]", "New fix");
+  assert.equal(await app.text(".newchat .title .id"), "F002");
+  assert.equal(await app.js(`document.querySelector(".newchat .field.name").value`), "", "the item's name doesn't stay");
+  await app.fill(".newchat .field.name", "Lamp flicker");
+  assert.match(await app.text(".newchat .note"), /F002 is added to FIXES.md/);
+  await app.click(".newchat .send");
   const [t] = await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread");
   assert.equal(t.title, "F002 Lamp flicker");
   assert.equal(t.item, "F002");
@@ -153,10 +153,10 @@ flow("an id typed for the next fix, small letters too, starts that fix and not a
   await app.click(".side .nav .new");
   await app.until(dialog);
   await app.kind("item");
-  await app.click(".items [role=option]", "Street lamps");
-  await app.fill(".field.name", "f003 Lamp flicker");
-  assert.equal(await app.text('.kinds [aria-selected="true"]'), "Fix");
-  assert.equal(await app.text(".card .title .id"), "F003");
+  await app.click(".newchat .items [role=option]", "Street lamps");
+  await app.fill(".newchat .field.name", "f003 Lamp flicker");
+  assert.equal(await app.text('.newchat .kinds [aria-selected="true"]'), "Fix");
+  assert.equal(await app.text(".newchat .title .id"), "F003");
   await app.press("Enter");
   const [t] = await app.untilCore(() => app.threads(), (l) => l.length === 1, "the thread");
   assert.equal(t.title, "F003 Lamp flicker");
@@ -166,18 +166,20 @@ flow("an id typed for the next fix, small letters too, starts that fix and not a
 
 flow("a folder with no plan: a thread with no item, named before it starts", async (app) => {
   await app.answer({ open: app.project("Loose") });
-  await app.click(".side .bottom .project");
+  await app.click(".side .top .project-name");
   await app.click(".menu button", "Open another folder");
-  await app.until(`document.querySelector(".side .bottom .project").textContent.includes("Loose")`, "Loose becomes the project");
-  // The page is the folder's own, with the way to start: no plan is not a problem (F004).
+  await app.until(`document.querySelector(".side .top .project-name").textContent.includes("Loose")`, "Loose becomes the project");
+  assert.equal(await app.text(".head .crumbs .name"), "New chat", "switching lands on a new chat page");
+  await app.click(".side .nav .map");
+  // The map page is the folder's own, with the way to start: no plan is not a problem (F004).
   await app.until(`document.querySelector(".map .plain h2")?.textContent === "Loose"`, "the plain folder's page");
   const page = await app.js<string>(`document.querySelector(".map .plain").textContent`);
   assert.doesNotMatch(page, /PROGRESS|can't be drawn/);
   await app.click(".map .plain button", "New thread");
   await app.until(dialog);
-  assert.equal(await app.count(".card [role=option]"), 0, "no plan, no fixes: nothing to pick");
-  assert.equal(await app.count(".card > input.field"), 0, "and nothing to search");
-  assert.equal(await app.js(`document.activeElement?.matches(".field.name")`), true, "the name has the focus");
+  assert.equal(await app.count(".newchat [role=option]"), 0, "no plan, no fixes: nothing to pick");
+  assert.equal(await app.count(".newchat .search"), 0, "and nothing to search");
+  assert.equal(await app.js(`document.activeElement?.matches(".newchat textarea")`), true, "the message box has the focus");
   const t = await (async () => {
     await app.press("Escape");
     return app.newThread({ name: "Scratch work" });

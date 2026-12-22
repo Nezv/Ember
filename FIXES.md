@@ -28,3 +28,6 @@ Repairs to finished work, kept outside the plan: "If a thread is a fix then it's
 - Wrong (Nez · chat 2026-12-05): "Please set up Support as a non-project Ember space. It says [it] doesn't have a PROGRESS.md so I can't start threads."
 - Cause: not the start itself (the New thread dialog already asked only a name there). A project with no thread open shows its map, and for a folder with no plan that page said only "The plan can't be drawn. This project has no plan yet: …PROGRESS.md is missing.", with nothing there to start a thread from.
 - Changed: a folder with no project.toml and no plan is a plain folder: its page shows its name and a New thread button; nothing is added to the folder. A project whose plan is missing or broken keeps its message, with a New thread button under it. Check: f004-plain-folder.
+
+## [~] F005 · Workstation Blocked Threads
+> thread: #187

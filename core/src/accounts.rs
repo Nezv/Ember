@@ -62,7 +62,7 @@ impl Default for Settings {
             skip_permissions: true,
             extra_args: vec![],
             project_dir: None,
-            default_model: Some("sonnet".into()),
+            default_model: Some("opus".into()),
             default_effort: Some("medium".into()),
             extra: Default::default(),
         }
@@ -289,6 +289,6 @@ mod tests {
         assert_eq!(s.accounts.len(), 2);
         assert_eq!(s.accounts[0].id, "main");
         assert_eq!(s.other_account("main").unwrap().id, "sub");
-        assert_eq!(Settings::from_value(serde_json::Value::Null).default_model.as_deref(), Some("sonnet"));
+        assert_eq!(Settings::from_value(serde_json::Value::Null).default_model.as_deref(), Some("opus"));
     }
 }

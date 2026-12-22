@@ -42,6 +42,61 @@ fn str_of(args: &Value, k: &str) -> Option<String> {
     args[k].as_str().map(String::from)
 }
 
+/// The bridge's paths, as Android's `workstation/bridge.py` ALLOWED_PATHS lists them: the window
+/// uses the same calls as the Android app (chat, seats, catalog, Dispatch and Decision cards, jobs,
+/// threads, quotas, reports).
+const STATION_PATHS: &[&str] = &[
+    "/health", "/chat", "/seats", "/send", "/interrupt", "/picture", "/image", "/effort", "/config", "/reset",
+    "/jobs", "/job/cancel", "/job/delete",
+    "/wakes", "/wake/schedule", "/wake/cancel",
+    "/proposal/approve", "/proposal/update", "/proposal/cancel",
+    "/choice/select", "/choice/dismiss",
+    "/threads", "/thread/create", "/thread/read", "/thread/send", "/thread/stop",
+    "/models", "/workspaces", "/usage", "/consumption", "/reports", "/report",
+];
+
+fn station_path(path: &str) -> bool {
+    STATION_PATHS.contains(&path)
+}
+
+/// How long a call may take: the readers that run a CLI (`agy models`, codex's limits) get more
+/// than Android's 20 s; approving a card writes every job at once.
+fn station_timeout(path: &str) -> std::time::Duration {
+    std::time::Duration::from_secs(match path {
+        "/models" | "/usage" | "/consumption" | "/image" | "/picture" => 25,
+        "/proposal/approve" | "/thread/create" | "/choice/select" => 20,
+        _ => 12,
+    })
+}
+
+/** Relay to the same PC service used over USB/Tailscale. The UI never sees the bearer. */
+fn workstation(args: &Value) -> anyhow::Result<Value> {
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, TcpStream};
+    let path = args["path"].as_str().unwrap_or_default();
+    anyhow::ensure!(station_path(path), "Unknown chat action");
+    let file = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("AppData not found"))?
+        .join("AntigravityRemote/config.json");
+    let config: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+    let token = config["token"].as_str().unwrap_or_default();
+    anyhow::ensure!(token.len() >= 32 && token.bytes().all(|b| b.is_ascii_graphic()), "Check Workstation pairing");
+    let body = serde_json::to_vec(&args["body"])?;
+    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, 8766))
+        .map_err(|_| anyhow::anyhow!("Start the Workstation bridge on this computer."))?;
+    let timeout = Some(station_timeout(path));
+    socket.set_read_timeout(timeout)?;
+    socket.set_write_timeout(timeout)?;
+    write!(socket, "POST {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len())?;
+    socket.write_all(&body)?;
+    let mut response = String::new();
+    socket.take(24 * 1024 * 1024).read_to_string(&mut response)?;
+    let (head, data) = response.split_once("\r\n\r\n").ok_or_else(|| anyhow::anyhow!("Invalid bridge reply"))?;
+    let reply: Value = serde_json::from_str(data)?;
+    anyhow::ensure!(head.split_whitespace().nth(1)==Some("200"), "{}",reply["error"].as_str().unwrap_or("Workstation bridge needs an update or pairing"));
+    Ok(reply)
+}
+
+
 impl Module for Ember {
     fn id(&self) -> &'static str {
         "ember"
@@ -89,6 +144,7 @@ impl Module for Ember {
         let a = &args;
         let done = Ok(Value::Null);
         match cmd {
+            "workstation" => workstation(a).map_err(err),
             // Lists the threads saved at the last close again, and runs the ones in `start`.
             "resume_saved" => {
                 let start: Vec<u32> = serde_json::from_value(a["start"].clone()).unwrap_or_default();
@@ -447,5 +503,22 @@ mod tests {
         assert_eq!(back["defaultEffort"], "high");
         assert_eq!(back["modules"]["breeze"]["helperPath"], "", "Shell's fields are untouched");
         assert_eq!(back["appName"], "Workbench");
+    }
+
+    #[test]
+    fn the_relay_takes_every_path_the_android_app_uses_and_nothing_else() {
+        // Android `workstation/bridge.py` ALLOWED_PATHS: the Dispatch Card, Decision card, catalog,
+        // seats, quotas and threads go through the same relay as the chat.
+        for path in ["/chat", "/send", "/config", "/seats", "/models", "/consumption", "/reset", "/proposal/approve", "/proposal/update",
+            "/proposal/cancel", "/choice/select", "/choice/dismiss", "/job/cancel", "/jobs", "/threads", "/thread/read", "/workspaces", "/report"] {
+            assert!(station_path(path), "{path}");
+        }
+        for path in ["", "/", "/admin", "/chat/../x", "proposal/approve", "/PROPOSAL/APPROVE"] {
+            assert!(!station_path(path), "{path}");
+        }
+        assert!(station_timeout("/models") > station_timeout("/chat"), "slow readers get Android's 20 s and more");
+        assert_eq!(station_timeout("/consumption").as_secs(), 25);
+        let refused = workstation(&serde_json::json!({"path": "/admin", "body": {}})).unwrap_err();
+        assert_eq!(refused.to_string(), "Unknown chat action");
     }
 }

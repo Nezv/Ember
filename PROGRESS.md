@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** S009 done (pictures in the chat: pasted, read, shown; merged 2026-12-05, waits for the new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S014 done (one map for every project: STANDARD.md, Make Alive's 214-item plan in Ember's map, fit to the pane, areas fold; waits for the new install). S013 done (a new chat is a composer: account, kind/item, short name, model/effort and the first message at the bottom, the symbol in the middle; sending with none starts an empty waiting thread). Breeze's S006 done in Breeze's plan (modes with no lock, on the page; Shell's tray and start-with-Windows are Shell's). S011+S012 done (black/white/grey Light and Dark, icons excepted; project selection on top with the tool row below, no tabs/search/keys/report pane; the map is Make Alive's project_map.html design in Ember). S010 done (no questions at a restart: saved threads back ended under History, none relaunched; switching project shows its own list and lands on a new chat; waits for the new install). S009 done (pictures in the chat: pasted, read, shown; merged 2026-12-05, waits for the new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format
 
@@ -73,6 +73,37 @@ Everything a person does in Ember's window works, and a test does it the way a p
 - [x] 3.1.1.4 · History replaces Fold: one flat list, the ended and archived threads only with History on, under "Ended"; no folders
 - [x] 3.1.1.5 · Tests for opening, new thread on each account, names and items, fixes, a folder with no plan, talking, stopping, rename, move, end/resume/close, project switching, the account filter, History, archive, keys, the map, search, panes, close and reopen, model and effort, usage
 - The tests found five more bugs, all fixed: Esc in rename saved the name; the New thread dialog and Search never took the focus; Esc didn't close the dialog unless the focus was in it; ⋮ → Archive archived the thread a closing tab showed next, not the one the menu opened on; bringing back the saved threads with none ticked left the list empty until the next change.
+
+### [x] 3.1.2 · No questions at a restart; a project switch lands on a new chat
+> id: S010 | needs: S007 | size: S | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D18 | see: test/ui/app.test.ts, VERIFY reopen-list, projects-switcher
+- [x] 3.1.2.1 · At a restart nothing is asked and nothing relaunches: the saved threads come back listed, ended, under History; Resume on a thread still starts it by hand
+- [x] 3.1.2.2 · Switching project shows that project's own list at once (no filter carried over), keeps its tabs, and lands on a new chat page with nothing selected; the Map tab still opens the map
+
+### [x] 3.1.3 · Black, white and grey, in Light and in Dark
+> id: S011 | needs: S007 | size: S | tags: #ember #shell | test: npm test in Ember, then in Shell; screenshots in both themes | from: D19 | see: VERIFY theme-mono
+- [x] 3.1.3.1 · Every token in Shell's app.css is a grey in both themes; the accent is inverted ink, status a ladder of greys; the module icons keep their colours
+- [x] 3.1.3.2 · Dark is the first-run default; Light/Dark/System stay choosable; map fills come in fill+text pairs readable in both themes
+
+### [x] 3.1.4 · The left panel on top, no tabs; the map from project_map.html
+> id: S012 | needs: S011 | size: L | tags: #ember | test: npm test in Ember, then in Shell | from: D21 | see: test/ui/app.test.ts, test/map.test.ts, VERIFY projects-switcher, map-overview, map-filter
+- [x] 3.1.4.1 · Project selection at the top of the left pane (list symbol and centred name open it downwards, config at the right end); below it Threads, New Thread, Map, Filter, History, Theme; search gone
+- [x] 3.1.4.2 · No tab strip, no Ember keys, no report pane: the list and the map open threads; Threads/Map switch the page, everything else falls back to the new-chat page
+- [x] 3.1.4.3 · The map is tools/project_map.html's design (stage, box clusters, pills, legend filter, hover tooltip) drawn from the plan and threads; clicking a box opens its newest thread's chat; the old overview/area layout logic is gone
+
+### [x] 3.1.5 · A new chat is a composer, not a dialog
+> id: S013 | needs: S012 | size: M | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D22 | see: test/ui/app.test.ts, test/ui/threads.test.ts, VERIFY new-thread-account, f002-dialog
+- [x] 3.1.5.1 · With no thread open the page keeps the symbol in the middle and a message box at the bottom: account, kind/item or fix, short name (offered from the item or the first line), model and effort chosen there
+- [x] 3.1.5.2 · Sending starts the thread (on that account, with that model/effort) and delivers the message as its first prompt; sending with none starts an empty waiting thread, its chat showing the symbol too
+- [x] 3.1.5.3 · The new-thread dialog is gone; +, project switches and the map's plain/problem pages fall back to this page
+
+### [x] 3.1.6 · One map for every project
+> id: S014 | needs: S012 | size: L | tags: #ember | test: npm test (with npm run test:ui) in Ember | from: D10, D21 | see: skills/project-map/STANDARD.md, test/map.test.ts, test/ui/map.test.ts, VERIFY map-make-alive
+- [x] 3.1.6.1 · skills/project-map/STANDARD.md: one plan file per project (PROGRESS.md or the `plan` of map.json), two heading forms, five statuses, a thread's title starts with its item's id; the map view is the only map definition
+- [x] 3.1.6.2 · The core reads Make Alive's weekly plan (flat form: `### Phase N`, `### P### · [TAG] title`, `**Owner:**`), map.json's short area names and overrides; all items (220 in 14 areas with Survivor minds), same ids, short names, tags and owners as project_map.py
+- [x] 3.1.6.3 · The layout picks the box columns that fill the pane best and scales to fit, so nothing is off the page at 1920x1080 and at smaller panes; the circle stays in the middle
+- [x] 3.1.6.4 · An area folds to its pill (click the pill; Fold all / Unfold all), kept per project; Unsorted starts folded
+- [x] 3.1.6.5 · Statuses done / running / partly done / to do / skipped, owner tags and gate rings as project_map.html had them; a title starting with `P015` (or `P155W2`) lands on its item
+- [x] 3.1.6.6 · The status file (map.json `status`, default map_status.json; agents write it with skills/project-map/map_set.py or Make Alive's project_map.py --set) wins over every thread state; parts (`P202a`) count toward their task; the standard carries the worker prompt's "update the map on delivery" line
 
 ## 3.2 · Pictures
 > tags: #ember

@@ -1,25 +1,34 @@
 <script lang="ts">
-  // The left pane, as Obsidian's file explorer: the pane's tabs (threads, search), its tool row
-  // (new thread, account filter, History), the current project's threads as one flat list (the
-  // ended ones only with History on, after the others), and at the bottom the project switcher
-  // (Obsidian's vault switcher) and settings.
   import { open } from "@tauri-apps/plugin-dialog";
   import Icon from "@shell/Icon.svelte";
   import { api, settings, type ThreadInfo } from "./ipc";
   import * as rules from "./projects";
-  import { accountLabel, app, baseName, ember, fixSelection, keep, listed, newThread, openThread, projectName, projects, root, showError } from "./store.svelte";
+  import { accountLabel, app, baseName, fixSelection, keep, listed, newThread, openThread, projectName, projects, root, showChat, showError, showMap } from "./store.svelte";
   import { shell, flipTheme } from "@shell/shell.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
-  import ReportPane from "./ReportPane.svelte";
 
+  $effect(() => {
+    let live = true;
+    const check = () => api.station<{ok:boolean}>("/health",{}).then(() => {if(live) app.connected=true;}).catch(() => {if(live) app.connected=false;});
+    check();
+    const timer=setInterval(check,15000);
+    return () => {live=false; clearInterval(timer);};
+  });
 
   let accounts = $derived(settings()?.accounts ?? []);
-  let shown = $derived(rules.flat(listed(), app.history));
+  const seats = ["Orchestration", "Evaluator"] as const;
+  let leads = $derived(seats.flatMap(title => {
+    const lead = app.threads.find(t => !t.archived && t.title === title && rules.norm(t.project) === rules.norm(root()));
+    return lead ? [lead] : [];
+  }));
+  let shown = $derived(rules.flat(listed().filter(t => !leads.includes(t)), app.history));
+
+  async function visit(t: ThreadInfo) {
+    if (rules.norm(t.project) !== rules.norm(root())) await switchProject(t.project);
+    openThread(t.id);
+  }
   let project = $derived(settings()?.projectDir ?? null);
   let name = $derived(project ? projectName(project) : null);
-  let away = $derived(rules.elsewhere(app.threads, root()));
-  /** A thread's final report, opened from the map: it takes the list's place until closed. */
-  let reported = $derived(ember.report === null ? undefined : app.threads.find((t) => t.id === ember.report));
 
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
   let pop = $state<{ kind: "filter" | "project"; x: number; y: number } | null>(null);
@@ -45,10 +54,10 @@
     return `Usage limit: resets ${time}${t.limit.resetsAt ? "" : " (about)"}`;
   }
 
-  function popAt(kind: "filter" | "project", e: MouseEvent, up = false) {
+  function popAt(kind: "filter" | "project", e: MouseEvent) {
     e.stopPropagation();
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    pop = pop?.kind === kind ? null : { kind, x: r.left, y: up ? r.top - 6 : r.bottom + 4 };
+    pop = pop?.kind === kind ? null : { kind, x: r.left, y: r.bottom + 4 };
   }
 
   function setFilter(id: string) {
@@ -64,6 +73,7 @@
 
   async function switchProject(dir: string) {
     pop = null;
+    app.seat = "Orchestration";
     if (project && rules.norm(dir) === rules.norm(project)) return;
     try {
       // The view moves first, so the list the core sends back lands in the new project.
@@ -87,12 +97,6 @@
     }
     await switchProject(dir);
   }
-
-
-  /** The search field takes the keys as it opens (a click on Search leaves the focus on the button). */
-  function focus(el: HTMLInputElement) {
-    el.focus();
-  }
 </script>
 
 {#snippet marks(c: rules.Counts)}
@@ -105,54 +109,65 @@
 {#snippet row(t: ThreadInfo)}
   <div
     class="row"
-    class:active={!app.view.map && app.view.selected === t.id}
+    class:active={!app.seat && !app.view.map && app.view.selected === t.id}
     class:ended={rules.isEnded(t)}
     data-id={t.id}
-    role="tab"
+    role="button"
     tabindex="0"
-    aria-selected={app.view.selected === t.id}
+    aria-pressed={app.view.selected === t.id}
     title="Thread #{t.number} · {t.title}"
-    onclick={() => openThread(t.id)}
-    onkeydown={(e) => e.key === "Enter" && openThread(t.id)}
+    onclick={() => visit(t)}
+    onkeydown={(e) => e.key === "Enter" && visit(t)}
     oncontextmenu={(e) => {
       e.preventDefault();
       menu = { x: e.clientX, y: e.clientY, t };
     }}
   >
     <span class="state" title={limitText(t)}><span class="sq {t.status}"></span><span class="word">{t.archived ? "archived" : SHORT[t.status]}</span></span>
-    <span class="name">{t.title}</span>
+    <span class="name">{leads.includes(t) && t.title === "Orchestration" ? "Orchestrator" : t.title}</span>
     <span class="acc" class:first={t.account === accounts[0]?.id}>{accountLabel(t.account)}</span>
   </div>
 {/snippet}
 
 <aside class="side">
   <div class="top" data-tauri-drag-region>
-    <button class="tool" class:on={!app.searching} title="Threads" onclick={() => ((app.searching = false), (app.query = ""))}><Icon name="threads" size={18} /></button>
-    <button class="tool" class:on={app.searching} title="Search threads" onclick={() => (app.searching = !app.searching)}><Icon name="search" size={18} /></button>
+    <button class="project-name" title={project ?? "Choose a project"} onclick={(e) => popAt("project", e)}>
+      <span>{name ?? "Choose a project"}</span>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="tool" title="Settings" onclick={() => (shell.showSettings = true)}><Icon name="gear" size={17} /></button>
   </div>
 
   <div class="nav">
-    <button class="tool new" title="New thread (Ctrl+N)" onclick={() => newThread()} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
-    <button class="tool" class:on={app.filter !== "all"} title="Show the threads of: {app.filter === 'all' ? 'every account' : accountLabel(app.filter)}" onclick={(e) => popAt("filter", e)}>
+    <button class="tool threads" class:on={!app.view.map} aria-pressed={!app.view.map} title="Threads: the chat page" onclick={() => showChat()}>
+      <Icon name="threads" size={18} />
+    </button>
+    <button class="tool new" title="New thread" onclick={() => newThread()} disabled={!app.ready}><Icon name="new-thread" size={18} /></button>
+    <button class="tool map" class:on={app.view.map} aria-pressed={app.view.map} title="Map: the project map" onclick={() => showMap()}>
+      <!-- Inline, as the old Map tab drew it: the "map" icon only exists in newer Shell builds;
+           in an older one Icon falls back to a square. -->
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" /></svg>
+    </button>
+    <button class="tool filter" class:on={app.filter !== "all"} title="Show the threads of: {app.filter === 'all' ? 'every account' : accountLabel(app.filter)}" onclick={(e) => popAt("filter", e)}>
       <Icon name="filter" size={18} />
     </button>
     <button class="tool history" class:on={app.history} aria-pressed={app.history} title={app.history ? "Hide the ended threads" : "History: show the ended threads"} onclick={flipHistory}>
       <Icon name="history" size={18} />
     </button>
+    <button class="tool theme" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={17} /></button>
   </div>
 
-  {#if app.searching}
-    <input class="field search" placeholder="Search threads…" bind:value={app.query} use:focus onkeydown={(e) => e.key === "Escape" && ((app.query = ""), (app.searching = false))} />
-  {/if}
-
-  {#if reported}
-    <ReportPane thread={reported} />
-  {:else}
+  <div class="leads">
+    <button class="lead" class:selected={!!app.seat} onclick={() => app.seat="Orchestration"}>
+      <span class="lamp" class:online={app.connected}></span>Orchestrator
+    </button>
+    <div class="rule">Threads</div>
+  </div>
   <div class="list">
     {#each shown.live as t (t.id)}{@render row(t)}{/each}
     {#if !shown.live.length && !shown.ended.length}
       <p class="empty">
-        {app.query ? "No thread by that name." : "No threads here yet."}
+        No threads here yet.
         {#if shown.hidden}<br />{shown.hidden} ended: History shows {shown.hidden === 1 ? "it" : "them"}.{/if}
       </p>
     {/if}
@@ -160,22 +175,6 @@
       <div class="rule">Ended</div>
       {#each shown.ended as t (t.id)}{@render row(t)}{/each}
     {/if}
-  </div>
-  {/if}
-
-  <div class="bottom">
-    <button class="project" title={project ?? "Choose a project"} onclick={(e) => popAt("project", e, true)}>
-      <Icon name="updown" size={15} />
-      <span>{name ?? "Choose a project"}</span>
-    </button>
-    {#if away.working || away.waiting}
-      <button class="away" title="In the other projects: {away.working} working, {away.waiting} waiting for you" onclick={(e) => popAt("project", e, true)}>
-        {@render marks(away)}
-      </button>
-    {/if}
-    <span class="grow"></span>
-    <button class="tool" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={17} /></button>
-    <button class="tool" title="Settings" onclick={() => (shell.showSettings = true)}><Icon name="gear" size={17} /></button>
   </div>
 </aside>
 
@@ -194,7 +193,7 @@
     {/each}
   </div>
 {:else if pop?.kind === "project"}
-  <div class="menu up" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
+  <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
     <div class="label">Projects</div>
     <div class="projects">
       {#each projects() as p (p.path)}
@@ -223,11 +222,43 @@
   }
   .top {
     height: var(--header);
+    display: grid;
+    grid-template-columns: 28px 1fr 28px;
+    align-items: center;
+    padding: 0 6px;
+    flex: none;
+    border-bottom: 1px solid var(--line);
+  }
+  .top .tool {
+    color: var(--muted);
+  }
+  .project-name {
+    grid-column: 2;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 10px;
-    flex: none;
+    justify-content: center;
+    gap: 6px;
+    border: none;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-family: var(--display);
+    font-size: 14px;
+    text-align: center;
+    padding: 4px 8px;
+    border-radius: 6px;
+    cursor: default;
+    min-width: 0;
+  }
+  .project-name svg { flex: none; }
+  .project-name span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .project-name:hover {
+    background: var(--sunken);
   }
   .nav {
     display: flex;
@@ -239,9 +270,11 @@
   .tool {
     color: var(--muted);
   }
-  .search {
-    margin: 0 10px 8px;
-  }
+  .leads { flex: none; padding: 0 8px; }
+  .lead { display:flex; width:100%; align-items:center; gap:16px; color:var(--ink-2); font:600 13px var(--sans,system-ui); padding:10px 12px; border-radius:7px; }
+  .lead:hover,.lead.selected { background:var(--sunken); color:var(--ink); }
+  .lamp { width:14px; height:14px; border-radius:5px; background:var(--muted); }
+  .lamp.online { background:#25b761; }
   .list {
     flex: 1;
     overflow-y: auto;
@@ -324,63 +357,9 @@
     font-size: 12px;
     margin: 4px 12px;
   }
-  .bottom {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    height: 46px;
-    padding: 0 8px 0 10px;
-    border-top: 1px solid var(--line);
-    flex: none;
-  }
-  .project {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    border: none;
-    background: none;
-    color: var(--ink);
-    padding: 4px 8px;
-    border-radius: 6px;
-    cursor: default;
-  }
-  .project :global(svg) {
-    color: var(--muted);
-    flex: none;
-  }
-  .project span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .project:hover {
-    background: var(--sunken);
-  }
-  .grow {
-    flex: 1;
-  }
-  .menu.up {
-    transform: translateY(-100%);
-    min-width: 230px;
-  }
   .projects {
     max-height: 60vh;
     overflow-y: auto;
-  }
-  .away {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-    border: none;
-    background: none;
-    padding: 3px 4px;
-    border-radius: 6px;
-    cursor: default;
-  }
-  .away:hover {
-    background: var(--sunken);
   }
   .busy {
     display: inline-flex;
@@ -390,8 +369,8 @@
     color: var(--ink-2);
   }
   .wait {
-    background: var(--warning);
-    color: #fff;
+    background: var(--ink);
+    color: var(--paper);
     border-radius: 8px;
     font-size: 11px;
     padding: 0 6px;

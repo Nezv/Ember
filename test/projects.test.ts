@@ -47,38 +47,38 @@ test("each project's working and waiting threads are counted, and the others' to
   assert.deepEqual(p.elsewhere(threads, "C:\\G\\Vox"), { working: 2, waiting: 1 });
 });
 
-test("switching restores each project's own tabs, selection and history", () => {
+test("switching keeps each project's own tabs and history, and lands on a new chat", () => {
   const views: Record<string, p.View> = {};
   let view = p.emptyView();
   p.openIn(view, 1);
   p.openIn(view, 2);
   const a = structuredClone(view);
   view = p.switchRoot(views, p.norm(A), view, p.norm(B));
-  assert.deepEqual(view, p.emptyView());
-  p.fixView(view, p.inProject(threads, B), false);
-  assert.equal(view.selected, 4, "a project opened for the first time shows its newest thread");
+  assert.deepEqual(view, { ...p.emptyView(), fresh: false, map: false }, "a project opened for the first time lands on a new chat, with nothing selected");
+  p.fixView(view, p.inProject(threads, B));
+  assert.equal(view.selected, null, "switching does not open the newest thread for you");
   p.openIn(view, 3);
   view = p.switchRoot(views, p.norm(B), view, p.norm(A));
-  p.fixView(view, p.inProject(threads, A), false);
-  assert.deepEqual([view.tabs, view.selected, view.back], [a.tabs, a.selected, a.back]);
+  p.fixView(view, p.inProject(threads, A));
+  assert.deepEqual([view.tabs, view.selected, view.back], [a.tabs, null, a.back], "Alpha's tabs and history are kept; the page lands fresh");
   view = p.switchRoot(views, p.norm(A), view, p.norm(B));
-  assert.deepEqual([view.tabs, view.selected, view.back], [[4, 3], 3, [4]]);
+  assert.deepEqual([view.tabs, view.selected, view.back], [[3], null, []], "Beta's tabs are kept too, still with nothing selected");
 });
 
 test("a view only ever holds its project's threads", () => {
   const view = { ...p.emptyView(), tabs: [1, 3], selected: 3, back: [3, 1], fresh: false };
-  p.fixView(view, p.inProject(threads, A), false);
+  p.fixView(view, p.inProject(threads, A));
   assert.deepEqual([view.tabs, view.selected], [[1], 1]);
   p.goIn(view, "back", (id) => id !== 3);
   assert.equal(view.selected, 1);
-  // While saved threads wait to be brought back, their tabs are kept.
+  // A tab whose thread is not in this project's list is dropped, never held for later.
   const waiting = { ...p.emptyView(), tabs: [9], selected: null };
-  p.fixView(waiting, [], true);
-  assert.deepEqual(waiting.tabs, [9]);
+  p.fixView(waiting, []);
+  assert.deepEqual(waiting.tabs, []);
   // Closing every tab stays closed.
   const closed = { ...p.emptyView(), tabs: [1], selected: 1, fresh: false };
   p.closeIn(closed, 1);
-  p.fixView(closed, p.inProject(threads, A), false);
+  p.fixView(closed, p.inProject(threads, A));
   assert.deepEqual([closed.tabs, closed.selected], [[], null]);
 });
 
@@ -97,18 +97,26 @@ test("the item picker: Now first, then started, open, done; a name to start with
   assert.equal(p.shortNameError("Map data"), "");
 });
 
-test("the map is the project's page: showing it keeps the tabs, opening a thread leaves it", () => {
+test("the map is the project's page: showing it keeps the tabs, opening a thread or the chat page leaves it", () => {
   const v = p.emptyView();
   p.openIn(v, 3);
   p.showMapIn(v);
   assert.equal(v.map, true);
   assert.deepEqual([v.tabs, v.selected], [[3], 3], "the tabs stay as they were");
+  p.showChatIn(v);
+  assert.equal(v.map, false, "the Threads button leaves the map");
+  p.newChatIn(v);
+  assert.deepEqual([v.tabs, v.selected, v.map], [[3], null, false], "a new chat clears the selection and the map, keeping the tabs");
+  p.fixView(v, p.inProject(threads, A));
+  assert.equal(v.selected, null, "and stays on the new chat: fixView does not reopen a thread");
+  assert.equal(v.fresh, false);
+  p.showMapIn(v);
   p.openIn(v, 4);
   assert.equal(v.map, false);
   p.showMapIn(v);
   const kept = p.switchRoot({}, "a", v, "b");
-  assert.equal(kept.map, undefined, "another project opens as it was left");
-  assert.equal(p.switchRoot({ a: v }, "b", kept, "a").map, true);
+  assert.equal(kept.map, false, "another project opens on a new chat, not on the map");
+  assert.equal(p.switchRoot({ a: v }, "b", kept, "a").map, false, "coming back lands fresh too; the Map tab shows the map again");
 });
 
 test("the picker's fixes: started, then open, then merged; found by id or name", () => {

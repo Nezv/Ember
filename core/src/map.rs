@@ -37,9 +37,15 @@ pub struct MapCache {
     kept: Mutex<HashMap<PathBuf, (SystemTime, Arc<PlanMap>)>>,
 }
 
-/// The folder holding project.toml at or above `folder` (a worktree's own, first), else `folder`.
+/// The folder holding `map.json` or `project.toml` at or above `folder` (a worktree's own, first),
+/// else the folder holding `PROGRESS.md` or `FIXES.md` at or above `folder`, else `folder`.
 pub fn project_root(folder: &Path) -> PathBuf {
-    folder.ancestors().find(|d| d.join("project.toml").is_file()).unwrap_or(folder).to_path_buf()
+    folder
+        .ancestors()
+        .find(|d| d.join("map.json").is_file() || d.join("project.toml").is_file())
+        .or_else(|| folder.ancestors().find(|d| d.join("PROGRESS.md").is_file() || d.join("FIXES.md").is_file()))
+        .unwrap_or(folder)
+        .to_path_buf()
 }
 
 /// A `key = "value"` of project.toml, in its `[section]` ("" = the top). Enough for the two keys
@@ -79,15 +85,26 @@ impl MapCache {
     pub fn get(&self, folder: &Path, run: impl Fn(&Path) -> Result<String, String>) -> Arc<PlanMap> {
         let root = project_root(folder);
         let toml = std::fs::read_to_string(root.join("project.toml")).unwrap_or_default();
-        let name = toml_value(&toml, "", "name").unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-        let file = root.join(toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
+        let (cfg, cfg_error) = match crate::plan::load_config(&root) {
+            Ok(c) => (c, None),
+            Err(e) => (Default::default(), Some(e)),
+        };
+        let name = cfg
+            .name
+            .clone()
+            .or_else(|| toml_value(&toml, "", "name"))
+            .unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        let file = crate::plan::map_plan_file(&root, &cfg);
         let base = PlanMap { name, root: root.to_string_lossy().into_owned(), file: file.to_string_lossy().into_owned(), phases: Value::Null, ..Default::default() };
         let Ok(modified) = std::fs::metadata(&file).and_then(|m| m.modified()) else {
-            if !root.join("project.toml").is_file() {
+            if !root.join("project.toml").is_file() && !root.join("map.json").is_file() {
                 return Arc::new(PlanMap { plain: true, ..base });
             }
             return Arc::new(PlanMap { error: Some(format!("This project has no plan yet: {} is missing.", file.display())), ..base });
         };
+        // The plan, its map.json or the status file changing is a new read.
+        let newer = |f: PathBuf| std::fs::metadata(f).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
+        let modified = modified.max(newer(root.join("map.json"))).max(newer(crate::plan::status_file(&root, &cfg)));
         if let Some((t, map)) = self.kept.lock().unwrap().get(&file) {
             if *t == modified {
                 return map.clone();
@@ -96,7 +113,11 @@ impl MapCache {
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let mut map = PlanMap { now: now_line(&text), stamp: mtime_ms(modified), ..base };
         match run(&root).and_then(|json| serde_json::from_str::<Value>(&json).map_err(|e| format!("ws progress --json gave no plan: {e}"))) {
-            Ok(v) if v.is_array() => map.phases = v,
+            Ok(mut v) if v.is_array() => {
+                crate::plan::apply_config(&mut v, &cfg);
+                map.phases = v;
+                map.error = cfg_error;
+            }
             Ok(_) => map.error = Some("ws progress --json gave no list of phases".into()),
             Err(e) => map.error = Some(e),
         }
@@ -106,7 +127,12 @@ impl MapCache {
     }
 }
 
-/// The real parser: `python ws.py progress --json --now` in the project's folder.
+/// The native Rust parser for `PROGRESS.md` (replaces the removed `Workstation/ws.py`).
+pub fn native_runner() -> impl Fn(&Path) -> Result<String, String> + Send + Sync {
+    move |dir: &Path| crate::plan::parse_folder_json(dir)
+}
+
+/// Legacy external parser: `python ws.py progress --json --now` in the project's folder.
 pub fn ws_runner(script: PathBuf) -> impl Fn(&Path) -> Result<String, String> + Send + Sync {
     move |dir: &Path| {
         if !script.is_file() {
@@ -166,6 +192,21 @@ mod tests {
         drop(f);
         a.get(&dir, &run);
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+        // An agent delivering writes the status file: that is a new read too.
+        std::fs::write(dir.join("map.json"), "{}").unwrap();
+        let f = std::fs::File::options().write(true).open(dir.join("map.json")).unwrap();
+        f.set_modified(SystemTime::now() + std::time::Duration::from_secs(30)).unwrap();
+        drop(f);
+        a.get(&dir, &run);
+        assert_eq!(runs.load(Ordering::SeqCst), 3);
+        std::fs::write(dir.join("map_status.json"), r#"{"P001":["done",""]}"#).unwrap();
+        let f = std::fs::File::options().write(true).open(dir.join("map_status.json")).unwrap();
+        f.set_modified(SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
+        drop(f);
+        a.get(&dir, &run);
+        assert_eq!(runs.load(Ordering::SeqCst), 4);
+        a.get(&dir, &run);
+        assert_eq!(runs.load(Ordering::SeqCst), 4);
     }
 
     #[test]
@@ -189,12 +230,12 @@ mod tests {
         assert!(!m.plain && m.error.as_deref().unwrap().contains("no plan yet"));
     }
 
-    /// The real parser on this PC's Make Alive (not run by default).
+    /// The native parser on this PC's Make Alive (not run by default).
     #[test]
     #[ignore]
     fn real_plan_map() {
         let home = crate::accounts::home().join("Desktop").join("GitHub");
-        let run = ws_runner(home.join("Workstation").join("ws.py"));
+        let run = native_runner();
         let cache = MapCache::default();
         let t = std::time::Instant::now();
         let m = cache.get(&home.join("Make Alive"), &run);

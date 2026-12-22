@@ -4,6 +4,7 @@
   // long conversation is in the page (earlier parts on request), and a thread that is no
   // longer shown stops streaming to the window.
   import { tick } from "svelte";
+  import BurstIcon from "./BurstIcon.svelte";
   import { Chat, toolSummary, type Item } from "./chat.svelte";
   import ConfigBar from "./ConfigBar.svelte";
   import Icon from "@shell/Icon.svelte";
@@ -181,6 +182,9 @@
       {/if}
       {#if thread.task && !chat.items.some((i) => i.kind === "user")}
         <div class="user"><div class="bubble selectable">{thread.task}</div></div>
+      {/if}
+      {#if !chat.items.length && !thread.task}
+        <div class="bare"><BurstIcon size={48} /></div>
       {/if}
       {#each visible as it (it.key)}
         {#if it.kind === "user"}
@@ -563,6 +567,12 @@
     color: var(--ink);
     overflow-wrap: anywhere;
   }
+  .bare {
+    display: flex;
+    justify-content: center;
+    padding: 48px 0 8px;
+    opacity: 0.85;
+  }
   .round {
     width: 30px;
     height: 30px;
@@ -571,7 +581,7 @@
     display: grid;
     place-items: center;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
     cursor: pointer;
   }
   .round:hover {

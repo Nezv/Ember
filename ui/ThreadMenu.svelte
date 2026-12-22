@@ -1,15 +1,15 @@
 <script lang="ts">
-  // What can be done to a thread: from the page's ⋮, a right-click in the list or on a tab.
+  // What can be done to a thread: from the page's ⋮ or a right-click in the list.
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, settings, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, shell, closeTab, openThread, showError } from "./store.svelte";
+  import { accountLabel, app, forgetThread, openThread, shell, showError } from "./store.svelte";
 
   let { thread, x, y, onClose }: { thread: ThreadInfo; x: number; y: number; onClose: () => void } = $props();
 
   let other = $derived(settings()?.accounts.find((a) => a.id !== thread.account));
   let working = $derived(thread.busy || thread.status === "running" || thread.status === "starting");
 
-  // Every action takes the thread as the menu opened on it: closing the menu (or a tab) can change
+  // Every action takes the thread as the menu opened on it: closing the menu can change
   // which thread the header shows, and the action must not follow it.
   function act(f: (t: ThreadInfo) => Promise<unknown>) {
     const t = thread;
@@ -35,7 +35,7 @@
       });
       if (!ok) return;
     }
-    closeTab(t.id);
+    forgetThread(t.id);
     api.archive(t.id, true).catch(showError);
   }
 

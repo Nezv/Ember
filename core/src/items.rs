@@ -32,7 +32,24 @@ pub trait PlanReader: Send + Sync {
     fn items(&self, folder: &str) -> anyhow::Result<Vec<Item>>;
 }
 
-/// The real reader: `python ws.py progress --json`, run in the folder.
+/// The native Rust plan reader: parses `PROGRESS.md` directly without `Workstation/ws.py`.
+#[derive(Default)]
+pub struct NativePlans;
+
+impl PlanReader for NativePlans {
+    fn items(&self, folder: &str) -> anyhow::Result<Vec<Item>> {
+        let file = crate::plan::resolve_plan_file(Path::new(folder));
+        if !file.is_file() {
+            return Ok(vec![]);
+        }
+        let text = std::fs::read_to_string(&file)
+            .map_err(|e| anyhow::anyhow!("the plan can't be read ({}): {e}", file.display()))?;
+        let json = crate::plan::parse_markdown(&text).to_string();
+        parse_plan(&json)
+    }
+}
+
+/// Legacy external reader: `python ws.py progress --json`, run in the folder.
 pub struct WsPlans {
     pub script: PathBuf,
 }
@@ -86,7 +103,11 @@ pub fn parse_plan(json: &str) -> anyhow::Result<Vec<Item>> {
     let mut out = vec![];
     for area in phases.iter().flat_map(|p| p["areas"].as_array().into_iter().flatten()) {
         for it in area["items"].as_array().into_iter().flatten() {
-            out.push(Item { id: str_of(&it["id"]), name: str_of(&it["name"]), status: str_of(&it["status"]), now: it["now"] == true, area: str_of(&area["name"]) });
+            let id = str_of(&it["id"]);
+            if id.is_empty() {
+                continue;
+            }
+            out.push(Item { id, name: str_of(&it["name"]), status: str_of(&it["status"]), now: it["now"] == true, area: str_of(&area["name"]) });
         }
     }
     Ok(out)
@@ -99,19 +120,24 @@ pub fn is_fix(id: &str) -> bool {
 
 /// The fixes of the project `folder` is in: `FIXES.md` next to its plan file, headings
 /// `## [ ] F### · name`. A worktree also counts its project's file, its own entries first.
-/// Empty with no project or no file. (`ws` reads the same: `wslib/fixes.py`.)
+/// Empty with no project or no file.
 pub fn fixes_of(folder: &str) -> Vec<Item> {
     let base = base_folder(folder);
     let mut out: Vec<Item> = vec![];
     for dir in [folder, base.as_str()] {
         let root = crate::map::project_root(Path::new(dir));
-        let Ok(toml) = std::fs::read_to_string(root.join("project.toml")) else { continue };
-        let plan = root.join(crate::map::toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
+        let plan = if let Ok(toml) = std::fs::read_to_string(root.join("project.toml")) {
+            root.join(crate::map::toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()))
+        } else if root.join("PROGRESS.md").is_file() || root.join("FIXES.md").is_file() {
+            root.join("PROGRESS.md")
+        } else {
+            continue;
+        };
         let Ok(text) = std::fs::read_to_string(plan.with_file_name("FIXES.md")) else { continue };
         for line in text.trim_start_matches('\u{feff}').lines() {
             let Some(rest) = line.strip_prefix("## [") else { continue };
             let Some((status, rest)) = rest.split_once("] ") else { continue };
-            let Some((id, name)) = rest.split_once(" · ") else { continue };
+            let Some((id, name)) = rest.split_once(" · ").or_else(|| rest.split_once(" Ã‚Â· ")).or_else(|| rest.split_once(" Â· ")) else { continue };
             if [" ", "x", "~"].contains(&status) && is_fix(id) && !out.iter().any(|f| f.id == id) {
                 out.push(Item { id: id.into(), name: name.trim().into(), status: status.into(), ..Default::default() });
             }
@@ -121,13 +147,20 @@ pub fn fixes_of(folder: &str) -> Vec<Item> {
 }
 
 /// Where the project `folder` is in keeps its fixes (FIXES.md next to its plan file; a worktree's
-/// are its project's), and the project's name. None when the folder is in no project (no project.toml).
+/// are its project's), and the project's name. None when the folder is in no project (no
+/// `project.toml`, `PROGRESS.md`, or `FIXES.md`).
 pub fn fixes_file(folder: &str) -> Option<(std::path::PathBuf, String)> {
     let root = crate::map::project_root(Path::new(&base_folder(folder)));
-    let toml = std::fs::read_to_string(root.join("project.toml")).ok()?;
-    let plan = root.join(crate::map::toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
-    let name = crate::map::toml_value(&toml, "", "name").unwrap_or_else(|| root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
-    Some((plan.with_file_name("FIXES.md"), name))
+    let fallback_name = || root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    if let Ok(toml) = std::fs::read_to_string(root.join("project.toml")) {
+        let plan = root.join(crate::map::toml_value(&toml, "files", "progress").unwrap_or_else(|| "PROGRESS.md".into()));
+        let name = crate::map::toml_value(&toml, "", "name").unwrap_or_else(fallback_name);
+        return Some((plan.with_file_name("FIXES.md"), name));
+    }
+    if root.join("PROGRESS.md").is_file() || root.join("FIXES.md").is_file() {
+        return Some((root.join("FIXES.md"), fallback_name()));
+    }
+    None
 }
 
 /// The next free fix id of the folder's project (`F001` when it has none yet); None outside a project.
@@ -472,20 +505,18 @@ for S014")), to("S014", "S014 Roof access"));
         assert!(ws.items(&d.path().to_string_lossy()).unwrap().is_empty());
     }
 
-    /// Against the workstation's real parser, when it is on this PC.
+    /// Native Rust parser reads a real plan without `project.toml` or `ws.py`.
     #[test]
-    fn items_ws_reads_a_real_plan() {
-        let ws = WsPlans::default();
-        if !ws.script.is_file() {
-            return;
-        }
+    fn items_native_reads_a_real_plan() {
+        let plans = NativePlans;
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("project.toml"), "name = \"T\"\n").unwrap();
         let dir = d.path().to_string_lossy().into_owned();
-        assert!(ws.items(&dir).unwrap().is_empty(), "no plan file yet");
+        assert!(plans.items(&dir).unwrap().is_empty(), "no plan file yet");
         std::fs::write(d.path().join("PROGRESS.md"), "# 1 · P\nm\n\n## 1.1 · Área\n\n### [~] 1.1.1 · Café\n> id: S001 | needs: none\n").unwrap();
-        let l = ws.items(&dir).unwrap();
+        let l = plans.items(&dir).unwrap();
         assert_eq!((l[0].id.as_str(), l[0].name.as_str(), l[0].status.as_str()), ("S001", "Café", "~"));
+        // Fixes also work without project.toml when PROGRESS.md exists.
+        assert!(fixes_file(&dir).is_some());
     }
 }
 

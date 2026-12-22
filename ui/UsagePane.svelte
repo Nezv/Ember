@@ -303,10 +303,13 @@
   }
   .cells {
     display: grid;
-    grid-template-rows: repeat(7, 11px);
+    width: 100%;
+    aspect-ratio: 16 / 7;
+    grid-template-rows: repeat(7, 1fr);
     grid-auto-flow: column;
-    /* Narrower columns in a narrow pane: the pane never scrolls sideways. */
-    grid-auto-columns: minmax(0, 11px);
+    /* The cells grow and shrink with the pane (16 weeks across, always square-ish);
+       the pane never scrolls sideways. */
+    grid-auto-columns: 1fr;
     gap: 3px;
   }
   .cell {
@@ -319,8 +322,7 @@
     display: flex;
     justify-content: space-between;
     margin-top: 6px;
-    width: calc(16 * 14px - 3px);
-    max-width: 100%;
+    width: 100%;
     color: var(--muted);
     font-size: 10.5px;
   }

@@ -144,9 +144,10 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
             }, "required": ["status", "summary"] }
         }]);
     }
-    let accounts: Vec<String> = core.settings().accounts.iter().map(|a| a.id.clone()).collect();
+    let mut accounts: Vec<String> = core.settings().accounts.iter().map(|a| a.id.clone()).collect();
+    accounts.push("auto".into());
     let id = json!({ "type": "integer", "description": "The thread's id (from spawn_thread or list_threads)." });
-    let model = json!({ "type": "string", "description": "The model: opus, sonnet, haiku, or a full model name. Default: the one last chosen in the app (Sonnet unless changed)." });
+    let model = json!({ "type": "string", "description": "The model: opus, sonnet, haiku, or a full model name. Default: the one last chosen in the app (Opus 5.6 unless changed)." });
     let effort = json!({ "type": "string", "enum": crate::threads::EFFORTS, "description": "How hard it thinks. Default: the one last chosen in the app (medium unless changed)." });
     json!([
         { "name": "list_threads",
@@ -155,28 +156,76 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
         { "name": "thread_status",
           "description": "One thread's state, the same fields as one entry of list_threads.",
           "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
+        { "name": "account_usage",
+          "description": "Live 5-hour and 7-day rate limits, session/month usage, active worker counts, and the recommended account across all configured Claude accounts. Pass refresh ('main', 'sub', or 'all') to trigger a fresh limit probe.",
+          "inputSchema": { "type": "object", "properties": {
+              "refresh": { "type": "string", "description": "Optional account id or 'all' to trigger a tiny Haiku limit probe in the background." }
+          } } },
+        { "name": "list_plan_items",
+          "description": "List valid plan items (S### from PROGRESS.md) and fixes (F### from FIXES.md) for a project folder.",
+          "inputSchema": { "type": "object", "properties": {
+              "cwd": { "type": "string", "description": "Project folder; default: the app's current project folder." }
+          } } },
         { "name": "spawn_thread",
-          "description": "Start a worker thread: a new Claude Code session that gets `task` as its first prompt and starts working at once. It shows in the app's sidebar of its account. It ends by calling report_result. Returns its id.",
+          "description": "Start a worker thread: a new Claude Code session that gets `task` as its first prompt and starts working at once. Shows live in Shell/Ember under its account. Use account 'auto' to pick the least-loaded non-limited account. Ends by calling report_result. Returns JSON with threadId, number, title, account, model, effort, cwd, and message.",
           "inputSchema": { "type": "object", "properties": {
               "task": { "type": "string", "description": "The whole brief: goal, files, constraints, how to check it. The worker knows nothing else." },
-              "item": { "type": "string", "description": "The item of the folder's PROGRESS.md the thread works under, like S023, or a fix of its FIXES.md, like F002. Required when the folder has a plan." },
-              "title": { "type": "string", "description": "A short name, at most 4 words; the title becomes 'S023 Short name'. Default: from the task." },
-              "account": { "type": "string", "enum": accounts, "description": "Which account runs it." },
+              "item": { "type": "string", "description": "The item of the folder's PROGRESS.md (e.g. S023) or a fix of FIXES.md (e.g. F002). Required when the folder has a plan unless allow_unsorted is true." },
+              "allow_unsorted": { "type": "boolean", "description": "Set true to spawn an ad-hoc/exploratory thread in a folder with a plan without tying it to a plan item." },
+              "title": { "type": "string", "description": "A short name, at most 4 words when paired with an item; default: from the task." },
+              "account": { "type": "string", "enum": accounts, "description": "Which account runs it ('main', 'sub', or 'auto')." },
               "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." },
               "model": model,
               "effort": effort
           }, "required": ["task", "account"] } },
+        { "name": "wait_for_threads",
+          "description": "Block until every listed thread settles (done, blocked, failed, idle, waiting, limited, or ended) or timeout_seconds elapses. Returns JSON with allSettled and per-thread status and reports.",
+          "inputSchema": { "type": "object", "properties": {
+              "thread_ids": { "type": "array", "minItems": 1, "items": { "type": "integer" }, "description": "Thread ids to wait on." },
+              "timeout_seconds": { "type": "integer", "description": "Max seconds to wait (default 300, max 1800)." }
+          }, "required": ["thread_ids"] } },
         { "name": "send_to_thread",
-          "description": "Send a thread a message: a follow-up, a correction, an answer to its question. If it is busy the message is queued after its current turn.",
-          "inputSchema": { "type": "object", "properties": { "thread_id": id, "message": { "type": "string" },
+          "description": "Send a thread a message: a follow-up, a correction, an answer to its question. If it is busy the message is queued after its current turn. Pass resume: true to auto-resume an ended thread first.",
+          "inputSchema": { "type": "object", "properties": {
+              "thread_id": id,
+              "message": { "type": "string" },
               "model": { "type": "string", "description": "Switch the thread to this model first (it keeps its conversation). Default: unchanged." },
-              "effort": { "type": "string", "enum": crate::threads::EFFORTS, "description": "Switch its effort first. Default: unchanged." } }, "required": ["thread_id", "message"] } },
+              "effort": { "type": "string", "enum": crate::threads::EFFORTS, "description": "Switch its effort first. Default: unchanged." },
+              "resume": { "type": "boolean", "description": "If true and the thread is ended, resume it before sending." }
+          }, "required": ["thread_id", "message"] } },
         { "name": "get_thread_result",
           "description": "A thread's status, its last report_result and the last message it wrote (from its transcript).",
           "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
         { "name": "read_thread_output",
           "description": "The last lines of a thread's conversation as text: what a person would see (its messages, `● Tool(...)` calls with `⎿` results, a question, an error).",
           "inputSchema": { "type": "object", "properties": { "thread_id": id, "lines": { "type": "integer", "description": "Default 80, max 400." } }, "required": ["thread_id"] } },
+        { "name": "interrupt_thread",
+          "description": "Interrupt a running thread's current turn without ending its session.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
+        { "name": "stop_thread",
+          "description": "Stop a thread's process cleanly; the thread stays listed and resumable.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
+        { "name": "resume_thread",
+          "description": "Resume an ended or archived thread on its saved conversation.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
+        { "name": "move_thread",
+          "description": "Move a thread to the other Claude account (main <-> sub): copies its transcript, stops the old process, and resumes on the other account.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
+        { "name": "set_thread_config",
+          "description": "Switch a thread's model and/or effort without sending a message.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id, "model": model, "effort": effort }, "required": ["thread_id"] } },
+        { "name": "rename_thread",
+          "description": "Rename or refile a thread (leading S### or F### refiles it).",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id, "title": { "type": "string" } }, "required": ["thread_id", "title"] } },
+        { "name": "archive_thread",
+          "description": "Archive a thread (ends its session, hides from active list) or unarchive it.",
+          "inputSchema": { "type": "object", "properties": {
+              "thread_id": id,
+              "archived": { "type": "boolean", "description": "Default true." }
+          }, "required": ["thread_id"] } },
+        { "name": "close_thread",
+          "description": "End a thread's process and remove it from the list.",
+          "inputSchema": { "type": "object", "properties": { "thread_id": id }, "required": ["thread_id"] } },
     ])
 }
 
@@ -219,13 +268,61 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
             let t = target(core, args)?;
             Ok(serde_json::to_string_pretty(&core.status(t.id)?)?)
         }
+        "account_usage" => {
+            if let Some(who) = args["refresh"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                if who == "all" {
+                    for acc in core.settings().accounts {
+                        let _ = core.refresh_usage(&acc.id);
+                    }
+                } else {
+                    core.refresh_usage(who)?;
+                }
+            }
+            Ok(serde_json::to_string_pretty(&core.account_usage_json())?)
+        }
+        "list_plan_items" => {
+            let cwd = args["cwd"].as_str().map(String::from).filter(|c| !c.is_empty()).unwrap_or_else(|| core.default_cwd());
+            let c = core.clone();
+            let folder = cwd.clone();
+            let (items, fixes, next_fix) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let items = c.plan_items(&folder)?;
+                let fixes = crate::items::fixes_of(&folder);
+                let next_fix = crate::items::next_fix(&folder);
+                Ok((items, fixes, next_fix))
+            })
+            .await??;
+            Ok(serde_json::to_string_pretty(&json!({
+                "cwd": cwd,
+                "hasPlan": !items.is_empty(),
+                "items": items,
+                "fixes": fixes,
+                "nextFix": next_fix,
+            }))?)
+        }
         "spawn_thread" => {
             let task = args["task"].as_str().filter(|t| !t.trim().is_empty()).ok_or_else(|| anyhow::anyhow!("task is required"))?;
-            let account = args["account"].as_str().unwrap_or("").to_string();
-            // Reading the plan runs Python: off the server's own threads.
-            let (c, cwd) = (core.clone(), args["cwd"].as_str().map(String::from).filter(|c| !c.is_empty()).unwrap_or_else(|| core.default_cwd()));
-            let (item, name, text, folder) = (args["item"].as_str().map(String::from), args["title"].as_str().map(String::from), task.to_string(), cwd.clone());
-            let (item, title) = tokio::task::spawn_blocking(move || c.item_title(&folder, item.as_deref(), name.as_deref(), Some(&text))).await??;
+            let requested = args["account"].as_str().unwrap_or("").trim();
+            let account = if requested.eq_ignore_ascii_case("auto") {
+                core.pick_account()?
+            } else {
+                requested.to_string()
+            };
+            let cwd = args["cwd"].as_str().map(String::from).filter(|c| !c.is_empty()).unwrap_or_else(|| core.default_cwd());
+            let allow_unsorted = args["allow_unsorted"].as_bool().unwrap_or(false)
+                || args["item"].as_str().is_some_and(|i| i.trim().eq_ignore_ascii_case("unsorted"));
+            let (item, title) = if allow_unsorted {
+                let raw = args["title"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+                (None, raw)
+            } else {
+                let c = core.clone();
+                let (item, name, text, folder) = (
+                    args["item"].as_str().map(String::from),
+                    args["title"].as_str().map(String::from),
+                    task.to_string(),
+                    cwd.clone(),
+                );
+                tokio::task::spawn_blocking(move || c.item_title(&folder, item.as_deref(), name.as_deref(), Some(&text))).await??
+            };
             let id = core.spawn(SpawnReq {
                 role: Some(Role::Worker),
                 origin: Some(account.clone()),
@@ -238,7 +335,7 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
                 ..Default::default()
             })?;
             let t = core.get(id).unwrap();
-            Ok(format!(
+            let message = format!(
                 "Started Thread #{} '{}' (thread_id {}) on the {} account, {} at {} effort.",
                 t.number,
                 t.title,
@@ -246,11 +343,43 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
                 t.account,
                 t.model.as_deref().unwrap_or("the default model"),
                 t.effort.as_deref().unwrap_or("default")
-            ))
+            );
+            Ok(serde_json::to_string_pretty(&json!({
+                "threadId": t.id,
+                "number": t.number,
+                "title": t.title,
+                "item": t.item,
+                "account": t.account,
+                "model": t.model,
+                "effort": t.effort,
+                "cwd": t.cwd,
+                "message": message,
+            }))?)
+        }
+        "wait_for_threads" => {
+            let ids: Vec<u32> = args["thread_ids"]
+                .as_array()
+                .ok_or_else(|| anyhow::anyhow!("thread_ids must be a non-empty array of integers"))?
+                .iter()
+                .map(|v| v.as_u64().map(|n| n as u32).ok_or_else(|| anyhow::anyhow!("thread_ids must contain integers")))
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            if ids.is_empty() {
+                anyhow::bail!("thread_ids must not be empty");
+            }
+            let secs = args["timeout_seconds"].as_u64().unwrap_or(300).clamp(1, 1800);
+            let items = core.wait(&ids, std::time::Duration::from_secs(secs)).await;
+            let all_settled = items.iter().all(|i| i.settled);
+            Ok(serde_json::to_string_pretty(&json!({
+                "allSettled": all_settled,
+                "threads": items,
+            }))?)
         }
         "send_to_thread" => {
             let t = target(core, args)?;
             let message = args["message"].as_str().filter(|m| !m.trim().is_empty()).ok_or_else(|| anyhow::anyhow!("message is required"))?;
+            if args["resume"].as_bool().unwrap_or(false) {
+                core.resume(t.id)?;
+            }
             core.send_message(t.id, message, &config_of(args)).await?;
             Ok(format!("Sent to Thread #{}.", t.number))
         }
@@ -262,6 +391,65 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
             let t = target(core, args)?;
             let lines = args["lines"].as_u64().unwrap_or(80).clamp(1, 400) as usize;
             core.screen(t.id, lines)
+        }
+        "interrupt_thread" => {
+            let t = target(core, args)?;
+            core.interrupt(t.id)?;
+            Ok(format!("Interrupted Thread #{}.", t.number))
+        }
+        "stop_thread" => {
+            let t = target(core, args)?;
+            core.stop(t.id);
+            Ok(format!("Stopped Thread #{}.", t.number))
+        }
+        "resume_thread" => {
+            let t = target(core, args)?;
+            core.resume(t.id)?;
+            Ok(format!("Resumed Thread #{}.", t.number))
+        }
+        "move_thread" => {
+            let t = target(core, args)?;
+            let to = core.move_to_other(t.id)?;
+            Ok(serde_json::to_string_pretty(&json!({
+                "threadId": t.id,
+                "number": t.number,
+                "from": t.account,
+                "to": to,
+                "message": format!("Moved Thread #{} from {} to {}.", t.number, t.account, to),
+            }))?)
+        }
+        "set_thread_config" => {
+            let t = target(core, args)?;
+            let cfg = config_of(args);
+            core.set_config(t.id, &cfg)?;
+            let updated = core.get(t.id).unwrap();
+            Ok(serde_json::to_string_pretty(&json!({
+                "threadId": updated.id,
+                "model": updated.model,
+                "effort": updated.effort,
+            }))?)
+        }
+        "rename_thread" => {
+            let t = target(core, args)?;
+            let title = args["title"].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| anyhow::anyhow!("title is required"))?;
+            core.rename(t.id, title)?;
+            let updated = core.get(t.id).unwrap();
+            Ok(serde_json::to_string_pretty(&json!({
+                "threadId": updated.id,
+                "item": updated.item,
+                "title": updated.title,
+            }))?)
+        }
+        "archive_thread" => {
+            let t = target(core, args)?;
+            let archived = args["archived"].as_bool().unwrap_or(true);
+            core.set_archived(t.id, archived);
+            Ok(format!("{} Thread #{}.", if archived { "Archived" } else { "Unarchived" }, t.number))
+        }
+        "close_thread" => {
+            let t = target(core, args)?;
+            core.close(t.id);
+            Ok(format!("Closed Thread #{}.", t.number))
         }
         _ => anyhow::bail!("unknown tool '{name}'"),
     }
@@ -334,7 +522,28 @@ mod tests {
         assert_eq!(r.status(), 202);
         let tools = x.rpc("tools/list", json!({})).await;
         let names: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["list_threads", "thread_status", "spawn_thread", "send_to_thread", "get_thread_result", "read_thread_output"]);
+        assert_eq!(
+            names,
+            [
+                "list_threads",
+                "thread_status",
+                "account_usage",
+                "list_plan_items",
+                "spawn_thread",
+                "wait_for_threads",
+                "send_to_thread",
+                "get_thread_result",
+                "read_thread_output",
+                "interrupt_thread",
+                "stop_thread",
+                "resume_thread",
+                "move_thread",
+                "set_thread_config",
+                "rename_thread",
+                "archive_thread",
+                "close_thread",
+            ]
+        );
 
         let mut wc = client(port, core.token_of(w).unwrap());
         let tools = wc.rpc("tools/list", json!({})).await;
@@ -369,7 +578,7 @@ mod tests {
         let mut x = client(port, KEY.into());
         let (text, err) = x.call("spawn_thread", json!({ "task": "add mul() with a test", "title": "mul", "account": "sub", "effort": "low" })).await;
         assert!(!err, "{text}");
-        assert!(text.contains("sonnet at low effort"), "{text}");
+        assert!(text.contains("opus at low effort"), "{text}");
         let (_, err) = x.call("spawn_thread", json!({ "task": "x", "account": "sub", "effort": "huge" })).await;
         assert!(err, "a wrong effort is refused");
         let t = core.list().into_iter().find(|t| t.title == "mul").unwrap();
@@ -378,20 +587,36 @@ mod tests {
         let (_, proc) = spawner.last();
         assert_eq!(*proc.sent.lock().unwrap(), ["add mul() with a test"]);
 
-        // The key can't report as a worker, and can't use tools it was never given.
+        // The key can't report as a worker or call unknown tools.
         let (_, err) = x.call("report_result", json!({ "status": "done", "summary": "x" })).await;
         assert!(err);
-        let (_, err) = x.call("stop_thread", json!({ "thread_id": t.id })).await;
-        assert!(err);
-        let (_, err) = x.call("move_thread", json!({ "thread_id": t.id })).await;
+        let (_, err) = x.call("nope_tool", json!({ "thread_id": t.id })).await;
         assert!(err);
         let (_, err) = x.call("spawn_thread", json!({ "task": "x", "account": "nope" })).await;
         assert!(err, "unknown account");
 
-        // A worker can't use the front-door tools.
+        // A worker can't use any of the front-door tools.
         let mut wc = client(port, core.token_of(w).unwrap());
-        for name in ["spawn_thread", "list_threads", "thread_status", "send_to_thread", "get_thread_result", "read_thread_output"] {
-            let (_, err) = wc.call(name, json!({ "task": "x", "account": "main", "thread_id": t.id, "message": "m" })).await;
+        for name in [
+            "spawn_thread",
+            "list_threads",
+            "thread_status",
+            "account_usage",
+            "list_plan_items",
+            "wait_for_threads",
+            "send_to_thread",
+            "get_thread_result",
+            "read_thread_output",
+            "interrupt_thread",
+            "stop_thread",
+            "resume_thread",
+            "move_thread",
+            "set_thread_config",
+            "rename_thread",
+            "archive_thread",
+            "close_thread",
+        ] {
+            let (_, err) = wc.call(name, json!({ "task": "x", "account": "main", "thread_id": t.id, "thread_ids": [t.id], "message": "m", "title": "t" })).await;
             assert!(err, "{name} must be refused to a worker");
         }
 
@@ -404,10 +629,10 @@ mod tests {
         *proc.screen.lock().unwrap() = "> all tests pass".into();
         let (text, _) = x.call("read_thread_output", json!({ "thread_id": t.id })).await;
         assert_eq!(text, "> all tests pass");
-        let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow", "model": "opus", "effort": "high" })).await;
+        let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow", "model": "sonnet", "effort": "high" })).await;
         assert!(!err);
         let i = core.get(t.id).unwrap();
-        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("high")), "a message can switch the model first");
+        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("sonnet"), Some("high")), "a message can switch the model first");
         assert_eq!(proc.controls.lock().unwrap()[0]["subtype"], "set_model");
         assert_eq!(proc.sent.lock().unwrap().last().unwrap(), "also handle overflow");
         let (text, _) = x.call("list_threads", json!({})).await;
@@ -415,7 +640,8 @@ mod tests {
         let list: Value = serde_json::from_str(&text).unwrap();
         let mine = list.as_array().unwrap().iter().find(|e| e["id"] == t.id).unwrap();
         assert_eq!(mine["state"], "working", "it was just sent a message");
-        assert_eq!(mine["model"], "opus");
+        assert_eq!(mine["model"], "sonnet");
+        assert_eq!(proc.controls.lock().unwrap()[0]["model"], "claude-sonnet-5-6");
         let (text, err) = x.call("thread_status", json!({ "thread_id": t.id })).await;
         assert!(!err, "{text}");
         let st: Value = serde_json::from_str(&text).unwrap();
@@ -444,9 +670,98 @@ mod tests {
         let (text, err) = x.call("spawn_thread", with).await;
         assert!(!err && text.contains("S003 Projects"), "{text}");
         let tools = x.rpc("tools/list", json!({})).await;
-        assert!(tools["result"]["tools"][2]["inputSchema"]["properties"]["item"].is_object());
+        let spawn_tool = tools["result"]["tools"].as_array().unwrap().iter().find(|t| t["name"] == "spawn_thread").unwrap();
+        assert!(spawn_tool["inputSchema"]["properties"]["item"].is_object());
+        // allow_unsorted lets an orchestrator spawn ad-hoc work even in a folder with a plan.
+        let mut adhoc = base.clone();
+        adhoc["allow_unsorted"] = true.into();
+        let (text, err) = x.call("spawn_thread", adhoc).await;
+        assert!(!err, "{text}");
         let (text, _) = x.call("list_threads", json!({})).await;
         assert!(text.contains("\"item\": \"S003\""), "{text}");
+    }
+
+    #[tokio::test]
+    async fn orchestrator_full_control_usage_auto_wait_move_and_lifecycle() {
+        let (core, _s, d, port, w) = setup().await;
+        // Mark `sub` as heavily utilized so `auto` picks `main`.
+        let now = crate::threads::now_ms();
+        core.usage.on_limits(
+            "sub",
+            crate::usage::Limits {
+                five_hour: Some(crate::usage::Window { utilization: 1.0, resets_at: now + 3_600_000 }),
+                seven_day: Some(crate::usage::Window { utilization: 0.5, resets_at: now + 86_400_000 }),
+                seen_at: now,
+            },
+        );
+        core.usage.on_limits(
+            "main",
+            crate::usage::Limits {
+                five_hour: Some(crate::usage::Window { utilization: 0.1, resets_at: now + 3_600_000 }),
+                seven_day: Some(crate::usage::Window { utilization: 0.1, resets_at: now + 86_400_000 }),
+                seen_at: now,
+            },
+        );
+
+        let mut x = client(port, KEY.into());
+        let (text, err) = x.call("account_usage", json!({})).await;
+        assert!(!err, "{text}");
+        let usage: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(usage["recommended"], "main");
+
+        // Auto-spawn routes to main.
+        let (text, err) = x.call("spawn_thread", json!({ "task": "auto task", "account": "auto", "title": "Auto" })).await;
+        assert!(!err, "{text}");
+        let spawned: Value = serde_json::from_str(&text).unwrap();
+        let tid = spawned["threadId"].as_u64().unwrap() as u32;
+        assert_eq!(spawned["account"], "main");
+
+        // Worker reports done -> wait_for_threads returns immediately as settled.
+        let mut tc = client(port, core.token_of(tid).unwrap());
+        let (_, err) = tc.call("report_result", json!({ "status": "done", "summary": "all good" })).await;
+        assert!(!err);
+        let (text, err) = x.call("wait_for_threads", json!({ "thread_ids": [tid], "timeout_seconds": 5 })).await;
+        assert!(!err, "{text}");
+        let waited: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(waited["allSettled"], true);
+        assert_eq!(waited["threads"][0]["report"]["summary"], "all good");
+
+        // Config, rename, interrupt, move, stop, resume, archive, close.
+        let (text, err) = x.call("set_thread_config", json!({ "thread_id": tid, "model": "opus", "effort": "high" })).await;
+        assert!(!err, "{text}");
+        let (text, err) = x.call("rename_thread", json!({ "thread_id": tid, "title": "New Title" })).await;
+        assert!(!err && text.contains("New Title"), "{text}");
+        let (_, err) = x.call("interrupt_thread", json!({ "thread_id": tid })).await;
+        assert!(!err);
+        let (text, err) = x.call("move_thread", json!({ "thread_id": tid })).await;
+        assert!(!err, "{text}");
+        let moved: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(moved["to"], "sub");
+        let (_, err) = x.call("stop_thread", json!({ "thread_id": tid })).await;
+        assert!(!err);
+        let (_, err) = x.call("send_to_thread", json!({ "thread_id": tid, "message": "back again", "resume": true })).await;
+        assert!(!err);
+        let (_, err) = x.call("archive_thread", json!({ "thread_id": tid, "archived": true })).await;
+        assert!(!err);
+        assert!(core.get(tid).unwrap().archived);
+        let (_, err) = x.call("resume_thread", json!({ "thread_id": tid })).await;
+        assert!(!err);
+        assert!(!core.get(tid).unwrap().archived);
+        let (_, err) = x.call("close_thread", json!({ "thread_id": tid })).await;
+        assert!(!err);
+        assert!(core.get(tid).is_none());
+
+        // list_plan_items works natively on a folder with PROGRESS.md.
+        core.set_plans(Arc::new(crate::items::NativePlans));
+        let p = d.path().join("P");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("PROGRESS.md"), "# 1 · A\n## 1.1 · B\n### [ ] 1.1.1 · C\n> id: S001\n").unwrap();
+        let (text, err) = x.call("list_plan_items", json!({ "cwd": p.to_string_lossy() })).await;
+        assert!(!err, "{text}");
+        let plan: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(plan["hasPlan"], true);
+        assert_eq!(plan["items"][0]["id"], "S001");
+        let _ = w;
     }
 
     #[tokio::test]
@@ -466,6 +781,32 @@ mod tests {
         assert!(!err && text.contains("F002 City textured"), "{text}");
         let (text, _) = x.call("list_threads", json!({})).await;
         assert!(text.contains("\"item\": \"F002\""), "{text}");
+    }
+
+    // A worker reports through the front door and ends its turn: the list stops saying
+    // `running: true` for it, and the outside caller's next message resumes it (no `resume` flag:
+    // the bridge's follow-up jobs and the phone's "Continue Thread" send plainly).
+    #[tokio::test]
+    async fn a_finished_worker_stops_running_and_a_message_resumes_it() {
+        let (core, spawner, _d, port, w) = setup().await;
+        let (_, proc) = spawner.last();
+        let mut wc = client(port, core.token_of(w).unwrap());
+        let (_, err) = wc.call("report_result", json!({ "status": "done", "summary": "all good" })).await;
+        assert!(!err);
+        proc.emit(crate::chat::ProcEvent::TurnEnded { error: false });
+        let mut x = client(port, KEY.into());
+        let (text, err) = x.call("list_threads", json!({})).await;
+        assert!(!err, "{text}");
+        let list: Value = serde_json::from_str(&text).unwrap();
+        let t = list.as_array().unwrap().iter().find(|t| t["id"] == w).unwrap();
+        assert_eq!((t["state"].as_str(), t["running"].as_bool(), t["resumable"].as_bool()), (Some("done"), Some(false), Some(true)));
+        let (text, err) = x.call("send_to_thread", json!({ "thread_id": w, "message": "one more check" })).await;
+        assert!(!err, "{text}");
+        let (_, again) = spawner.last();
+        assert_eq!(*again.sent.lock().unwrap(), ["one more check"]);
+        let (text, _) = x.call("thread_status", json!({ "thread_id": w })).await;
+        let s: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!((s["state"].as_str(), s["running"].as_bool()), (Some("working"), Some(true)));
     }
 
     #[tokio::test]

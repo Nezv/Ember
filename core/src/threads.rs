@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::{self, Settings};
 use shell_contract::SettingsFile;
 use crate::hooks::{self, HookEvent};
-use crate::items::{self, Item, PlanReader, WsPlans};
+use crate::items::{self, Item, NativePlans, PlanReader};
 use crate::persist;
 use crate::usage;
 use crate::chat::{self, EventSinkUi, LaunchSpec, Proc, ProcEvent, Spawner};
@@ -128,6 +128,10 @@ pub struct ThreadInfo {
     /// When it was last given a message (ms): a report older than this is not this work's.
     #[serde(default)]
     pub prompt_at: u64,
+    /// A worker whose process Ember ended after it reported and its turn ended: nothing was left
+    /// to do. The next message resumes it on the same conversation (`send_with`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retired: bool,
     /// The project it belongs to: the one it was assigned to by hand when it ran in an old folder
     /// (Tandem's, `inherit.rs`), else the known project its folder is in, else its own folder
     /// (`items::project_for`). Worked out again on every list.
@@ -233,6 +237,8 @@ pub fn status_json(info: &ThreadInfo, alive: bool, now: u64) -> serde_json::Valu
         "state": state_of(info, alive, now),
         "status": info.status,
         "running": alive,
+        // Not running, but the next message (send_to_thread, the window) starts it again.
+        "resumable": !alive && info.retired && !info.archived,
         "busy": info.busy,
         "archived": info.archived,
         "limit": limit,
@@ -327,6 +333,9 @@ pub struct SpawnReq {
 enum Launch {
     Fresh,
     Resume,
+    /// A retired worker given a message: its conversation again, and never its first task again,
+    /// even when the transcript can't be found (the message that follows is what it gets).
+    Continue,
 }
 
 /// One thread in `wait_for_threads`' answer.
@@ -394,9 +403,9 @@ impl Core {
         Arc::new_cyclic(|me| Core {
             settings_file,
             inherited: Mutex::new(Default::default()),
-            plans: Mutex::new(Arc::new(WsPlans::default())),
+            plans: Mutex::new(Arc::new(NativePlans)),
             maps: Default::default(),
-            map_runner: Mutex::new(Arc::new(crate::map::ws_runner(WsPlans::default().script))),
+            map_runner: Mutex::new(Arc::new(crate::map::native_runner())),
             reg: Mutex::new(Registry { next_id: 1, next_number: 1, ..Default::default() }),
             saved: Mutex::new(saved),
             version,
@@ -715,6 +724,7 @@ impl Core {
                 limit: None,
                 activity_at: now,
                 prompt_at: if req.task.is_some() { now } else { 0 },
+                retired: false,
                 project: None,
             };
             reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
@@ -786,7 +796,7 @@ impl Core {
         }
 
         let config = account.config_path();
-        let resume = mode == Launch::Resume && accounts::find_transcript(&config, &info.session_id).is_some();
+        let resume = matches!(mode, Launch::Resume | Launch::Continue) && accounts::find_transcript(&config, &info.session_id).is_some();
         if resume {
             args.push("--resume".into());
         } else {
@@ -795,7 +805,7 @@ impl Core {
         args.push(info.session_id.clone());
         if let Some(m) = &info.model {
             args.push("--model".into());
-            args.push(m.clone());
+            args.push(route_model(m));
         }
         if let Some(e) = &info.effort {
             args.push("--effort".into());
@@ -804,7 +814,7 @@ impl Core {
         args.push("-n".into());
         args.push(info.label());
         // The first prompt goes in on stdin, like every later one.
-        let first = if resume { None } else { info.task.clone().filter(|t| !t.trim().is_empty()) };
+        let first = if resume || mode == Launch::Continue { None } else { info.task.clone().filter(|t| !t.trim().is_empty()) };
         let history = if resume {
             accounts::find_transcript(&config, &info.session_id).map(|t| chat::history_from_transcript(&t)).unwrap_or_default()
         } else {
@@ -834,6 +844,7 @@ impl Core {
                 e.info.status_at = now_ms();
                 e.info.busy = busy;
                 e.info.launch = generation;
+                e.info.retired = false;
             }
         }
         self.changed();
@@ -912,11 +923,16 @@ impl Core {
                 {
                     let mut reg = self.reg.lock().unwrap();
                     if let Some(e) = reg.threads.get_mut(&id) {
-                        e.last = e.proc.take();
+                        // A retired thread's process was moved to `last` already.
+                        if let Some(p) = e.proc.take() {
+                            e.last = Some(p);
+                        }
                     }
                 }
                 self.update(id, |i| {
-                    i.status = Status::Exited;
+                    if !i.retired {
+                        i.status = Status::Exited;
+                    }
                     i.busy = false;
                 });
             }
@@ -983,8 +999,35 @@ impl Core {
                         i.busy = false;
                     });
                 }
+                self.retire_if_finished(id);
             }
         }
+    }
+
+    /// The completion path: a worker that reported (done, blocked or failed) for its latest
+    /// message and whose turn has ended keeps no process. Before, nothing ended it, so done threads
+    /// stayed `running: true` for good, each holding a claude.exe. Its conversation stays readable
+    /// (`last`), and a message resumes it.
+    fn retire_if_finished(&self, id: u32) {
+        let proc = {
+            let mut reg = self.reg.lock().unwrap();
+            let Some(e) = reg.threads.get_mut(&id) else { return };
+            let i = &e.info;
+            let reported = i.report.as_ref().is_some_and(|r| r.at >= i.prompt_at);
+            let finished = matches!(i.status, Status::Done | Status::Blocked | Status::Failed);
+            if i.role != Role::Worker || !reported || !finished || i.busy || e.proc.is_none() {
+                return;
+            }
+            e.info.retired = true;
+            let p = e.proc.take();
+            e.last = p.clone();
+            p
+        };
+        // Never kill while holding the registry lock: the exit event comes back through it.
+        if let Some(p) = proc {
+            p.kill();
+        }
+        self.changed();
     }
 
     /// Ends the process; the thread stays listed (and resumable).
@@ -1113,6 +1156,12 @@ impl Core {
                 }
                 reg.next_id = reg.next_id.max(info.id + 1);
                 reg.next_number = reg.next_number.max(info.number + 1);
+                // A worker that had reported for its last message was finished, whether or not
+                // its process still ran at the close: a message resumes it (`retired`).
+                info.retired = info.role == Role::Worker
+                    && !info.archived
+                    && matches!(info.status, Status::Done | Status::Blocked | Status::Failed)
+                    && info.report.as_ref().is_some_and(|r| r.at >= info.prompt_at);
                 info.status = Status::Exited;
                 info.busy = false;
                 if start.contains(&info.id) {
@@ -1189,7 +1238,7 @@ impl Core {
         }
         if let Some(p) = self.proc_of(id) {
             if let Some(m) = &model {
-                p.control(serde_json::json!({ "subtype": "set_model", "model": m }))?;
+                p.control(serde_json::json!({ "subtype": "set_model", "model": route_model(m) }))?;
             }
             if let Some(e) = &effort {
                 p.control(serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": e } }))?;
@@ -1241,6 +1290,12 @@ impl Core {
 
     /// A message with pasted pictures: the agent gets each one and the path of its file.
     pub fn send_with(&self, id: u32, message: &str, pictures: &[crate::images::Pasted]) -> anyhow::Result<()> {
+        if self.proc_of(id).is_none() && self.get(id).is_some_and(|i| i.retired && !i.archived) {
+            if message.trim().is_empty() && pictures.is_empty() {
+                anyhow::bail!("the message is empty");
+            }
+            self.launch(id, Launch::Continue)?;
+        }
         let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("thread {id} is not running"))?;
         let clean = message.replace("\r\n", "\n");
         if pictures.is_empty() {
@@ -1301,6 +1356,7 @@ impl Core {
                     }
                     i.busy = false;
                 });
+                self.retire_if_finished(id);
             }
             HookEvent::NeedsYou => {
                 self.update(id, |i| i.status = Status::Attention);
@@ -1415,6 +1471,101 @@ impl Core {
             "lastMessage": last,
         }))
     }
+
+    /// Picks the best available account for a new worker (`account: "auto"`): prefers non-limited
+    /// accounts, then lowest combined utilization and active-worker load.
+    pub fn pick_account(&self) -> anyhow::Result<String> {
+        let view = self.usage_view();
+        if view.accounts.is_empty() {
+            anyhow::bail!("no accounts configured");
+        }
+        let now = now_ms();
+        self.expire_limits(now);
+        let threads = self.statuses();
+        let best = view
+            .accounts
+            .iter()
+            .enumerate()
+            .min_by(|(ia, a), (ib, b)| {
+                let score = |acc: &usage::AccountView| -> (u8, i64) {
+                    let thread_limited = threads
+                        .iter()
+                        .any(|t| t["account"].as_str() == Some(acc.id.as_str()) && t["state"].as_str() == Some("limited"));
+                    let five = acc.limits.as_ref().and_then(|l| l.five_hour.as_ref()).map_or(0.0, |w| w.utilization);
+                    let seven = acc.limits.as_ref().and_then(|l| l.seven_day.as_ref()).map_or(0.0, |w| w.utilization);
+                    let limited = thread_limited || five >= 0.99 || seven >= 0.99;
+                    let active = threads
+                        .iter()
+                        .filter(|t| {
+                            t["account"].as_str() == Some(acc.id.as_str())
+                                && matches!(t["state"].as_str(), Some("working") | Some("waiting"))
+                        })
+                        .count();
+                    let load = (five.max(seven) * 1000.0) as i64 + (active as i64) * 150;
+                    (u8::from(limited), load)
+                };
+                score(a).cmp(&score(b)).then_with(|| ia.cmp(ib))
+            })
+            .map(|(_, a)| a.id.clone())
+            .ok_or_else(|| anyhow::anyhow!("no accounts configured"))?;
+        Ok(best)
+    }
+
+    /// Account usage, limits, active thread counts, and recommended account for the front door.
+    pub fn account_usage_json(&self) -> serde_json::Value {
+        let now = now_ms();
+        self.expire_limits(now);
+        let view = self.usage_view();
+        let threads = self.statuses();
+        let recommended = self.pick_account().ok();
+        let accounts: Vec<serde_json::Value> = view
+            .accounts
+            .iter()
+            .map(|a| {
+                let active = threads
+                    .iter()
+                    .filter(|t| {
+                        t["account"].as_str() == Some(a.id.as_str())
+                            && matches!(t["state"].as_str(), Some("working") | Some("waiting"))
+                    })
+                    .count();
+                let thread_limited = threads
+                    .iter()
+                    .any(|t| t["account"].as_str() == Some(a.id.as_str()) && t["state"].as_str() == Some("limited"));
+                let five = a.limits.as_ref().and_then(|l| l.five_hour.as_ref());
+                let seven = a.limits.as_ref().and_then(|l| l.seven_day.as_ref());
+                let limited = thread_limited
+                    || five.is_some_and(|w| w.utilization >= 0.99)
+                    || seven.is_some_and(|w| w.utilization >= 0.99);
+                serde_json::json!({
+                    "id": a.id,
+                    "label": a.label,
+                    "limited": limited,
+                    "activeThreads": active,
+                    "fiveHour": five.map(|w| serde_json::json!({
+                        "utilization": w.utilization,
+                        "percent": (w.utilization * 100.0).round() as u32,
+                        "resetsAt": iso(w.resets_at),
+                    })),
+                    "sevenDay": seven.map(|w| serde_json::json!({
+                        "utilization": w.utilization,
+                        "percent": (w.utilization * 100.0).round() as u32,
+                        "resetsAt": iso(w.resets_at),
+                    })),
+                    "limitsSeenAt": a.limits.as_ref().map(|l| iso(l.seen_at)),
+                    "session": a.session,
+                    "month": a.month,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "now": iso(now),
+            "recommended": recommended,
+            "refreshing": view.refreshing,
+            "scanning": view.scanning,
+            "accounts": accounts,
+        })
+    }
 }
 
 fn new_token() -> String {
@@ -1436,6 +1587,16 @@ pub fn truncate(s: &str, max: usize) -> String {
 
 // ---------------------------------------------------------------------------------------------
 
+
+/// Pin the menu aliases on launch and live changes. Preserve explicit model IDs.
+pub fn route_model(m: &str) -> String {
+    match m.to_ascii_lowercase().as_str() {
+        "opus" => "claude-opus-5-6".into(),
+        "sonnet" => "claude-sonnet-5-6".into(),
+        _ => m.to_string(),
+    }
+}
+
 #[cfg(test)]
 pub mod testing {
     //! A fake process for tests: records what was sent and what it was launched with.
@@ -1451,12 +1612,16 @@ pub mod testing {
         pub blocks: Mutex<Vec<Vec<serde_json::Value>>>,
         pub killed: Mutex<bool>,
         pub screen: Mutex<String>,
-        pub events: Mutex<Option<EventSink>>,
+        /// Shared, so an event is delivered without holding the lock: the core may answer an
+        /// event by killing the process (a finished worker at the end of its turn), which emits
+        /// `Exited` through the same sink.
+        pub events: Mutex<Option<Arc<dyn Fn(ProcEvent) + Send + Sync>>>,
     }
 
     impl FakeProc {
         pub fn emit(&self, e: ProcEvent) {
-            self.events.lock().unwrap().as_ref().unwrap()(e);
+            let sink = self.events.lock().unwrap().clone().unwrap();
+            sink(e);
         }
     }
 
@@ -1479,7 +1644,8 @@ pub mod testing {
         fn detach(&self) {}
         fn kill(&self) {
             *self.killed.lock().unwrap() = true;
-            if let Some(ev) = self.events.lock().unwrap().as_ref() {
+            let sink = self.events.lock().unwrap().clone();
+            if let Some(ev) = sink {
                 ev(ProcEvent::Exited(Some(1)));
             }
         }
@@ -1497,7 +1663,7 @@ pub mod testing {
     impl Spawner for Arc<FakeSpawner> {
         fn spawn(&self, spec: &LaunchSpec, events: EventSink) -> anyhow::Result<Arc<dyn Proc>> {
             let p = Arc::new(FakeProc::default());
-            *p.events.lock().unwrap() = Some(events);
+            *p.events.lock().unwrap() = Some(Arc::from(events));
             self.launched.lock().unwrap().push((spec.clone(), p.clone()));
             Ok(p)
         }
@@ -1582,7 +1748,9 @@ mod tests {
         let a = worker(&core, "main", "task");
         let (spec, proc) = spawner.last();
         let at = |k: &str| spec.args.iter().position(|x| x == k).map(|i| spec.args[i + 1].clone());
-        assert_eq!(at("--model").as_deref(), Some("sonnet"));
+        assert_eq!(at("--model").as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(route_model("Opus"), "claude-opus-5-6");
+        assert_eq!(route_model("claude-sonnet-5-5"), "claude-sonnet-5-5");
         assert_eq!(at("--effort").as_deref(), Some("medium"));
 
         let req = SpawnReq { account: "sub".into(), task: Some("big".into()), config: Config { model: Some("opus".into()), effort: None }, ..Default::default() };
@@ -1592,7 +1760,7 @@ mod tests {
 
         core.set_config(a, &Config { model: Some("opus".into()), effort: Some("high".into()) }).unwrap();
         let c = proc.controls.lock().unwrap().clone();
-        assert_eq!(c[0], serde_json::json!({ "subtype": "set_model", "model": "opus" }));
+        assert_eq!(c[0], serde_json::json!({ "subtype": "set_model", "model": "claude-opus-5-6" }));
         assert_eq!(c[1], serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } }));
         let i = core.get(a).unwrap();
         assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("high")));
@@ -1699,6 +1867,98 @@ mod tests {
         assert_eq!(i.status, Status::Done);
         assert_eq!(i.report.unwrap().summary, "added foo()");
         assert!(core.report(id, "maybe", "x", None).is_err());
+    }
+
+    // A worker that reported and ended its turn has nothing left to do: its process ends, so the
+    // front door no longer says `running: true` for a done thread (#166–#177 were), and the next
+    // message resumes it on the same conversation.
+    #[test]
+    fn a_finished_worker_is_retired_when_its_turn_ends() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "main", "task");
+        let (_, proc) = spawner.last();
+        *proc.screen.lock().unwrap() = "the conversation".into();
+        proc.emit(ProcEvent::Working);
+        core.report(id, "done", "added foo()", None).unwrap();
+        // Reported mid-turn: it may still be writing its last message.
+        assert!(!*proc.killed.lock().unwrap());
+        assert_eq!(core.status(id).unwrap()["running"], true);
+        proc.emit(ProcEvent::TurnEnded { error: false });
+        assert!(*proc.killed.lock().unwrap(), "the finished worker's process ends");
+        let s = core.status(id).unwrap();
+        assert_eq!(s["running"], false);
+        assert_eq!(s["state"], "done");
+        assert_eq!(s["status"], "done", "the report's status is kept, not 'exited'");
+        assert_eq!(s["resumable"], true);
+        let i = core.get(id).unwrap();
+        assert!(i.retired && !i.busy);
+        assert_eq!(i.report.unwrap().summary, "added foo()");
+        // What it said can still be read.
+        assert!(core.screen(id, 10).unwrap().contains("the conversation"));
+    }
+
+    #[test]
+    fn the_stop_hook_retires_a_finished_worker_too() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "main", "task");
+        let (_, proc) = spawner.last();
+        let tok = core.token_of(id).unwrap();
+        core.on_hook(&tok, HookEvent::PromptSubmitted);
+        core.report(id, "blocked", "which db?", None).unwrap();
+        core.on_hook(&tok, HookEvent::Stopped);
+        assert!(*proc.killed.lock().unwrap());
+        assert_eq!(core.get(id).unwrap().status, Status::Blocked);
+        assert_eq!(core.status(id).unwrap()["running"], false);
+        // A second end-of-turn signal for the same turn changes nothing.
+        proc.emit(ProcEvent::TurnEnded { error: false });
+        assert_eq!(core.get(id).unwrap().status, Status::Blocked);
+    }
+
+    #[test]
+    fn a_message_to_a_retired_worker_resumes_it() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "main", "task");
+        let (_, first) = spawner.last();
+        core.report(id, "done", "x", None).unwrap();
+        first.emit(ProcEvent::TurnEnded { error: false });
+        assert_eq!(spawner.launched.lock().unwrap().len(), 1);
+        let sid = core.get(id).unwrap().session_id;
+        let proj = _d.path().join("cfg-main").join("projects").join("C--p");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join(format!("{sid}.jsonl")), "{}").unwrap();
+        core.send(id, "one more thing").unwrap();
+        assert_eq!(spawner.launched.lock().unwrap().len(), 2, "relaunched on its conversation");
+        assert!(spawner.last().0.args.windows(2).any(|w| w[0] == "--resume" && w[1] == sid));
+        let (spec, again) = spawner.last();
+        assert!(spec.args.iter().any(|a| a == &core.get(id).unwrap().session_id));
+        assert_eq!(*again.sent.lock().unwrap(), ["one more thing"]);
+        let i = core.get(id).unwrap();
+        assert!(!i.retired && i.busy);
+        assert_eq!(i.status, Status::Running);
+        let s = core.status(id).unwrap();
+        assert_eq!((s["running"].clone(), s["state"].clone()), (serde_json::json!(true), serde_json::json!("working")));
+        // The old process's late exit is ignored.
+        first.emit(ProcEvent::Exited(Some(0)));
+        assert_eq!(core.status(id).unwrap()["running"], true);
+        // The follow-up turn ends with no new report: it stays open, idle, for the next message.
+        again.emit(ProcEvent::TurnEnded { error: false });
+        assert!(!*again.killed.lock().unwrap());
+        assert_eq!(core.status(id).unwrap()["state"], "idle");
+    }
+
+    #[test]
+    fn threads_opened_by_hand_and_stopped_threads_are_not_retired_or_resumed() {
+        let (core, spawner, _d) = core();
+        let m = core.spawn(SpawnReq { role: Some(Role::Manual), account: "main".into(), task: Some("hi".into()), ..Default::default() }).unwrap();
+        let (_, proc) = spawner.last();
+        core.update(m, |i| i.report = Some(Report { status: "done".into(), summary: "x".into(), details: None, at: now_ms() + 1 }));
+        proc.emit(ProcEvent::TurnEnded { error: false });
+        assert!(!*proc.killed.lock().unwrap(), "a person's chat stays open");
+        // A worker stopped by hand (not finished) still needs an explicit resume.
+        let w = worker(&core, "main", "task");
+        core.stop(w);
+        assert!(core.send(w, "x").is_err());
+        assert_eq!(core.status(w).unwrap()["resumable"], false);
     }
 
     #[test]
@@ -1927,6 +2187,29 @@ mod tests {
         let n = worker(&core, "main", "next");
         assert_eq!(core.get(n).unwrap().number, back.number + 1);
         assert!(core.saved().is_empty());
+    }
+
+    // The stale ones from before the fix (#166–#177: done, process still up) are cleaned up at
+    // the next start without killing anything live: back ended, as every restored thread, but a
+    // finished worker is marked retired, so a message resumes it like any other finished one.
+    #[test]
+    fn finished_workers_saved_while_running_come_back_resumable() {
+        let (core, _s, d) = core();
+        let done = worker(&core, "sub", "task");
+        core.report(done, "done", "x", None).unwrap();
+        let open = worker(&core, "sub", "other task");
+        drop(core);
+
+        let spawner = Arc::new(FakeSpawner::default());
+        let core = Core::new(d.path().to_path_buf(), Box::new(spawner.clone()));
+        core.restore_saved(&[]).unwrap();
+        assert!(spawner.launched.lock().unwrap().is_empty(), "nothing relaunched (D18)");
+        let s = core.status(done).unwrap();
+        assert_eq!((s["status"].as_str(), s["state"].as_str(), s["running"].as_bool(), s["resumable"].as_bool()), (Some("exited"), Some("done"), Some(false), Some(true)));
+        assert_eq!(core.status(open).unwrap()["resumable"], false);
+        core.send(done, "follow-up").unwrap();
+        assert_eq!(spawner.last().1.sent.lock().unwrap().as_slice(), ["follow-up"]);
+        assert!(core.send(open, "x").is_err(), "an unfinished one still needs an explicit resume");
     }
 
     fn worker_in_list(list: &[ThreadInfo], not: u32) -> Option<u32> {

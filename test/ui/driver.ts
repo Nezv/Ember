@@ -225,6 +225,13 @@ export class App {
     return this.e.cdp.send(method, params, this.sessionId);
   }
 
+  /** A picture of the window, as a PNG file. */
+  async shot(file: string) {
+    const r = await this.send("Page.captureScreenshot", { format: "png" });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, Buffer.from(r.data, "base64"));
+  }
+
   private async load() {
     await this.send("Page.navigate", { url: `http://127.0.0.1:${this.server.port}/` });
     await this.until(`!!document.querySelector(".side .nav .new") && !document.querySelector(".side .nav .new").disabled`, "the window is ready");
@@ -470,26 +477,26 @@ export class App {
 
   // Workflows used by many tests.
 
-  /** New thread from the sidebar's button: the account, the item (or none) and the name. */
+  /** New thread from the sidebar's button: the new-chat page's account, item (or none) and name, then send. */
   async newThread(o: { account?: "main" | "sub"; item?: string | null; name: string }): Promise<Thread> {
     const before = (await this.threads()).length;
     await this.click(".side .nav .new");
-    await this.until(`document.querySelector('[role=dialog][aria-label="New thread"]')`, "the new thread dialog");
-    if (o.account) await this.click(`.accounts [data-account="${o.account}"]`);
+    await this.until(`document.querySelector(".newchat[data-loaded='true'] textarea")`, "the new chat page");
+    if (o.account) await this.click(`.newchat .accounts [data-account="${o.account}"]`);
     if (o.item !== undefined) {
-      if (await this.count(".kinds")) await this.kind(o.item?.startsWith("F") ? "fix" : "item");
-      await this.click(`.items [role=option][data-id="${o.item ?? ""}"]`);
+      if (await this.count(".newchat .kinds")) await this.kind(o.item?.startsWith("F") ? "fix" : "item");
+      await this.click(`.newchat .items [role=option][data-id="${o.item ?? ""}"]`);
     }
-    await this.fill(".field.name", o.name);
-    await this.click(".btn.primary.start");
-    await this.until(`!document.querySelector('[role=dialog][aria-label="New thread"]')`, "the dialog to close");
+    await this.fill(".newchat .field.name", o.name);
+    await this.click(".newchat .send");
+    await this.until(`!document.querySelector(".newchat textarea")`, "the new chat page closes");
     const list = await this.untilCore(() => this.threads(), (l) => l.length > before, "the new thread");
     const t = list.reduce((a, b) => (b.id > a.id ? b : a));
     await this.until(`[...document.querySelectorAll(".side .list .row")].some((r) => r.dataset.id === "${t.id}")`, `${t.title} in the list`);
     return t;
   }
 
-  /** The New thread dialog's kind: a plan item or a fix. */
+  /** The new chat's kind: a plan item or a fix. */
   async kind(k: "item" | "fix") {
     await this.click(`.kinds [data-kind="${k}"]`);
   }
@@ -500,10 +507,10 @@ export class App {
     await this.click(".menu button", entry);
   }
 
-  /** Picks a project from the switcher at the bottom left. */
+  /** Picks a project from the switcher at the top of the pane. */
   async switchTo(name: string) {
-    await this.click(".side .bottom .project");
+    await this.click(".side .top .project-name");
     await this.click(".menu .projects button", name);
-    await this.until(`document.querySelector(".side .bottom .project").textContent.includes(${JSON.stringify(name)})`, `the project ${name}`);
+    await this.until(`document.querySelector(".side .top .project-name").textContent.includes(${JSON.stringify(name)})`, `the project ${name}`);
   }
 }

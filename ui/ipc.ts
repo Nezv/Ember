@@ -55,6 +55,8 @@ export interface ThreadInfo {
   usage: Usage | null;
   /** Put away: its session ended, listed under Archived. */
   archived: boolean;
+  /** A finished worker whose process Ember ended; a message resumes it (sent only when true). */
+  retired?: boolean;
   /** The last usage limit it hit (kept, stale, after the reset until it works again). */
   limit: Limit | null;
   /** When it last did or said anything (ms). */
@@ -79,8 +81,8 @@ export interface Usage {
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const MODELS = [
-  { id: "opus", label: "Opus", note: "The most capable, for complex work" },
-  { id: "sonnet", label: "Sonnet", note: "Fast and strong, for everyday work" },
+  { id: "opus", label: "Opus 5.6", note: "The most capable, for complex work" },
+  { id: "sonnet", label: "Sonnet 5.6", note: "Fast and strong, for everyday work" },
   { id: "haiku", label: "Haiku", note: "The fastest, for quick tasks" },
 ];
 
@@ -182,6 +184,7 @@ export interface UsageView {
 const call = <T = void>(cmd: string, args: Record<string, unknown> = {}) => moduleCall<T>("ember", cmd, args);
 
 export const api = {
+  station: <T>(path: string, body: Record<string,unknown>) => call<T>("workstation",{path,body}),
   resumeSaved: (start: number[]) => call("resume_saved", { start }),
   detach: (id: number) => call("chat_detach", { id }),
   /** Switches a thread (or, with none, only the defaults for new threads). */

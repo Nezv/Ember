@@ -3,7 +3,8 @@
   // The geometry is in burst.json, which tools/icon.py draws its close-up from too.
   import burst from "./burst.json";
 
-  let { size = 18, color = "var(--accent)" }: { size?: number; color?: string } = $props();
+  // The mark keeps its clay colour (the icons are the one exception to the black/white/grey theme, D19).
+  let { size = 18, color = "#c6613f" }: { size?: number; color?: string } = $props();
 
   // Each ray narrow at the middle, widest a third of the way out, rounded at the tip.
   const rays = burst.lengths.map((len, i) => {

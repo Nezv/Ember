@@ -706,6 +706,9 @@ mod tests {
         }
         assert_eq!(rate("claude-opus-5-5").unwrap().input, 4.0);
         assert_eq!(rate("claude-opus-5").unwrap().input, 5.0);
+        let o56 = rate("claude-opus-5-6").unwrap();
+        assert_eq!((o56.input, o56.output, o56.read), (4.0, 20.0, 0.20), "Opus 5.6 is priced as published, not as Opus 5");
+        assert_eq!(rate("claude-sonnet-5-6").unwrap().read, 0.10);
         assert_eq!(rate("claude-fable-5-2").unwrap().input, 8.0);
         assert_eq!(rate("claude-fable-5").unwrap().read, 1.0);
         assert_eq!(rate("claude-sonnet-5-5").unwrap().read, 0.10);

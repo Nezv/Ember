@@ -12,8 +12,9 @@ pub mod inherit;
 pub mod items;
 pub mod map;
 pub mod mcp;
-mod module;
+pub mod module;
 pub mod persist;
+pub mod plan;
 pub mod threads;
 pub mod usage;
 

@@ -86,11 +86,12 @@ export function emptyView(): View {
   return { tabs: [], selected: null, back: [], forward: [], fresh: true };
 }
 
-/** Puts the shown view away under `from` and gives the one kept for `to`. */
+/** Puts the shown view away under `from` and gives the one kept for `to`, landed on a new chat:
+ * its tabs and history are kept, but nothing is selected or mapped until the person picks. */
 export function switchRoot(views: Record<string, View>, from: string, shown: View, to: string): View {
   views[from] = { ...shown, tabs: [...shown.tabs], back: [...shown.back], forward: [...shown.forward] };
   const kept = views[to] ?? emptyView();
-  return { ...kept, tabs: [...kept.tabs], back: [...kept.back], forward: [...kept.forward] };
+  return { ...kept, tabs: [...kept.tabs], back: [...kept.back], forward: [...kept.forward], selected: null, map: false, fresh: false };
 }
 
 /** Shows a thread in its tab, opening one after the current tab when it has none. */
@@ -111,6 +112,18 @@ export function openIn(view: View, id: number) {
 /** Shows the project's map; the tabs stay as they are. */
 export function showMapIn(view: View) {
   view.map = true;
+  view.fresh = false;
+}
+
+/** Shows the chat page again (a thread, or a new chat when none is selected); the map's pair. */
+export function showChatIn(view: View) {
+  view.map = false;
+}
+
+/** Lands on a new chat: nothing selected, no map; the tabs stay kept underneath. */
+export function newChatIn(view: View) {
+  view.selected = null;
+  view.map = false;
   view.fresh = false;
 }
 
@@ -135,18 +148,19 @@ export function goIn(view: View, dir: "back" | "forward", exists: (id: number) =
   }
 }
 
-/** Keeps a view on its project's threads. `waiting`: the list isn't all there yet (saved threads
- * not brought back), so nothing is dropped. */
-export function fixView(view: View, threads: ThreadInfo[], waiting: boolean) {
+/** Keeps a view on its project's threads: tabs of threads outside the list are dropped. */
+export function fixView(view: View, threads: ThreadInfo[]) {
   const ids = new Set(threads.map((t) => t.id));
-  if (!waiting && view.tabs.some((id) => !ids.has(id))) view.tabs = view.tabs.filter((id) => ids.has(id));
+  if (view.tabs.some((id) => !ids.has(id))) view.tabs = view.tabs.filter((id) => ids.has(id));
   if (view.selected !== null && ids.has(view.selected)) {
     if (!view.tabs.includes(view.selected)) view.tabs.push(view.selected);
     view.fresh = false;
     return;
   }
   const lost = view.selected !== null;
-  view.selected = view.tabs.find((id) => ids.has(id)) ?? null;
+  // Nothing selected on purpose (a new chat landing) stays nothing selected; only a lost
+  // selection, or a view never shown yet, falls back to a tab or the newest thread.
+  view.selected = lost || view.fresh ? (view.tabs.find((id) => ids.has(id)) ?? null) : null;
   if (view.selected === null && (view.fresh || lost)) {
     const newest = threads.filter((t) => !t.archived).sort((a, b) => b.number - a.number)[0];
     if (newest) {

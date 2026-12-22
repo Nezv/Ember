@@ -2,8 +2,9 @@
   // The page's header, as Obsidian's: back and forward, where the thread is (project / name, its
   // account), and on the right renaming and the thread's menu.
   import Icon from "@shell/Icon.svelte";
+  import WindowControls from "@shell/WindowControls.svelte";
   import { api, type ThreadInfo } from "./ipc";
-  import { accountLabel, app, go, projectName, root, showError } from "./store.svelte";
+  import { accountLabel, app, go, projectName, root, shell, showError, toggle } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { thread }: { thread: ThreadInfo | undefined } = $props();
@@ -30,7 +31,7 @@
   }
 </script>
 
-<div class="head">
+<div class="head" data-tauri-drag-region>
   <button class="tool" title="Back" disabled={!app.view.back.length} onclick={() => go("back")}><Icon name="back" size={17} /></button>
   <button class="tool" title="Forward" disabled={!app.view.forward.length} onclick={() => go("forward")}><Icon name="forward" size={17} /></button>
 
@@ -64,8 +65,10 @@
       }}><Icon name="dots" size={16} /></button
     >
   {:else}
-    <span class="crumbs"><span class="folder">{projectName(root())}</span><span class="sep">/</span><span class="name">Map</span></span>
+    <span class="crumbs"><span class="folder">{projectName(root())}</span><span class="sep">/</span><span class="name">{app.seat ? "Workstation" : app.view.map ? "Map" : "New chat"}</span></span>
   {/if}
+  <button class="tool" class:on={shell.rightOpen} title="Show or hide the right pane" onclick={() => toggle("rightOpen")}><Icon name="right" size={18} /></button>
+  {#if !shell.rightOpen}<WindowControls />{/if}
 </div>
 
 {#if menu && thread}

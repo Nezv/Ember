@@ -6,25 +6,52 @@
 </script>
 
 <script lang="ts">
-  // The project map, where the chat is: the project in the middle and its areas around it, from
-  // PROGRESS.md (ui/map.ts lays it out). Click an area: its items and their threads; click a
-  // thread: its final report in the left pane. Esc goes back to the whole map. A plain folder (no
-  // project, no plan) has no map: its page offers a new thread, as does a project with no plan.
-  import Icon from "@shell/Icon.svelte";
+  // The project map, where the chat is: the one map of every project (skills/project-map/
+  // STANDARD.md) — the project as a circle in the middle, each area a cluster of item boxes
+  // joined by curves to its pill label (ui/map.ts lays it out, from the project's plan via the
+  // core). The stage is scaled to fit the pane, so it is never off the page. Hover a box for its
+  // threads; click a box to open its newest thread's chat; click a pill (or its chevron) to fold
+  // the area to its pill — kept per project; a legend chip picks a status, an owner or the gates
+  // out (the rest dim), Esc clears. A plain folder (no project, no plan) has no map: its page
+  // offers a new thread, as does a project with no plan.
   import { onMount } from "svelte";
   import { api } from "./ipc";
-  import { areaView, clip, overview, wrap, PALETTE, threadLine, UNSORTED, type AreaBox, type Edge } from "./map";
-  import { app, ember, newThread, root, shell } from "./store.svelte";
+  import { layout, threadLine, type MapBox } from "./map";
+  import { app, newThread, openThread, root, STATUS_TEXT } from "./store.svelte";
 
   const born = performance.now();
   let dir = $derived(root());
   let key = $derived(dir.toLowerCase());
   let data = $state<MapData | null>(kept.get(root().toLowerCase()) ?? null);
   let failed = $state<string | null>(null);
-  let open = $state<string | null>(null);
+  let filter = $state<{ k: "status" | "owner" | "gate"; v: string } | null>(null);
+  let collapsed = $state<Set<string>>(readFolded(root()));
+  let tip = $state<{ x: number; y: number; box: MapBox } | null>(null);
   let el = $state<HTMLDivElement>();
   let cw = $state(800);
   let ch = $state(600);
+
+  // The areas folded to their pill, kept per project (Unsorted starts folded).
+  function readFolded(dir: string): Set<string> {
+    try {
+      const v = localStorage.getItem(`mapFolded:${dir.toLowerCase()}`);
+      return new Set(v === null ? ["unsorted"] : (JSON.parse(v) as string[]));
+    } catch {
+      return new Set(["unsorted"]);
+    }
+  }
+  function setFolded(next: Set<string>) {
+    collapsed = next;
+    try {
+      localStorage.setItem(`mapFolded:${dir.toLowerCase()}`, JSON.stringify([...next]));
+    } catch {}
+  }
+  function fold(key: string) {
+    const next = new Set(collapsed);
+    if (!next.delete(key)) next.add(key);
+    setFolded(next);
+    tip = null;
+  }
 
   async function load() {
     const asked = dir;
@@ -39,21 +66,23 @@
     }
   }
 
-  // A new project: its own map, closed; the plan is looked at again every few seconds (the core
-  // answers from its cache until the file changes).
+  // A new project: its own map, unfiltered; the plan is looked at again every few seconds
+  // (the core answers from its cache until the file changes).
   $effect(() => {
     key;
     data = kept.get(key) ?? null;
-    open = null;
+    collapsed = readFolded(dir);
+    filter = null;
+    tip = null;
     load();
     const t = setInterval(load, 4000);
     return () => clearInterval(t);
   });
 
-  let ov = $derived(data ? overview(data, app.threads, dir) : null);
-  let av = $derived(data && open ? areaView(data, app.threads, dir, open) : null);
-  let shown = $derived(av ?? ov);
-  let scale = $derived(shown ? Math.max(0.7, Math.min(1.35, (cw - 32) / shown.w, (ch - 24) / shown.h)) : 1);
+  // The stage is laid out for this pane's size (the columns and widths that fill it best) and
+  // scaled to fit: nothing is off the page.
+  let lay = $derived(data ? layout(data, app.threads, dir, { view: { w: Math.max(200, cw - 16), h: Math.max(200, ch - 16) }, collapsed }) : null);
+  let scale = $derived(lay ? lay.scale : 1);
 
   onMount(() => {
     // The time to draw: from the page asking for the map to the frame after it is in the page
@@ -62,42 +91,61 @@
       const ms = Math.round((performance.now() - born) * 10) / 10;
       el?.setAttribute("data-ms", String(ms));
     }));
-    if (ov) done();
+    if (lay) done();
     else {
-      const t = setInterval(() => ov && (clearInterval(t), done()), 5);
+      const t = setInterval(() => lay && (clearInterval(t), done()), 5);
     }
   });
 
-  function key_(e: KeyboardEvent) {
+  const STATUS: Record<string, string> = { done: "Done", running: "Running now", partial: "Partly done", todo: "To do", skipped: "Skipped" };
+  const grey = (i: number) => `--map-a${i % 4}`;
+  const onGrey = (i: number) => `--map-on-${i % 4}`;
+  const shortId = (b: MapBox) => (b.id ? b.id.replace(/^[A-Z]/, "") : `#${b.threads[0]?.number ?? ""}`);
+  const dim = (b: MapBox) =>
+    filter !== null && !(filter.k === "status" ? b.status === filter.v : filter.k === "owner" ? b.owner === filter.v : b.gate);
+
+  function pick(k: "status" | "owner" | "gate", v: string) {
+    filter = filter && filter.k === k && filter.v === v ? null : { k, v };
+  }
+
+  function openBox(b: MapBox) {
+    const t = b.threads.reduce((m, x) => (x.number > (m?.number ?? -1) ? x : m), b.threads[0]);
+    if (t) openThread(t.id);
+  }
+
+  function showTip(e: MouseEvent, box: MapBox) {
+    tip = { x: Math.min(e.clientX + 14, window.innerWidth - 356), y: Math.min(e.clientY + 14, window.innerHeight - 180), box };
+  }
+
+  function onKey(e: KeyboardEvent) {
     // Only while the map is on screen (a hidden module stays mounted).
-    if (e.key === "Escape" && open && el?.offsetParent) {
-      open = null;
+    if (e.key === "Escape" && filter && el?.offsetParent) {
+      filter = null;
+      tip = null;
       e.preventDefault();
     }
   }
 
-  function path(e: Edge): string {
-    return e.points.map((p, i) => `${i ? "L" : "M"}${p[0]} ${p[1]}`).join(" ");
-  }
-
-  function showReport(id: number) {
-    ember.report = id;
-    shell.leftOpen = true;
-  }
-
-  const STATUS: Record<string, string> = { x: "done", "~": "started", " ": "open" };
+  let allBoxes = $derived((lay?.areas ?? []).flatMap((a) => (a.collapsed ? [] : a.boxes)));
+  // The legend counts the whole plan (folded areas too), through the areas' own counts.
+  let counts = $derived.by(() => {
+    const c: Record<string, number> = { done: 0, running: 0, partial: 0, todo: 0, skipped: 0 };
+    for (const a of lay?.areas ?? []) if (a.num) for (const st of Object.keys(c)) c[st] += a[st as "done"];
+    return c;
+  });
+  let owners = $derived.by(() => {
+    const c = new Map<string, number>();
+    for (const a of lay?.areas ?? []) for (const b of a.boxes) if (b.owner && a.num) c.set(b.owner, (c.get(b.owner) ?? 0) + 1);
+    return [...c];
+  });
+  let gates = $derived(allBoxes.filter((b) => b.gate).length);
+  let runningIds = $derived(allBoxes.filter((b) => b.status === "running").map((b) => b.id || `#${b.threads[0]?.number}`).join(", "));
+  let allFolded = $derived(!!lay && lay.areas.length > 0 && lay.areas.every((a) => a.collapsed));
 </script>
 
-<svelte:window onkeydown={key_} />
+<svelte:window onkeydown={onKey} />
 
-{#snippet bar(a: AreaBox, x: number, y: number, w: number, on: boolean)}
-  {@const t = Math.max(1, a.total)}
-  <rect {x} {y} width={w} height="4" rx="2" class={on ? "bar-open on" : "bar-open"} />
-  <rect {x} {y} width={(w * (a.done + a.started)) / t} height="4" rx="2" class={on ? "bar-started on" : "bar-started"} />
-  <rect {x} {y} width={(w * a.done) / t} height="4" rx="2" class={on ? "bar-done on" : "bar-done"} />
-{/snippet}
-
-<div class="map" bind:this={el} bind:clientWidth={cw} bind:clientHeight={ch}>
+<div class="map" bind:this={el}>
   {#if !data}
     <p class="note">{failed ? `The map can't be read: ${failed}` : "Reading the plan…"}</p>
   {:else if data.plain}
@@ -106,7 +154,7 @@
       <p>A plain folder. A thread here needs only a short name.</p>
       <button class="btn primary" onclick={() => newThread()}>New thread</button>
     </div>
-  {:else if data.error && !ov?.areas.length}
+  {:else if data.error && !lay?.areas.length}
     <div class="problem">
       <h2>{data.name}</h2>
       <p>The plan can't be drawn.</p>
@@ -114,102 +162,107 @@
       <p class="file">{data.file}</p>
       <button class="btn" onclick={() => newThread()}>New thread</button>
     </div>
-  {:else if av && open}
-    {@const a = av.area}
-    <div class="crumb">
-      <button class="tool" title="The whole map (Esc)" onclick={() => (open = null)}><Icon name="back" size={16} /></button>
-      <span class="proj">{data.name}</span><span class="sep">/</span>
-      {#if a}
-        <span class="sw" style:background={PALETTE[a.color]}></span>
-        <span class="area">{a.num} · {a.name}</span>
-        <span class="count">{a.done}/{a.total} done</span>
-      {:else}
-        <span class="area">Unsorted</span>
-        <span class="count">{av.items[0].threads.length} threads</span>
+  {:else if lay}
+    <div class="legend" role="group" aria-label="Map filters">
+      <span class="hint">Hover a box for its threads · click a box to open its newest thread · click an area to fold it</span>
+      {#each [["done", "Done"], ["running", "Running now"], ["partial", "Partly done"], ["todo", "To do"], ["skipped", "Skipped"]] as [v, label] (v)}
+        <button aria-pressed={filter?.k === "status" && filter.v === v} onclick={() => pick("status", v)}>
+          <i class="sw {v}"></i>{label}
+          <small>{counts[v] ?? 0}{v === "running" && runningIds ? ` · ${runningIds}` : ""}</small>
+        </button>
+      {/each}
+      {#each owners as [who, n] (who)}
+        <button aria-pressed={filter?.k === "owner" && filter.v === who} onclick={() => pick("owner", who)}>
+          <i class="sw owner"></i>{who.length > 14 ? `${who.slice(0, 13)}…` : who}<small>{n}</small>
+        </button>
+      {/each}
+      {#if gates}
+        <button aria-pressed={filter?.k === "gate"} onclick={() => pick("gate", "")}>
+          <i class="sw gate"></i>Gate<small>{gates}</small>
+        </button>
       {/if}
+      <button class="fold" onclick={() => setFolded(allFolded ? new Set() : new Set(lay!.areas.map((a) => a.key)))}>
+        {allFolded ? "Unfold all" : "Fold all"}
+      </button>
     </div>
-    <div class="canvas">
-      <svg width={av.w * scale} height={av.h * scale} viewBox="{av.x0} {av.y0} {av.w} {av.h}" role="img" aria-label="{a?.name ?? 'Unsorted'}: items and threads">
-        <defs>
-          <marker id="arrow-i" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="head" /></marker>
-        </defs>
-        {#each av.edges as e (e.from + e.to)}<path d={path(e)} class="edge" marker-end="url(#arrow-i)" />{/each}
-        {#each av.items as it (it.key)}
-          <g class="item {STATUS[it.status]}">
-            <rect x={it.x} y={it.y} width={it.w} height={it.h} rx="6" class="card" />
-            <rect x={it.x} y={it.y} width="5" height={it.h} rx="2" fill={a ? PALETTE[a.color] : "var(--rule)"} />
-            {#if it.id}
-              <text x={it.x + 16} y={it.y + 19} class="id">{it.id}</text>
-              {#if it.outside.length}<text x={it.x + 60} y={it.y + 19} class="needs">needs {it.outside.join(", ")}</text>{/if}
-              <rect x={it.x + it.w - 22} y={it.y + 9} width="11" height="11" rx="2.5" class="st {STATUS[it.status]}"><title>{STATUS[it.status]}</title></rect>
-              <text x={it.x + 16} y={it.y + 39} class="iname">{clip(it.name, 36)}<title>{it.name}</title></text>
-            {:else}
-              <text x={it.x + 16} y={it.y + 30} class="iname">{it.name}</text>
-            {/if}
-            {#if it.threads.length}<line x1={it.x + 12} x2={it.x + it.w - 10} y1={it.y + 50} y2={it.y + 50} class="rule" />{/if}
-            {#each it.threads as t, k (t.id)}
-              {@const y = it.y + 54 + k * 22}
-              <g
-                class="thread"
-                class:sel={ember.report === t.id}
-                role="button"
-                tabindex="0"
-                onclick={() => showReport(t.id)}
-                onkeydown={(e) => e.key === "Enter" && showReport(t.id)}
-              >
-                <rect x={it.x + 8} {y} width={it.w - 14} height="21" rx="4" class="hit" />
-                <rect x={it.x + 16} y={y + 5.5} width="10" height="10" rx="2.5" class="ts {t.status}" />
-                <text x={it.x + 34} y={y + 15} class="tline">{clip(threadLine(t), it.w > 300 ? 46 : 40)}<title>{threadLine(t)}</title></text>
-              </g>
-            {/each}
-            {#if !it.id && !it.threads.length}<text x={it.x + 16} y={it.y + 70} class="needs">No threads.</text>{/if}
-          </g>
+    <div class="stagewrap" bind:clientWidth={cw} bind:clientHeight={ch}>
+      <div class="stagebox" style="width:{lay.w * scale}px;height:{lay.h * scale}px">
+      <div class="stage" class:one={lay.lines === 1} style="width:{lay.w}px;height:{lay.h}px;transform:scale({scale})">
+        <svg width={lay.w} height={lay.h} viewBox="0 0 {lay.w} {lay.h}" role="img" aria-label="{data.name}: the project map">
+          {#each lay.segments as s, i (i)}
+            <line x1={s.x1} y1={s.y1} x2={s.x2} y2={s.y2} stroke={`var(${grey(s.area)})`} stroke-width={s.w} />
+          {/each}
+          {#each lay.curves as c, i (i)}
+            <path d={c.d} fill="none" stroke={`var(${grey(c.area)})`} stroke-width={c.w} />
+          {/each}
+        </svg>
+
+        <div
+          class="core"
+          style="left:{lay.center.x}px;top:{lay.center.y}px;width:{lay.center.w}px;height:{lay.center.h}px"
+          title={lay.center.now ? `Now: ${lay.center.now}` : lay.center.name}
+        >
+          {lay.center.name}<small>{lay.center.done}/{lay.center.total} done</small>
+        </div>
+
+        {#each lay.areas as a (a.key + a.index)}
+          <div
+            class="area"
+            class:folded={a.collapsed}
+            role="button"
+            tabindex="0"
+            aria-expanded={!a.collapsed}
+            style="left:{a.x}px;top:{a.y}px;width:{a.w}px;height:{a.h}px;--c:var({grey(a.index)});--onc:var({onGrey(a.index)})"
+            title={`${a.num ? `${a.num} · ` : ""}${a.name}: ${a.done} done, ${a.running} running, ${a.partial} partly, ${a.todo} to do${a.skipped ? `, ${a.skipped} skipped` : ""}; ${a.threads} threads. Click to ${a.collapsed ? "unfold" : "fold"}.`}
+            onclick={() => fold(a.key)}
+            onkeydown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), fold(a.key))}
+          >
+            <span class="chev" aria-hidden="true">{a.collapsed ? "▸" : "▾"}</span>
+            {a.name}<small>{a.num ? `${a.done}/${a.total} done` : `${a.total} ${a.total === 1 ? "thread" : "threads"}`}</small>
+          </div>
+          {#each a.boxes as b (b.key)}
+            <svelte:element
+              this={b.threads.length > 0 ? "button" : "div"}
+              type={b.threads.length > 0 ? "button" : undefined}
+              role={b.threads.length > 0 ? undefined : "img"}
+              aria-label={b.threads.length > 0 ? undefined : `${b.id} ${b.name}`}
+              class="box {b.status}"
+              class:dim={dim(b)}
+              class:gate={b.gate}
+              class:owned={!!b.owner}
+              class:clickable={b.threads.length > 0}
+              style="left:{b.x}px;top:{b.y}px;width:{b.w}px;height:{b.h}px;border-color:var({grey(b.area)});--c:var({grey(b.area)});--onc:var({onGrey(b.area)})"
+              title={b.threads.length ? `${b.id || `#${b.threads[0].number}`} · ${b.title} (${b.threads.length} ${b.threads.length === 1 ? "thread" : "threads"})` : undefined}
+              onclick={() => openBox(b)}
+              onmouseenter={(e: MouseEvent) => showTip(e, b)}
+              onmousemove={(e: MouseEvent) => showTip(e, b)}
+              onmouseleave={() => (tip = null)}
+            >
+              <span><b>{shortId(b)}</b>{b.name}</span>
+              {#if b.owner}<em class="tag">{b.owner.slice(0, 6).toUpperCase()}</em>{/if}
+            </svelte:element>
+          {/each}
         {/each}
-      </svg>
+      </div>
+      </div>
     </div>
-  {:else if ov}
-    <div class="canvas">
-      <svg width={ov.w * scale} height={ov.h * scale} viewBox="{ov.x0} {ov.y0} {ov.w} {ov.h}" role="img" aria-label="{data.name}: the project map">
-        <defs>
-          <marker id="arrow-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="head" /></marker>
-        </defs>
-        {#each ov.spokes as s (s.to)}<path d={path(s)} class="spoke" />{/each}
-        {#each ov.edges as e (e.from + e.to)}<path d={path(e)} class="edge" marker-end="url(#arrow-a)" />{/each}
-        {#each ov.edges as e (e.from + e.to)}
-          <rect x={e.lx - e.label.length * 3.3 - 6} y={e.ly - 9} width={e.label.length * 6.6 + 12} height="18" class="lbg" />
-          <text x={e.lx} y={e.ly + 4} class="label">{e.label}</text>
-        {/each}
-
-        <g class="center">
-          <rect x={ov.center.x} y={ov.center.y} width={ov.center.w} height={ov.center.h} rx="8" />
-          <text x="0" y={ov.center.now ? -12 : 7} class="cname">{clip(ov.center.name, 24)}</text>
-          {#each ov.center.now ? wrap(ov.center.now, 40) : [] as l, k}<text x="0" y={14 + k * 15} class="cnow">{l}<title>Now: {ov.center.now}</title></text>{/each}
-        </g>
-
-        {#each ov.areas as a (a.key)}
-          <g class="area" role="button" tabindex="0" onclick={() => (open = a.num)} onkeydown={(e) => e.key === "Enter" && (open = a.num)}>
-            <title>{a.num} · {a.name}: {a.done} done, {a.started} started, {a.open} open; {a.threads} threads</title>
-            <rect x={a.x} y={a.y} width={a.w} height={a.h} rx="6" fill={PALETTE[a.color]} />
-            <text x={a.x + 12} y={a.y + 18} class="anum">{a.num}</text>
-            <text x={a.x + a.w - 12} y={a.y + 18} class="acount">{a.done}/{a.total}</text>
-            {#each wrap(a.name, 22) as l, k}<text x={a.x + a.w / 2} y={a.y + (wrap(a.name, 22).length > 1 ? 38 : 46) + k * 17} class="aname">{l}</text>{/each}
-            {@render bar(a, a.x + 12, a.y + a.h - 14, a.w - 24, true)}
-          </g>
-        {/each}
-
-        {#if ov.unsorted}
-          {@const u = ov.unsorted}
-          <g class="area unsorted" role="button" tabindex="0" onclick={() => (open = UNSORTED)} onkeydown={(e) => e.key === "Enter" && (open = UNSORTED)}>
-            <rect x={u.x} y={u.y} width={u.w} height={u.h} rx="6" />
-            <text x={u.x + u.w / 2} y={u.y + 25} class="uname">Unsorted</text>
-            <text x={u.x + u.w / 2} y={u.y + 42} class="ucount">{u.count} threads with no item</text>
-          </g>
-        {/if}
-      </svg>
-      {#if data.error}<p class="warn" title={data.error}>The plan has a problem: {clip(data.error, 90)}</p>{/if}
-    </div>
+    {#if data.error}<p class="warn" title={data.error}>The plan has a problem: {data.error.slice(0, 90)}…</p>{/if}
   {/if}
 </div>
+
+{#if tip && lay}
+  {@const b = tip.box}
+  <div class="tip" style="left:{tip.x}px;top:{tip.y}px">
+    <b>{b.id ? `${b.id} · ` : ""}{b.title}</b>
+    <p>{lay.areas[b.area]?.num} {lay.areas[b.area]?.name}{b.tag ? ` · ${b.tag}` : ""}</p>
+    <p>{STATUS[b.status]}{b.owner ? ` · owner: ${b.owner}` : ""}{b.gate ? " · milestone gate" : ""}{b.note ? ` · ${b.note}` : ""}{b.needs.length ? ` · needs ${b.needs.join(", ")}` : ""}</p>
+    {#if b.threads.length}
+      {#each b.threads as t (t.id)}<p>{threadLine(t)} ({STATUS_TEXT[t.status] ?? t.status})</p>{/each}
+    {:else}
+      <p>No threads yet.</p>
+    {/if}
+  </div>
+{/if}
 
 <style>
   .map {
@@ -220,21 +273,263 @@
     background: var(--paper);
     overflow: hidden;
   }
-  .canvas {
+  .legend {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    justify-content: center;
+    align-items: center;
+    padding: 6px 10px 2px;
+  }
+  .legend .hint {
+    font-size: 11px;
+    color: var(--muted);
+    margin-right: 6px;
+  }
+  .legend button {
+    background: var(--panel);
+    color: var(--ink-2);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 4px 9px;
+    font: inherit;
+    font-size: 11px;
+    white-space: nowrap;
+    cursor: pointer;
+    display: flex;
+    gap: 5px;
+    align-items: center;
+  }
+  .legend button:hover {
+    background: var(--sunken);
+  }
+  .legend button[aria-pressed="true"] {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--ink);
+  }
+  .legend .sw {
+    display: inline-block;
+    width: 18px;
+    height: 11px;
+    border-radius: 4px;
+    border: 1.5px solid var(--rule);
+    background: var(--paper);
+  }
+  .legend .sw.done {
+    background: var(--ink);
+  }
+  .legend .sw.partial {
+    background: linear-gradient(90deg, var(--rule) 50%, var(--paper) 50%);
+  }
+  .legend .sw.skipped {
+    border-style: dashed;
+  }
+  .legend .sw.owner {
+    background: repeating-linear-gradient(135deg, var(--rule) 0 3px, transparent 3px 6px);
+  }
+  .legend .sw.gate {
+    box-shadow: 0 0 0 1.5px var(--ink);
+  }
+  .legend .fold {
+    margin-left: 6px;
+  }
+  .legend .sw.running {
+    border-width: 2.5px;
+    border-color: var(--ink);
+  }
+  .stagewrap {
     flex: 1;
     min-height: 0;
+    position: relative;
     overflow: auto;
+    display: flex;
+  }
+  /* Centered when it fits, scrollable when the readable floor (0.8) makes it bigger than the pane. */
+  .stagebox {
+    margin: auto;
+    flex: none;
+    position: relative;
+  }
+  /* The stage: project_map.html's fixed canvas, scaled to the pane. */
+  .stage {
+    position: absolute;
+    left: 0;
+    top: 0;
+    transform-origin: 0 0;
+    font-family: var(--text);
+    font-variant-numeric: lining-nums;
+  }
+  .stage svg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .box {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 8px;
+    padding: 3px 7px;
+    text-align: left;
+    font-size: 10.5px;
+    line-height: 12px;
+    overflow: hidden;
+    cursor: default;
+    border: 1.5px solid;
+    background: var(--paper);
+    color: var(--ink-2);
+    transition: opacity 0.15s;
+  }
+  .box b {
+    font-size: 10.5px;
+    margin-right: 4px;
+  }
+  .box span {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .box.clickable {
+    cursor: pointer;
+  }
+  .box.done {
+    background: var(--c);
+    color: var(--onc, var(--paper));
+    border-color: var(--c);
+  }
+  .box.partial {
+    color: var(--ink);
+    border-width: 2px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--c) 40%, var(--paper)) 50%, var(--paper) 50%);
+  }
+  .box.skipped {
+    border-style: dashed;
+    opacity: 0.55;
+  }
+  .box.skipped span {
+    text-decoration: line-through;
+  }
+  .box.gate {
+    box-shadow: 0 0 0 1.5px var(--ink);
+  }
+  .box.owned {
+    padding-right: 42px;
+  }
+  .box .tag {
+    position: absolute;
+    right: 3px;
+    top: 2px;
+    font: 700 8.5px var(--text);
+    font-style: normal;
+    padding: 0 3px;
+    border-radius: 6px;
+    background: var(--ink);
+    color: var(--paper);
+  }
+  /* The compact rows: one line of text, the full title in the tooltip. */
+  .stage.one .box {
+    padding-top: 1px;
+    padding-bottom: 0;
+    line-height: 14px;
+  }
+  .stage.one .box span {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .box.running {
+    color: var(--ink);
+    border-width: 2.5px;
+    animation: glow 1.6s ease-in-out infinite;
+  }
+  @keyframes glow {
+    50% {
+      box-shadow: 0 0 10px var(--c);
+    }
+  }
+  .box.dim {
+    opacity: 0.13;
+  }
+  .area {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 25px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: safe center;
-    padding: 12px 16px;
+    justify-content: center;
+    font-weight: 650;
+    font-size: 13px;
+    background: var(--c);
+    color: var(--onc);
+    text-align: center;
+    line-height: 15px;
+    padding: 0 8px;
+    cursor: pointer;
+    transition: opacity 0.15s;
   }
-  svg {
-    flex: none;
-    font-family: var(--text);
-    /* Sitka's old-style figures make "S002" read "Soo2". */
-    font-variant-numeric: lining-nums;
+  .area small {
+    font-weight: 500;
+    font-size: 11px;
+    opacity: 0.75;
+  }
+  .area .chev {
+    position: absolute;
+    right: 9px;
+    top: 4px;
+    font-size: 10px;
+    opacity: 0.8;
+  }
+  .area.folded {
+    opacity: 0.8;
+    border: 1.5px dashed var(--onc);
+  }
+  .area:focus-visible,
+  .box:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 1px;
+  }
+  .core {
+    position: absolute;
+    box-sizing: border-box;
+    border-radius: 58px;
+    text-align: center;
+    background: var(--ink);
+    color: var(--paper);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    font-weight: 750;
+    font-size: 20px;
+    line-height: 22px;
+    padding: 0 10px;
+    overflow: hidden;
+  }
+  .core small {
+    font-weight: 500;
+    font-size: 12px;
+    opacity: 0.7;
+    margin-top: 3px;
+  }
+  .tip {
+    position: fixed;
+    z-index: 60;
+    max-width: 340px;
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 10px 12px;
+    font: 13px/1.35 var(--text);
+    box-shadow: var(--shadow);
+    pointer-events: none;
+  }
+  .tip p {
+    margin: 4px 0 0;
+    color: var(--ink-2);
   }
   .note,
   .problem {
@@ -267,201 +562,12 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .crumb {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 16px 0 10px;
-    color: var(--ink-2);
+  .warn {
     flex: none;
-  }
-  .crumb .tool {
-    color: var(--muted);
-  }
-  .crumb .area {
-    color: var(--ink);
-    font-family: var(--display);
-    font-size: 16px;
-  }
-  .crumb .sep,
-  .crumb .count {
-    color: var(--muted);
-    font-size: 12.5px;
-  }
-  .sw {
-    width: 12px;
-    height: 12px;
-    border-radius: 3px;
-  }
-
-  /* The overview. */
-  .spoke {
-    fill: none;
-    stroke: var(--rule);
-    stroke-width: 1.3;
-  }
-  .edge {
-    fill: none;
-    stroke: var(--muted);
-    stroke-width: 1.4;
-  }
-  .head {
-    fill: var(--muted);
-  }
-  .lbg {
-    fill: var(--paper);
-  }
-  .label {
-    font-size: 11.5px;
-    fill: var(--ink-2);
-    text-anchor: middle;
-  }
-  .center rect {
-    fill: #e2b04e;
-  }
-  .cname {
-    font-family: var(--display);
-    font-size: 20px;
-    fill: #2b2118;
-    text-anchor: middle;
-  }
-  .cnow {
-    font-size: 11.5px;
-    fill: #5a4526;
-    text-anchor: middle;
-  }
-  .area {
-    cursor: pointer;
-    outline: none;
-  }
-  .area:hover > rect:first-of-type,
-  .area:focus-visible > rect:first-of-type {
-    filter: brightness(1.1);
-  }
-  .area:focus-visible > rect:first-of-type {
-    stroke: var(--ink);
-    stroke-width: 1.5;
-  }
-  .anum,
-  .acount {
-    font-size: 11px;
-    fill: rgba(255, 255, 255, 0.75);
-  }
-  .acount {
-    text-anchor: end;
-  }
-  .aname {
-    font-size: 15px;
-    fill: #fff;
-    text-anchor: middle;
-  }
-  .bar-open.on {
-    fill: rgba(255, 255, 255, 0.22);
-  }
-  .bar-started.on {
-    fill: rgba(255, 255, 255, 0.55);
-  }
-  .bar-done.on {
-    fill: #fff;
-  }
-  .unsorted rect {
-    fill: var(--panel);
-    stroke: var(--rule);
-    stroke-dasharray: 4 3;
-  }
-  .uname {
-    font-size: 14px;
-    fill: var(--ink);
-    text-anchor: middle;
-  }
-  .ucount {
-    font-size: 11px;
-    fill: var(--muted);
-    text-anchor: middle;
-  }
-
-  /* An area, opened. */
-  .card {
-    fill: var(--paper);
-    stroke: var(--line);
-  }
-  .item.done .card {
-    fill: var(--panel);
-  }
-  .id {
-    font-family: var(--mono);
-    font-size: 12px;
-    fill: var(--ink-2);
-  }
-  .needs {
-    font-size: 11px;
-    fill: var(--muted);
-  }
-  .iname {
-    font-size: 14px;
-    fill: var(--ink);
-  }
-  .rule {
-    stroke: var(--line);
-  }
-  .st.done {
-    fill: var(--good);
-  }
-  .st.started {
-    fill: var(--accent);
-  }
-  .st.open {
-    fill: none;
-    stroke: var(--rule);
-    stroke-width: 1.5;
-  }
-  .thread {
-    cursor: pointer;
-    outline: none;
-  }
-  .hit {
-    fill: transparent;
-  }
-  .thread:hover .hit,
-  .thread:focus-visible .hit {
-    fill: var(--sunken);
-  }
-  .thread.sel .hit {
-    fill: var(--accent-tint);
-  }
-  .tline {
-    font-size: 12.5px;
-    fill: var(--ink);
-  }
-  /* A thread's status square, as the list's (.sq in Shell's app.css). */
-  .ts {
-    fill: var(--muted);
-  }
-  .ts.starting {
-    fill: var(--cat-slate);
-  }
-  .ts.running {
-    fill: var(--accent);
-  }
-  .ts.attention,
-  .ts.blocked {
-    fill: var(--warning);
-  }
-  .ts.idle {
-    fill: var(--cat-teal);
-  }
-  .ts.done {
-    fill: var(--good);
-  }
-  .ts.failed {
-    fill: var(--critical);
-  }
-  .ts.limited {
-    fill: var(--cat-plum);
-  }
-  .ts.exited {
-    fill: none;
-    stroke: var(--rule);
-    stroke-width: 1.5;
+    margin: 0;
+    padding: 0 16px 8px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>
