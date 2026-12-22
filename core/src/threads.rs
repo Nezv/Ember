@@ -11,6 +11,9 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Settings};
+use crate::catalog::{Access, Catalog, LADDER, Provider};
+use crate::flow::{Card, Kept, Wake};
+use crate::turns;
 use shell_contract::SettingsFile;
 use crate::hooks::{self, HookEvent};
 use crate::items::{self, Item, NativePlans, PlanReader};
@@ -50,8 +53,29 @@ impl Status {
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Worker,
-    /// Opened by hand with "+ New thread": no orchestration prompt.
+    /// Opened by the person: a plain chat.
     Manual,
+    /// The project's main chat: proposes workers, is told how they end.
+    Orchestrator,
+    /// Checks what workers did.
+    Evaluator,
+}
+
+impl Role {
+    /// One of the two chats every project has at the top of its list.
+    pub fn seat(self) -> bool {
+        matches!(self, Role::Orchestrator | Role::Evaluator)
+    }
+}
+
+/// A part of a chat that ran on another provider, before it was switched.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Earlier {
+    pub provider: Provider,
+    #[serde(default)]
+    pub account: String,
+    pub session_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -132,6 +156,35 @@ pub struct ThreadInfo {
     /// to do. The next message resumes it on the same conversation (`send_with`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retired: bool,
+    /// Whose model it runs on.
+    #[serde(default)]
+    pub provider: Provider,
+    #[serde(default)]
+    pub access: Access,
+    /// The provider's own id for the conversation (Codex, Gemini).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<String>,
+    /// Its parts on other providers, before it was switched.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earlier: Vec<Earlier>,
+    /// The card it was started from (`flow.rs`); `parent` is the chat that proposed it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<u32>,
+    /// When its parent was told how its latest work ended.
+    #[serde(default)]
+    pub told_at: u64,
+    /// It was at work when it hit its limit: it goes on by itself after the reset.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub busy_before_limit: bool,
+    /// What it is doing now, in a few words.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub doing: Option<String>,
+    /// Its task list: done, of how many.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tasks: Option<(u32, u32)>,
+    /// Subagents and background commands running.
+    #[serde(default, skip_deserializing)]
+    pub background: u32,
     /// The project it belongs to: the one it was assigned to by hand when it ran in an old folder
     /// (Tandem's, `inherit.rs`), else the known project its folder is in, else its own folder
     /// (`items::project_for`). Worked out again on every list.
@@ -231,14 +284,18 @@ pub fn status_json(info: &ThreadInfo, alive: bool, now: u64) -> serde_json::Valu
         "id": info.id,
         "number": info.number,
         "title": info.title,
+        "role": info.role,
         "item": info.item,
         "project": info.project,
+        "provider": info.provider,
         "account": info.account,
+        "doing": info.doing,
+        "tasks": info.tasks.map(|(d, t)| format!("{d}/{t}")),
         "state": state_of(info, alive, now),
         "status": info.status,
         "running": alive,
         // Not running, but the next message (send_to_thread, the window) starts it again.
-        "resumable": !alive && info.retired && !info.archived,
+        "resumable": !alive,
         "busy": info.busy,
         "archived": info.archived,
         "limit": limit,
@@ -265,6 +322,7 @@ pub struct Usage {
     pub cost: f64,
 }
 
+/// Claude's efforts; the others' are in the catalog.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// A model and an effort to switch to; `None` keeps what it is.
@@ -272,13 +330,14 @@ pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 pub struct Config {
     pub model: Option<String>,
     pub effort: Option<String>,
+    pub access: Option<Access>,
 }
 
 impl Config {
     pub fn check(&self) -> anyhow::Result<()> {
         if let Some(e) = &self.effort {
-            if !EFFORTS.contains(&e.as_str()) {
-                anyhow::bail!("effort must be one of {}, not '{e}'", EFFORTS.join(", "));
+            if !LADDER.contains(&e.as_str()) {
+                anyhow::bail!("effort must be one of {}, not '{e}'", LADDER.join(", "));
             }
         }
         if let Some(m) = &self.model {
@@ -327,6 +386,23 @@ pub struct SpawnReq {
     pub cwd: Option<String>,
     /// None: the defaults (the last model and effort chosen in the window).
     pub config: Config,
+    /// None: the one the model belongs to, else Claude.
+    pub provider: Option<Provider>,
+    /// The card it is started from.
+    pub card: Option<u32>,
+}
+
+/// A chat the person opens, with its first message.
+#[derive(Clone, Debug, Default)]
+pub struct NewChat {
+    pub role: Option<Role>,
+    pub provider: Option<Provider>,
+    /// None or "auto": the one with most room.
+    pub account: Option<String>,
+    pub config: Config,
+    pub cwd: String,
+    pub text: String,
+    pub pictures: Vec<crate::images::Pasted>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -380,13 +456,28 @@ pub struct Core {
     closing: std::sync::atomic::AtomicBool,
     /// Usage for the right pane (limits from the stream, tokens from the transcripts).
     pub usage: Arc<usage::Tracker>,
+    pub catalog: Catalog,
+    pub quotas: crate::quotas::Quotas,
+    pub cards: Kept<Card>,
+    pub wakes: Kept<Wake>,
+    /// Tells the windows something by name (`cards`, `wakes`, `catalog`, `quotas`).
+    teller: Mutex<Option<Teller>>,
+    /// With a saver running, a change only marks the list; it is written once a second.
+    lazy: std::sync::atomic::AtomicBool,
+    unsaved: std::sync::atomic::AtomicBool,
 }
+
+pub type Teller = Box<dyn Fn(&str, serde_json::Value) + Send + Sync>;
 
 pub fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
 const WORKER_PROMPT: &str = include_str!("../prompts/worker.md");
+const ORCHESTRATOR_PROMPT: &str = include_str!("../prompts/orchestrator.md");
+const EVALUATOR_PROMPT: &str = include_str!("../prompts/evaluator.md");
+/// How much of a conversation goes along when it is switched to another provider.
+const HANDOVER_CHARS: usize = 60_000;
 
 impl Core {
     /// A core with its own settings file in `data_dir` (tests, and Ember run alone).
@@ -399,6 +490,7 @@ impl Core {
     pub fn with_settings(data_dir: PathBuf, settings_file: Arc<SettingsFile>, spawner: Box<dyn Spawner>) -> Arc<Core> {
         settings_file.defaults(&serde_json::Value::Object(Settings::default().own_fields()));
         let saved = persist::load(&data_dir.join("threads.json"));
+        let (cards, wakes) = crate::flow::open(&data_dir);
         let (version, _) = tokio::sync::watch::channel(0u64);
         Arc::new_cyclic(|me| Core {
             settings_file,
@@ -416,6 +508,13 @@ impl Core {
             external_key: Mutex::new(None),
             closing: std::sync::atomic::AtomicBool::new(false),
             usage: Arc::new(usage::Tracker::new(data_dir.join("usage.json"))),
+            catalog: Catalog::open(data_dir.join("catalog.json")),
+            quotas: Default::default(),
+            cards,
+            wakes,
+            teller: Mutex::new(None),
+            lazy: Default::default(),
+            unsaved: Default::default(),
             data_dir,
         })
     }
@@ -563,6 +662,16 @@ impl Core {
         *self.listener.lock().unwrap() = Some(f);
     }
 
+    pub fn set_teller(&self, f: Teller) {
+        *self.teller.lock().unwrap() = Some(f);
+    }
+
+    pub fn emit(&self, what: &str, v: serde_json::Value) {
+        if let Some(f) = self.teller.lock().unwrap().as_ref() {
+            f(what, v);
+        }
+    }
+
     pub fn settings(&self) -> Settings {
         Settings::from_value(self.settings_file.get())
     }
@@ -626,12 +735,35 @@ impl Core {
     pub(crate) fn changed(&self) {
         self.version.send_modify(|v| *v += 1);
         let list = self.list();
-        if !self.closing.load(Ordering::SeqCst) {
+        if self.lazy.load(Ordering::SeqCst) {
+            self.unsaved.store(true, Ordering::SeqCst);
+        } else if !self.closing.load(Ordering::SeqCst) {
             let _ = persist::save(&self.data_dir.join("threads.json"), &list);
         }
         if let Some(f) = self.listener.lock().unwrap().as_ref() {
             f(list);
         }
+    }
+
+    /// From now on the list is written by `save_now`, called about once a second, instead of at
+    /// every change: it is long, and a chat at work changes it all the time.
+    pub fn save_lazily(&self) {
+        self.lazy.store(true, Ordering::SeqCst);
+    }
+
+    /// Writes the list if something changed since.
+    pub fn save_now(&self) {
+        if self.unsaved.swap(false, Ordering::SeqCst) && !self.closing.load(Ordering::SeqCst) {
+            let _ = persist::save(&self.data_dir.join("threads.json"), &self.list());
+        }
+    }
+
+    /// Changes a thread's own notes without telling the windows.
+    pub(crate) fn touch(&self, id: u32, f: impl FnOnce(&mut ThreadInfo)) {
+        if let Some(e) = self.reg.lock().unwrap().threads.get_mut(&id) {
+            f(&mut e.info);
+        }
+        self.unsaved.store(true, Ordering::SeqCst);
     }
 
     fn update(&self, id: u32, f: impl FnOnce(&mut ThreadInfo)) -> bool {
@@ -670,12 +802,18 @@ impl Core {
     /// Adds a thread and launches it. Returns its id.
     pub fn spawn(&self, req: SpawnReq) -> anyhow::Result<u32> {
         let settings = self.settings();
-        if settings.account(&req.account).is_none() {
+        let provider = req.provider.or_else(|| req.config.model.as_deref().and_then(Provider::of_model)).unwrap_or_default();
+        if provider.is_claude() && settings.account(&req.account).is_none() {
             anyhow::bail!("no account named '{}'", req.account);
         }
+        if crate::catalog::program(provider, &settings).is_none() {
+            anyhow::bail!("{}'s program was not found on this PC: name it in Settings", provider.label());
+        }
         req.config.check()?;
-        let model = req.config.model.clone().or_else(|| settings.default_model.clone()).filter(|m| !m.is_empty());
-        let effort = req.config.effort.clone().or_else(|| settings.default_effort.clone()).filter(|e| !e.is_empty());
+        let usual = settings.choice(provider);
+        let model = req.config.model.clone().or(usual.model).filter(|m| !m.is_empty());
+        let effort = self.fitting(provider, model.as_deref(), req.config.effort.clone().or(usual.effort));
+        let access = req.config.access.or(usual.access).unwrap_or(if provider.is_claude() { Access::Full } else { Access::Write });
         let role = req.role.unwrap_or(Role::Worker);
         let cwd = req.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.default_cwd());
         if !Path::new(&cwd).is_dir() {
@@ -700,8 +838,8 @@ impl Core {
                 id,
                 number,
                 role,
-                account: req.account.clone(),
-                origin: req.origin.clone().filter(|o| *o != req.account),
+                account: if provider.is_claude() { req.account.clone() } else { String::new() },
+                origin: req.origin.clone().filter(|o| provider.is_claude() && *o != req.account),
                 parent: req.parent,
                 title,
                 item: req.item.clone(),
@@ -725,6 +863,16 @@ impl Core {
                 activity_at: now,
                 prompt_at: if req.task.is_some() { now } else { 0 },
                 retired: false,
+                provider,
+                access,
+                external: None,
+                earlier: vec![],
+                card: req.card,
+                told_at: 0,
+                busy_before_limit: false,
+                doing: None,
+                tasks: None,
+                background: 0,
                 project: None,
             };
             reg.threads.insert(id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
@@ -736,6 +884,92 @@ impl Core {
             return Err(e);
         }
         Ok(id)
+    }
+
+    /// The effort as the model takes it: the nearest one below when it has not that one.
+    fn fitting(&self, p: Provider, model: Option<&str>, effort: Option<String>) -> Option<String> {
+        let effort = effort.filter(|e| !e.is_empty())?;
+        let has = self.catalog.efforts(p, model.unwrap_or_default());
+        if has.is_empty() || has.contains(&effort) {
+            return Some(effort);
+        }
+        let rank = |e: &str| LADDER.iter().position(|l| *l == e).unwrap_or(3);
+        has.iter().rev().find(|e| rank(e) <= rank(&effort)).or(has.first()).cloned()
+    }
+
+    /// The project's Orchestrator or Evaluator, when it has one open.
+    pub fn seat(&self, role: Role, dir: &str) -> Option<u32> {
+        let key = crate::inherit::norm(dir);
+        self.list().iter().filter(|t| t.role == role && !t.archived && t.project.as_deref().is_some_and(|p| crate::inherit::norm(p) == key)).map(|t| t.id).max()
+    }
+
+    /// Opens the project's Orchestrator or Evaluator, on what was last chosen for new chats.
+    pub fn open_seat(&self, role: Role, dir: &str) -> anyhow::Result<u32> {
+        self.open_chat(&NewChat { role: Some(role), cwd: dir.into(), ..Default::default() })
+    }
+
+    /// A chat from the window: opened on the provider and account chosen, its first message sent.
+    /// The choices become what the next one starts with. A seat that is open already just gets
+    /// the message.
+    pub fn open_chat(&self, new: &NewChat) -> anyhow::Result<u32> {
+        let role = new.role.unwrap_or(Role::Manual);
+        let cwd = if new.cwd.trim().is_empty() { self.default_cwd() } else { new.cwd.clone() };
+        let wants = !new.text.trim().is_empty() || !new.pictures.is_empty();
+        if role.seat() {
+            if let Some(id) = self.seat(role, &cwd) {
+                if wants {
+                    self.send_with(id, &new.text, &new.pictures)?;
+                }
+                return Ok(id);
+            }
+        }
+        let settings = self.settings();
+        let provider = new.provider.or_else(|| new.config.model.as_deref().and_then(Provider::of_model)).unwrap_or(settings.default_provider);
+        let named = new.account.clone().or(settings.choice(provider).account).filter(|a| !a.is_empty() && a != "auto");
+        let account = match named {
+            _ if !provider.is_claude() => String::new(),
+            Some(a) => a,
+            None => self.pick_account()?,
+        };
+        let title = match role {
+            Role::Orchestrator => "Orchestrator".to_string(),
+            Role::Evaluator => "Evaluator".to_string(),
+            _ if new.text.trim().is_empty() => "New chat".to_string(),
+            _ => short_title(&new.text),
+        };
+        let id = self.spawn(SpawnReq { role: Some(role), provider: Some(provider), account, title: Some(title), cwd: Some(cwd), config: new.config.clone(), ..Default::default() })?;
+        if wants {
+            self.send_with(id, &new.text, &new.pictures)?;
+        }
+        Ok(id)
+    }
+
+    /// Keeps what the person chose, as what new chats start with on every device.
+    pub fn remember(&self, provider: Provider, c: &Config, account: Option<Option<String>>) -> anyhow::Result<()> {
+        c.check()?;
+        let mut s = self.settings();
+        s.default_provider = provider;
+        if provider.is_claude() {
+            s.default_model = c.model.clone().or(s.default_model);
+            s.default_effort = c.effort.clone().or(s.default_effort);
+        }
+        let mine = s.choices.entry(provider.id().into()).or_default();
+        mine.model = c.model.clone().or(mine.model.take());
+        mine.effort = c.effort.clone().or(mine.effort.take());
+        mine.access = c.access.or(mine.access);
+        if let Some(a) = account {
+            mine.account = a.filter(|a| a != "auto");
+        }
+        self.save_settings(s)?;
+        self.emit("choices", self.choices());
+        Ok(())
+    }
+
+    /// What new chats start with, per provider.
+    pub fn choices(&self) -> serde_json::Value {
+        let s = self.settings();
+        let per: serde_json::Map<String, serde_json::Value> = Provider::ALL.iter().map(|p| (p.id().to_string(), serde_json::to_value(s.choice(*p)).unwrap_or_default())).collect();
+        serde_json::json!({ "provider": s.default_provider, "choices": per })
     }
 
     pub fn default_cwd(&self) -> String {
@@ -754,75 +988,18 @@ impl Core {
             e.generation += 1;
             (e.info.clone(), e.token.clone(), e.generation)
         };
-        let account = settings.account(&info.account).ok_or_else(|| anyhow::anyhow!("no account '{}'", info.account))?.clone();
         let run = self.data_dir.join("run").join(id.to_string());
         std::fs::create_dir_all(&run)?;
-        let port = self.port();
-
-        // Print mode with JSON both ways: Tandem draws the chat itself from the events.
-        let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        if settings.skip_permissions {
-            args.push("--dangerously-skip-permissions".into());
-        }
-        args.extend(settings.extra_args.iter().cloned());
-
-        let hooks_file = run.join("hooks.json");
-        std::fs::write(&hooks_file, hooks::settings_json(port, &token).to_string())?;
-        args.push("--settings".into());
-        args.push(hooks_file.to_string_lossy().into_owned());
-
-        // Every thread gets the front door (it decides the tools by who calls: a thread started
-        // from the window gets `show_images` only); a worker also gets its instructions.
-        {
-            let mcp_file = run.join("mcp.json");
-            let mcp = serde_json::json!({ "mcpServers": { "tandem": {
-                "type": "http",
-                "url": format!("http://127.0.0.1:{port}/mcp"),
-                "headers": { "Authorization": format!("Bearer {token}") }
-            }}});
-            std::fs::write(&mcp_file, mcp.to_string())?;
-            if info.role != Role::Manual {
-                let prompt_file = run.join("prompt.md");
-                std::fs::write(&prompt_file, self.system_prompt(&info, &settings))?;
-                args.push("--append-system-prompt-file".into());
-                args.push(prompt_file.to_string_lossy().into_owned());
-            }
-            // Last of the options that take several values, so nothing after it is read as one.
-            args.push("--mcp-config".into());
-            args.push(mcp_file.to_string_lossy().into_owned());
-        }
-
-        let config = account.config_path();
-        let resume = matches!(mode, Launch::Resume | Launch::Continue) && accounts::find_transcript(&config, &info.session_id).is_some();
-        if resume {
-            args.push("--resume".into());
-        } else {
-            args.push("--session-id".into());
-        }
-        args.push(info.session_id.clone());
-        if let Some(m) = &info.model {
-            args.push("--model".into());
-            args.push(route_model(m));
-        }
-        if let Some(e) = &info.effort {
-            args.push("--effort".into());
-            args.push(e.clone());
-        }
-        args.push("-n".into());
-        args.push(info.label());
+        let prompt = self.system_prompt(&info, &settings);
         // The first prompt goes in on stdin, like every later one.
-        let first = if resume || mode == Launch::Continue { None } else { info.task.clone().filter(|t| !t.trim().is_empty()) };
-        let history = if resume {
-            accounts::find_transcript(&config, &info.session_id).map(|t| chat::history_from_transcript(&t)).unwrap_or_default()
+        let task = info.task.clone().filter(|t| !t.trim().is_empty());
+        let (spec, resume) = if info.provider.is_claude() {
+            self.claude_spec(&info, &settings, mode, &run, &token, &prompt)?
         } else {
-            vec![]
+            let resume = matches!(mode, Launch::Resume | Launch::Continue) && info.external.is_some();
+            (self.turns_spec(&info, &settings, &token, prompt)?, resume)
         };
-
-        let env = account.env(std::env::vars());
-        let spec = LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, history, images: Some(self.images_dir()) };
+        let first = if resume || mode == Launch::Continue { None } else { task };
 
         let me = self.me.clone();
         let events = Box::new(move |ev: ProcEvent| {
@@ -845,10 +1022,107 @@ impl Core {
                 e.info.busy = busy;
                 e.info.launch = generation;
                 e.info.retired = false;
+                e.info.archived = false;
+                e.info.doing = None;
+                e.info.background = 0;
+                if busy {
+                    e.info.prompt_at = now_ms();
+                }
             }
         }
         self.changed();
         Ok(())
+    }
+
+    /// Claude Code in print mode with JSON both ways: Ember draws the chat itself from the events.
+    fn claude_spec(&self, info: &ThreadInfo, settings: &Settings, mode: Launch, run: &Path, token: &str, prompt: &str) -> anyhow::Result<(LaunchSpec, bool)> {
+        let account = settings.account(&info.account).ok_or_else(|| anyhow::anyhow!("no account '{}'", info.account))?.clone();
+        let port = self.port();
+        let mut args: Vec<String> = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--forward-subagent-text"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut arg = |list: &[&str]| args.extend(list.iter().map(|s| s.to_string()));
+        // Its questions and permissions come to the window, on any device (`ProcEvent::Asks`).
+        arg(&["--permission-prompt-tool", "stdio"]);
+        match (info.access, settings.skip_permissions) {
+            (Access::Read, skip) => {
+                arg(&["--permission-mode", "plan"]);
+                if skip {
+                    arg(&["--allow-dangerously-skip-permissions"]);
+                }
+            }
+            (_, true) => arg(&["--dangerously-skip-permissions"]),
+            _ => {}
+        }
+        args.extend(settings.extra_args.iter().cloned());
+
+        let hooks_file = run.join("hooks.json");
+        std::fs::write(&hooks_file, hooks::settings_json(port, token).to_string())?;
+        args.push("--settings".into());
+        args.push(hooks_file.to_string_lossy().into_owned());
+
+        // Every chat gets the front door (it decides the tools by who calls).
+        let mcp_file = run.join("mcp.json");
+        let mcp = serde_json::json!({ "mcpServers": { "tandem": {
+            "type": "http",
+            "url": format!("http://127.0.0.1:{port}/mcp"),
+            "headers": { "Authorization": format!("Bearer {token}") }
+        }}});
+        std::fs::write(&mcp_file, mcp.to_string())?;
+        if !prompt.is_empty() {
+            let prompt_file = run.join("prompt.md");
+            std::fs::write(&prompt_file, prompt)?;
+            args.push("--append-system-prompt-file".into());
+            args.push(prompt_file.to_string_lossy().into_owned());
+        }
+        // Last of the options that take several values, so nothing after it is read as one.
+        args.push("--mcp-config".into());
+        args.push(mcp_file.to_string_lossy().into_owned());
+
+        let resume = matches!(mode, Launch::Resume | Launch::Continue) && accounts::find_transcript(&account.config_path(), &info.session_id).is_some();
+        if resume {
+            // A chat moved between the person's own accounts goes on under the one it is on now.
+            args.push("--allow-account-switch".into());
+            args.push("--resume".into());
+        } else {
+            args.push("--session-id".into());
+        }
+        args.push(info.session_id.clone());
+        if let Some(m) = &info.model {
+            args.push("--model".into());
+            args.push(route_model(m));
+        }
+        if let Some(e) = &info.effort {
+            args.push("--effort".into());
+            args.push(e.clone());
+        }
+        args.push("-n".into());
+        args.push(info.label());
+        let env = account.env(std::env::vars());
+        Ok((LaunchSpec { program: settings.claude_path.clone(), args, cwd: PathBuf::from(&info.cwd), env, history: self.history_of(info), images: Some(self.images_dir()), turns: None, thread: info.id }, resume))
+    }
+
+    /// Codex or Gemini: a run of their CLI per turn (`turns.rs`).
+    fn turns_spec(&self, info: &ThreadInfo, settings: &Settings, token: &str, prompt: String) -> anyhow::Result<LaunchSpec> {
+        let program = crate::catalog::program(info.provider, settings).ok_or_else(|| anyhow::anyhow!("{}'s program was not found on this PC: name it in Settings", info.provider.label()))?;
+        let mcp = (info.provider == Provider::Codex).then(|| (format!("http://127.0.0.1:{}/mcp", self.port()), token.to_string()));
+        let turn = turns::TurnSpec {
+            provider: info.provider,
+            model: info.model.clone(),
+            effort: info.effort.clone(),
+            access: info.access,
+            external: info.external.clone(),
+            instructions: prompt,
+            mcp,
+            record: self.record_of(&info.session_id),
+        };
+        Ok(LaunchSpec { program, cwd: PathBuf::from(&info.cwd), history: self.history_of(info), images: Some(self.images_dir()), turns: Some(turn), thread: info.id, ..Default::default() })
+    }
+
+    /// Where a Codex or Gemini conversation is written.
+    fn record_of(&self, session: &str) -> PathBuf {
+        self.data_dir.join("chats").join(format!("{session}.jsonl"))
     }
 
     /// The accounts as the usage pane needs them: (id, config folder) and (id, label).
@@ -898,15 +1172,43 @@ impl Core {
         Ok(())
     }
 
-    fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
-        let other = settings.other_account(&info.account).map(|a| a.id.clone()).unwrap_or_default();
-        let accounts = settings.accounts.iter().map(|a| a.id.as_str()).collect::<Vec<_>>().join(", ");
-        let text = WORKER_PROMPT;
-        text.replace("{{APP}}", &self.settings_file.app_name())
+    /// What Workstation tells a chat about its place, and nothing else: empty for a plain chat.
+    /// The window shows it whole ("What was sent").
+    pub fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
+        let project = info.project.clone().unwrap_or_else(|| self.get(info.id).and_then(|t| t.project).unwrap_or(info.cwd.clone()));
+        let project = project.split(['/', '\\']).filter(|p| !p.is_empty()).next_back().unwrap_or("this project").to_string();
+        // Gemini's CLI takes no tools of ours: it proposes and judges in words.
+        let tools = info.provider != Provider::Gemini;
+        let show = if tools { "- Pictures you make for the person (a render, a screenshot, a chart): show them with `show_images` (MCP server `tandem`)." } else { "" };
+        let text = match info.role {
+            Role::Manual => String::new(),
+            Role::Worker => WORKER_PROMPT.replace("{{REPORT}}", if tools {
+                "- When you are finished, call `report_result` (MCP server `tandem`) once, then stop: `done` (complete and checked: what you changed and how you checked it), `blocked` (you need a decision or something you can't get: say exactly what) or `failed` (why, and what you tried). After a follow-up, report again."
+            } else {
+                "- When you are finished, end with your report: what you changed and how you checked it, or what stopped you."
+            }),
+            Role::Orchestrator => ORCHESTRATOR_PROMPT.replace("{{PROPOSE}}", if tools { " with `propose_workers` (MCP server `tandem`)" } else {
+                " by writing a block that starts with ```dispatch and holds one JSON object: {\"summary\": \"…\", \"review\": true, \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"wave\": 1}]}"
+            }),
+            Role::Evaluator => EVALUATOR_PROMPT.replace("{{VERDICT}}", if tools { "the `verdict` tool (MCP server `tandem`)" } else { "the word itself on its own last line" }),
+        };
+        let more = match (info.role, tools) {
+            (Role::Orchestrator, true) => format!("- The `tandem` tools also show what the project's other chats are doing, talk to them, set a time for one to go on, and say how much of each account's limits is left: look at that before you plan big work.\n{show}"),
+            _ => show.to_string(),
+        };
+        let mut text = text
+            .replace("{{TOOLS}}", &more)
+            .replace("{{APP}}", &self.settings_file.app_name())
             .replace("{{THREAD}}", &info.label())
-            .replace("{{ACCOUNT}}", &info.account)
-            .replace("{{OTHER}}", &other)
-            .replace("{{ACCOUNTS}}", &accounts)
+            .replace("{{PROJECT}}", &project)
+            .trim()
+            .to_string();
+        if !info.earlier.is_empty() {
+            let said = chat::ChatLog::new(self.earlier_history(info, settings)).text(4000);
+            let from = said.char_indices().rev().nth(HANDOVER_CHARS).map_or(0, |(i, _)| i);
+            text.push_str(&format!("\n\n# This conversation so far\n\nIt began with another model, and the person goes on with you. `>` marks what they wrote, `●` a tool call.\n\n{}", &said[from..]));
+        }
+        text.trim().to_string()
     }
 
     fn on_proc_event(&self, id: u32, generation: u64, ev: ProcEvent) {
@@ -934,6 +1236,8 @@ impl Core {
                         i.status = Status::Exited;
                     }
                     i.busy = false;
+                    i.doing = None;
+                    i.background = 0;
                 });
             }
             ProcEvent::Limited { resets_at } => {
@@ -946,9 +1250,11 @@ impl Core {
                 let limit = Some(Limit { seen_at, resets_at });
                 if !same || old.limit != limit {
                     self.update(id, |i| {
+                        i.busy_before_limit = i.busy || (same && i.busy_before_limit);
                         i.status = Status::Limited;
                         i.busy = false;
                         i.limit = limit;
+                        i.doing = None;
                     });
                 }
             }
@@ -990,6 +1296,38 @@ impl Core {
                     self.usage.on_limits(&account, l);
                 }
             }
+            ProcEvent::Doing(text) => {
+                self.update(id, |i| i.doing = text);
+            }
+            ProcEvent::Tasks { done, total } => {
+                self.update(id, |i| i.tasks = (total > 0).then_some((done, total)));
+            }
+            ProcEvent::Background(n) => {
+                self.update(id, |i| i.background = n);
+            }
+            ProcEvent::Asks(what) => {
+                self.update(id, |i| {
+                    i.status = Status::Attention;
+                    i.doing = Some(what);
+                });
+            }
+            ProcEvent::Answered => {
+                self.update(id, |i| {
+                    if i.status == Status::Attention {
+                        i.status = Status::Running;
+                    }
+                    i.doing = None;
+                });
+            }
+            ProcEvent::External(external) => {
+                self.update(id, |i| i.external = Some(external));
+            }
+            ProcEvent::Models(models) => {
+                if self.catalog.hear(Provider::Claude, crate::catalog::claude_models(&models)) {
+                    self.emit("catalog", self.catalog.view(&self.settings()));
+                }
+            }
+            ProcEvent::Proposes(said) => self.read_blocks(id, &said),
             ProcEvent::TurnEnded { .. } => {
                 if self.get(id).is_some_and(|i| i.busy || matches!(i.status, Status::Starting | Status::Running | Status::Attention)) {
                     self.update(id, |i| {
@@ -1019,6 +1357,7 @@ impl Core {
                 return;
             }
             e.info.retired = true;
+            e.info.doing = None;
             let p = e.proc.take();
             e.last = p.clone();
             p
@@ -1049,6 +1388,7 @@ impl Core {
     }
 
     pub fn stop_all(&self) {
+        self.save_now();
         self.closing.store(true, Ordering::SeqCst);
         let procs: Vec<_> = self.reg.lock().unwrap().threads.values().filter_map(|e| e.proc.clone()).collect();
         for p in procs {
@@ -1110,24 +1450,28 @@ impl Core {
         Ok(())
     }
 
-    /// Moves a thread to the other account: copies its transcript over, ends the process and
-    /// resumes the conversation there (or starts its task again when it has no transcript yet).
+    /// Moves a thread to the other account.
     pub fn move_to_other(&self, id: u32) -> anyhow::Result<String> {
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        let to = self.settings().other_account(&info.account).ok_or_else(|| anyhow::anyhow!("no other account"))?.id.clone();
+        self.move_to(id, &to)
+    }
+
+    /// Moves a Claude thread to an account: copies its transcript over, ends the process and
+    /// resumes the conversation there (or starts its task again when it has no transcript yet).
+    pub fn move_to(&self, id: u32, account: &str) -> anyhow::Result<String> {
         let settings = self.settings();
         let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
-        let from = settings.account(&info.account).ok_or_else(|| anyhow::anyhow!("no account"))?.clone();
-        let to = settings.other_account(&info.account).ok_or_else(|| anyhow::anyhow!("no other account"))?.clone();
-        accounts::copy_transcript(&from.config_path(), &to.config_path(), &info.session_id)?;
-        let entry_proc = {
-            let mut reg = self.reg.lock().unwrap();
-            let e = reg.threads.get_mut(&id).unwrap();
-            // Late events from the old process must not touch the new one.
-            e.generation += 1;
-            e.proc.take()
-        };
-        if let Some(p) = entry_proc {
-            p.kill();
+        if !info.provider.is_claude() {
+            anyhow::bail!("only Claude has accounts here");
         }
+        let from = settings.account(&info.account).ok_or_else(|| anyhow::anyhow!("no account"))?.clone();
+        let to = settings.account(account).ok_or_else(|| anyhow::anyhow!("no account '{account}'"))?.clone();
+        if from.id == to.id {
+            return Ok(to.id);
+        }
+        accounts::copy_transcript(&from.config_path(), &to.config_path(), &info.session_id)?;
+        let was_running = self.end_quietly(id);
         self.update(id, |i| {
             if i.origin.is_none() {
                 i.origin = Some(from.id.clone());
@@ -1136,9 +1480,76 @@ impl Core {
             if i.origin.as_deref() == Some(i.account.as_str()) {
                 i.origin = None;
             }
+            // The limit was the other account's.
+            i.limit = None;
+            i.busy_before_limit = false;
+            if !was_running {
+                i.status = Status::Exited;
+            }
         });
-        self.launch(id, Launch::Resume)?;
+        self.cancel_wake(id);
+        if was_running {
+            self.launch(id, Launch::Resume)?;
+        }
         Ok(to.id)
+    }
+
+    /// Ends a thread's process so that nothing it still says touches the one that follows; tells
+    /// whether there was one.
+    fn end_quietly(&self, id: u32) -> bool {
+        let proc = {
+            let mut reg = self.reg.lock().unwrap();
+            let Some(e) = reg.threads.get_mut(&id) else { return false };
+            e.generation += 1;
+            e.last = None;
+            e.proc.take()
+        };
+        let was = proc.is_some();
+        if let Some(p) = proc {
+            p.kill();
+        }
+        was
+    }
+
+    /// Goes on with a conversation on another provider: a new session there, told what was said so
+    /// far (`system_prompt`); what is shown stays whole (`earlier`).
+    fn switch_provider(&self, id: u32, to: Provider, config: &Config) -> anyhow::Result<()> {
+        let settings = self.settings();
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        if info.busy {
+            anyhow::bail!("it is working: stop this turn first, then switch");
+        }
+        if crate::catalog::program(to, &settings).is_none() {
+            anyhow::bail!("{}'s program was not found on this PC: name it in Settings", to.label());
+        }
+        let account = match (to.is_claude(), settings.choice(to).account) {
+            (false, _) => String::new(),
+            (_, Some(a)) if settings.account(&a).is_some() => a,
+            _ => self.pick_account()?,
+        };
+        let said_something = !self.history_of(&info).is_empty() || self.view_of(id).and_then(|p| p.last_text()).is_some();
+        self.end_quietly(id);
+        let usual = settings.choice(to);
+        let model = config.model.clone().or(usual.model);
+        let effort = self.fitting(to, model.as_deref(), config.effort.clone().or(usual.effort));
+        self.update(id, |i| {
+            if said_something {
+                i.earlier.push(Earlier { provider: i.provider, account: i.account.clone(), session_id: i.session_id.clone() });
+            }
+            i.provider = to;
+            i.account = account;
+            i.origin = None;
+            i.session_id = uuid::Uuid::new_v4().to_string();
+            i.external = None;
+            i.model = model;
+            i.effort = effort;
+            i.access = config.access.or(usual.access).unwrap_or(if to.is_claude() { Access::Full } else { Access::Write });
+            i.usage = None;
+            i.limit = None;
+            i.tasks = None;
+            i.status = Status::Exited;
+        });
+        self.launch(id, Launch::Continue)
     }
 
     /// Brings back the threads saved when the app last closed: all of them listed (ended, their
@@ -1151,7 +1562,7 @@ impl Core {
         {
             let mut reg = self.reg.lock().unwrap();
             for mut info in saved {
-                if settings.account(&info.account).is_none() || reg.threads.contains_key(&info.id) {
+                if (info.provider.is_claude() && settings.account(&info.account).is_none()) || reg.threads.contains_key(&info.id) {
                     continue;
                 }
                 reg.next_id = reg.next_id.max(info.id + 1);
@@ -1193,21 +1604,71 @@ impl Core {
     // -----------------------------------------------------------------------------------------
     // The conversation.
 
-    /// Streams a thread's conversation to the window (what it has so far first). A thread that
-    /// hasn't run since the app started shows its transcript.
-    pub fn attach(&self, id: u32, sink: EventSinkUi) -> anyhow::Result<()> {
+    /// Streams a thread's conversation to a viewer (the end of what it has so far first). A thread
+    /// that hasn't run since the app started shows its transcript.
+    pub fn attach(&self, id: u32, viewer: &str, sink: EventSinkUi) -> anyhow::Result<()> {
         match self.view_of(id) {
-            Some(p) => p.attach(sink),
-            None => chat::ChatLog::with_images(self.history(id)?, Some(self.images_dir())).attach(sink),
+            Some(p) => p.attach(viewer, sink),
+            None => chat::ChatLog::with_images(self.history(id)?, Some(self.images_dir())).attach(viewer, sink),
         }
         Ok(())
     }
 
-    /// Stops streaming a thread to the window.
-    pub fn detach(&self, id: u32) {
+    /// Stops streaming a thread to a viewer.
+    pub fn detach(&self, id: u32, viewer: &str) {
         if let Some(p) = self.view_of(id) {
-            p.detach();
+            p.detach(viewer);
         }
+    }
+
+    /// The events before the ones a viewer was given.
+    pub fn earlier(&self, id: u32, before: usize, count: usize) -> anyhow::Result<(usize, Vec<serde_json::Value>)> {
+        match self.view_of(id) {
+            Some(p) => Ok(p.earlier(before, count)),
+            None => Ok(chat::ChatLog::with_images(self.history(id)?, Some(self.images_dir())).earlier(before, count)),
+        }
+    }
+
+    /// The person's answer to what a thread asked, from any device: the first one counts.
+    pub fn answer(&self, id: u32, ask: &str, said: serde_json::Value) -> anyhow::Result<()> {
+        let p = self.proc_of(id).ok_or_else(|| anyhow::anyhow!("this session has ended, and its question with it"))?;
+        p.answer(ask, said)?;
+        self.update(id, |i| {
+            if i.status == Status::Attention {
+                i.status = Status::Running;
+            }
+            i.doing = None;
+            i.activity_at = now_ms();
+        });
+        Ok(())
+    }
+
+    /// Everything that goes to the model besides the person's words, as far as it can be known:
+    /// Workstation's own part word for word, what the session loaded, and Claude Code's own count
+    /// of what fills the context.
+    pub fn what_is_sent(&self, id: u32) -> anyhow::Result<serde_json::Value> {
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        let p = self.view_of(id);
+        let loaded = p.as_ref().and_then(|p| p.loaded()).unwrap_or_default();
+        let context = self.proc_of(id).and_then(|p| p.query(serde_json::json!({ "subtype": "get_context_usage" })).ok());
+        let names = |k: &str| loaded[k].clone();
+        Ok(serde_json::json!({
+            "provider": info.provider,
+            "added": self.system_prompt(&info, &self.settings()),
+            "folder": info.cwd,
+            "tools": names("tools"),
+            "skills": names("skills"),
+            "servers": names("mcp_servers"),
+            "agents": names("agents"),
+            "style": names("output_style"),
+            "version": names("claude_code_version"),
+            "context": context,
+        }))
+    }
+
+    /// The last thing a thread wrote.
+    pub fn last_words(&self, id: u32) -> Option<String> {
+        self.view_of(id).and_then(|p| p.last_text()).or_else(|| chat::ChatLog::new(self.history(id).ok()?).last_text())
     }
 
     /// The last lines of the conversation as text.
@@ -1218,12 +1679,39 @@ impl Core {
         }
     }
 
-    /// The earlier messages of a thread, from its transcript.
     fn history(&self, id: u32) -> anyhow::Result<Vec<serde_json::Value>> {
         let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        Ok(self.history_of(&info))
+    }
+
+    /// The earlier messages of a thread, from where each of its sessions was written.
+    fn history_of(&self, info: &ThreadInfo) -> Vec<serde_json::Value> {
         let settings = self.settings();
-        let config = settings.account(&info.account).map(|a| a.config_path());
-        Ok(config.and_then(|c| accounts::find_transcript(&c, &info.session_id)).map(|t| chat::history_from_transcript(&t)).unwrap_or_default())
+        let mut out = self.earlier_history(info, &settings);
+        if !out.is_empty() {
+            out.push(serde_json::json!({ "type": "tandem", "kind": "switch", "text": format!("Goes on with {}", info.provider.label()), "history": true }));
+        }
+        out.extend(self.session_history(info.provider, &info.account, &info.session_id, &settings));
+        out
+    }
+
+    fn earlier_history(&self, info: &ThreadInfo, settings: &Settings) -> Vec<serde_json::Value> {
+        let mut out = vec![];
+        for (n, e) in info.earlier.iter().enumerate() {
+            if n > 0 {
+                out.push(serde_json::json!({ "type": "tandem", "kind": "switch", "text": format!("Goes on with {}", e.provider.label()), "history": true }));
+            }
+            out.extend(self.session_history(e.provider, &e.account, &e.session_id, settings));
+        }
+        out
+    }
+
+    fn session_history(&self, provider: Provider, account: &str, session: &str, settings: &Settings) -> Vec<serde_json::Value> {
+        if !provider.is_claude() {
+            return turns::history(&self.record_of(session));
+        }
+        let config = settings.account(account).map(|a| a.config_path());
+        config.and_then(|c| accounts::find_transcript(&c, session)).map(|t| chat::history_from_transcript(&t)).unwrap_or_default()
     }
 
     /// Switches a thread's model and effort; a running session switches at once (from its next
@@ -1231,9 +1719,15 @@ impl Core {
     pub fn set_config(&self, id: u32, config: &Config) -> anyhow::Result<()> {
         config.check()?;
         let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        if let Some(to) = config.model.as_deref().and_then(Provider::of_model).filter(|p| *p != info.provider) {
+            return self.switch_provider(id, to, config);
+        }
         let model = config.model.clone().filter(|m| info.model.as_ref() != Some(m));
-        let effort = config.effort.clone().filter(|e| info.effort.as_ref() != Some(e));
-        if model.is_none() && effort.is_none() {
+        let wanted = config.effort.clone().or(info.effort.clone());
+        let fits = self.fitting(info.provider, model.as_deref().or(info.model.as_deref()), wanted);
+        let effort = fits.filter(|e| info.effort.as_ref() != Some(e));
+        let access = config.access.filter(|a| *a != info.access);
+        if model.is_none() && effort.is_none() && access.is_none() {
             return Ok(());
         }
         if let Some(p) = self.proc_of(id) {
@@ -1242,6 +1736,13 @@ impl Core {
             }
             if let Some(e) = &effort {
                 p.control(serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": e } }))?;
+            }
+            if let Some(a) = access {
+                p.control(if info.provider.is_claude() {
+                    serde_json::json!({ "subtype": "set_permission_mode", "mode": if a == Access::Read { "plan" } else { "bypassPermissions" } })
+                } else {
+                    serde_json::json!({ "subtype": "set_access", "access": a })
+                })?;
             }
         }
         self.update(id, |i| {
@@ -1255,6 +1756,7 @@ impl Core {
             if effort.is_some() {
                 i.effort = effort;
             }
+            i.access = access.unwrap_or(i.access);
         });
         Ok(())
     }
@@ -1290,7 +1792,8 @@ impl Core {
 
     /// A message with pasted pictures: the agent gets each one and the path of its file.
     pub fn send_with(&self, id: u32, message: &str, pictures: &[crate::images::Pasted]) -> anyhow::Result<()> {
-        if self.proc_of(id).is_none() && self.get(id).is_some_and(|i| i.retired && !i.archived) {
+        // A message is all it takes: an ended chat, an archived one too, goes on with it.
+        if self.proc_of(id).is_none() && self.get(id).is_some() {
             if message.trim().is_empty() && pictures.is_empty() {
                 anyhow::bail!("the message is empty");
             }
@@ -1311,6 +1814,10 @@ impl Core {
             i.prompt_at = now;
             i.activity_at = now;
             i.busy = true;
+            i.busy_before_limit = false;
+            if i.title == "New chat" && !i.role.seat() && !clean.trim().is_empty() {
+                i.title = short_title(&clean);
+            }
             if i.status != Status::Starting {
                 i.status = Status::Running;
             }
@@ -1456,11 +1963,12 @@ impl Core {
     /// The thread's last report and the last thing it said, from its transcript.
     pub fn result(&self, id: u32) -> anyhow::Result<serde_json::Value> {
         let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
-        let settings = self.settings();
-        let config = settings.account(&info.account).map(|a| a.config_path());
+        // The transcript holds the whole of a long reply; the kept events are cut.
+        let config = self.settings().account(&info.account).map(|a| a.config_path());
         let last = config
             .and_then(|c| accounts::find_transcript(&c, &info.session_id))
             .and_then(|t| accounts::last_assistant_text(&t))
+            .or_else(|| self.last_words(id))
             .map(|t| truncate(&t, 20_000));
         Ok(serde_json::json!({
             "threadId": id,
@@ -1572,9 +2080,16 @@ fn new_token() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
+/// A title from a first message: its first sentence, cut at a word.
 fn short_title(task: &str) -> String {
-    let line = task.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim();
-    truncate(line, 40)
+    let line = task.lines().map(|l| l.trim().trim_start_matches(['#', '-', '*', '>', ' '])).find(|l| !l.is_empty()).unwrap_or("New chat");
+    let end = line.char_indices().find(|(i, c)| matches!(c, '.' | '?' | '!') && line[i + c.len_utf8()..].starts_with(' ')).map_or(line.len(), |(i, _)| i);
+    let line = &line[..end];
+    if line.chars().count() <= 48 {
+        return line.to_string();
+    }
+    let cut: String = line.chars().take(48).collect();
+    format!("{}…", cut.rsplit_once(' ').filter(|(a, _)| a.chars().count() > 20).map_or(cut.as_str(), |(a, _)| a))
 }
 
 pub fn truncate(s: &str, max: usize) -> String {
@@ -1610,6 +2125,7 @@ pub mod testing {
         pub controls: Mutex<Vec<serde_json::Value>>,
         /// Messages of several blocks (with pictures).
         pub blocks: Mutex<Vec<Vec<serde_json::Value>>>,
+        pub answers: Mutex<Vec<(String, serde_json::Value)>>,
         pub killed: Mutex<bool>,
         pub screen: Mutex<String>,
         /// Shared, so an event is delivered without holding the lock: the core may answer an
@@ -1641,7 +2157,14 @@ pub mod testing {
             self.controls.lock().unwrap().push(request);
             Ok(())
         }
-        fn detach(&self) {}
+        fn detach(&self, _: &str) {}
+        fn earlier(&self, _: usize, _: usize) -> (usize, Vec<serde_json::Value>) {
+            (0, vec![])
+        }
+        fn answer(&self, ask: &str, said: serde_json::Value) -> anyhow::Result<()> {
+            self.answers.lock().unwrap().push((ask.into(), said));
+            Ok(())
+        }
         fn kill(&self) {
             *self.killed.lock().unwrap() = true;
             let sink = self.events.lock().unwrap().clone();
@@ -1652,7 +2175,7 @@ pub mod testing {
         fn text(&self, _: usize) -> String {
             self.screen.lock().unwrap().clone()
         }
-        fn attach(&self, _: EventSinkUi) {}
+        fn attach(&self, _: &str, _: EventSinkUi) {}
     }
 
     #[derive(Default)]
@@ -1687,6 +2210,9 @@ pub mod testing {
         let mut s = core.settings();
         s.claude_path = "claude-test.exe".into();
         s.project_dir = Some(dir.path().to_string_lossy().into_owned());
+        // Never this PC's real ones.
+        s.codex_path = Some("codex-test.exe".into());
+        s.agy_path = Some("agy-test.exe".into());
         // Accounts in the temp folder, so nothing touches the real config folders.
         s.accounts[0].config_dir = Some(dir.path().join("cfg-main").to_string_lossy().into_owned());
         s.accounts[1].config_dir = Some(dir.path().join("cfg-sub").to_string_lossy().into_owned());
@@ -1697,6 +2223,10 @@ pub mod testing {
     }
 
     impl FakeSpawner {
+        /// The process a thread was last given.
+        pub fn of(&self, id: u32) -> Arc<FakeProc> {
+            self.launched.lock().unwrap().iter().rev().find(|(s, _)| s.thread == id).unwrap().1.clone()
+        }
         pub fn last(&self) -> (LaunchSpec, Arc<FakeProc>) {
             self.launched.lock().unwrap().last().cloned().unwrap()
         }
@@ -1744,7 +2274,7 @@ mod tests {
     #[test]
     fn model_and_effort_come_from_the_request_or_the_defaults_and_switch_live() {
         let (core, spawner, _d) = core();
-        core.set_defaults(&Config { model: Some("sonnet".into()), effort: Some("medium".into()) }).unwrap();
+        core.set_defaults(&Config { model: Some("sonnet".into()), effort: Some("medium".into()), ..Default::default() }).unwrap();
         let a = worker(&core, "main", "task");
         let (spec, proc) = spawner.last();
         let at = |k: &str| spec.args.iter().position(|x| x == k).map(|i| spec.args[i + 1].clone());
@@ -1753,22 +2283,22 @@ mod tests {
         assert_eq!(route_model("claude-sonnet-5-5"), "claude-sonnet-5-5");
         assert_eq!(at("--effort").as_deref(), Some("medium"));
 
-        let req = SpawnReq { account: "sub".into(), task: Some("big".into()), config: Config { model: Some("opus".into()), effort: None }, ..Default::default() };
+        let req = SpawnReq { account: "sub".into(), task: Some("big".into()), config: Config { model: Some("opus".into()), effort: None, ..Default::default() }, ..Default::default() };
         let b = core.spawn(req).unwrap();
         let i = core.get(b).unwrap();
         assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("medium")));
 
-        core.set_config(a, &Config { model: Some("opus".into()), effort: Some("high".into()) }).unwrap();
+        core.set_config(a, &Config { model: Some("opus".into()), effort: Some("high".into()), ..Default::default() }).unwrap();
         let c = proc.controls.lock().unwrap().clone();
         assert_eq!(c[0], serde_json::json!({ "subtype": "set_model", "model": "claude-opus-5-6" }));
         assert_eq!(c[1], serde_json::json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": "high" } }));
         let i = core.get(a).unwrap();
         assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("high")));
         // The same again sends nothing; a wrong effort is refused.
-        core.set_config(a, &Config { model: Some("opus".into()), effort: None }).unwrap();
+        core.set_config(a, &Config { model: Some("opus".into()), effort: None, ..Default::default() }).unwrap();
         assert_eq!(proc.controls.lock().unwrap().len(), 2);
-        assert!(core.set_config(a, &Config { model: None, effort: Some("huge".into()) }).is_err());
-        assert!(core.spawn(SpawnReq { account: "main".into(), config: Config { model: Some("two words".into()), effort: None }, ..Default::default() }).is_err());
+        assert!(core.set_config(a, &Config { model: None, effort: Some("huge".into()), ..Default::default() }).is_err());
+        assert!(core.spawn(SpawnReq { account: "main".into(), config: Config { model: Some("two words".into()), effort: None, ..Default::default() }, ..Default::default() }).is_err());
     }
 
     #[test]
@@ -1947,18 +2477,23 @@ mod tests {
     }
 
     #[test]
-    fn threads_opened_by_hand_and_stopped_threads_are_not_retired_or_resumed() {
+    fn a_chat_opened_by_hand_stays_open_and_a_message_is_all_a_stopped_one_needs() {
         let (core, spawner, _d) = core();
         let m = core.spawn(SpawnReq { role: Some(Role::Manual), account: "main".into(), task: Some("hi".into()), ..Default::default() }).unwrap();
         let (_, proc) = spawner.last();
         core.update(m, |i| i.report = Some(Report { status: "done".into(), summary: "x".into(), details: None, at: now_ms() + 1 }));
         proc.emit(ProcEvent::TurnEnded { error: false });
         assert!(!*proc.killed.lock().unwrap(), "a person's chat stays open");
-        // A worker stopped by hand (not finished) still needs an explicit resume.
+        // Stopped by hand: the next message starts it again on its conversation, archived or not.
         let w = worker(&core, "main", "task");
         core.stop(w);
-        assert!(core.send(w, "x").is_err());
-        assert_eq!(core.status(w).unwrap()["resumable"], false);
+        assert_eq!(core.get(w).unwrap().status, Status::Exited);
+        core.send(w, "go on").unwrap();
+        assert_eq!(*spawner.of(w).sent.lock().unwrap(), ["go on"], "never its first task again");
+        core.set_archived(w, true);
+        assert!(core.send(w, "  ").is_err(), "nothing starts for an empty message");
+        core.send(w, "once more").unwrap();
+        assert!(!core.get(w).unwrap().archived);
     }
 
     #[test]
@@ -1971,7 +2506,6 @@ mod tests {
         assert_eq!(core.get(id).unwrap().status, Status::Limited);
         ev.as_ref().unwrap()(ProcEvent::Exited(Some(0)));
         assert_eq!(core.get(id).unwrap().status, Status::Exited);
-        assert!(core.send(id, "x").is_err());
         // What it said can still be read.
         *proc.screen.lock().unwrap() = "last words".into();
         assert_eq!(core.screen(id, 10).unwrap(), "last words");
@@ -2206,10 +2740,10 @@ mod tests {
         assert!(spawner.launched.lock().unwrap().is_empty(), "nothing relaunched (D18)");
         let s = core.status(done).unwrap();
         assert_eq!((s["status"].as_str(), s["state"].as_str(), s["running"].as_bool(), s["resumable"].as_bool()), (Some("exited"), Some("done"), Some(false), Some(true)));
-        assert_eq!(core.status(open).unwrap()["resumable"], false);
         core.send(done, "follow-up").unwrap();
         assert_eq!(spawner.last().1.sent.lock().unwrap().as_slice(), ["follow-up"]);
-        assert!(core.send(open, "x").is_err(), "an unfinished one still needs an explicit resume");
+        core.send(open, "and you").unwrap();
+        assert_eq!(spawner.of(open).sent.lock().unwrap().as_slice(), ["and you"], "an unfinished one too");
     }
 
     fn worker_in_list(list: &[ThreadInfo], not: u32) -> Option<u32> {
@@ -2234,8 +2768,93 @@ mod tests {
         assert_eq!(core.screen(b, 10).unwrap(), "> hello");
         let got = Arc::new(Mutex::new(vec![]));
         let g = got.clone();
-        core.attach(b, Box::new(move |batch| g.lock().unwrap().extend(batch))).unwrap();
-        assert_eq!(got.lock().unwrap().len(), 1);
+        core.attach(b, "a", Box::new(move |batch| g.lock().unwrap().extend(batch))).unwrap();
+        assert_eq!(got.lock().unwrap().len(), 2, "where it starts, and the message");
+    }
+
+    #[test]
+    fn claude_is_launched_with_every_channel_open() {
+        let (core, spawner, d) = core();
+        let id = core.open_chat(&NewChat { cwd: d.path().to_string_lossy().into(), account: Some("main".into()), text: "Hi".into(), ..Default::default() }).unwrap();
+        let (spec, _) = spawner.last();
+        let has = |a: &str| spec.args.iter().any(|x| x == a);
+        assert!(has("--permission-prompt-tool") && has("--forward-subagent-text") && has("--dangerously-skip-permissions"));
+        assert!(!has("--append-system-prompt-file"), "a plain chat is told nothing extra");
+        assert!(!has("--tools") && !has("--strict-mcp-config") && !has("--disable-slash-commands"), "nothing is taken away");
+        assert!(spec.env.set.contains(&("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into())));
+        assert_eq!(core.what_is_sent(id).unwrap()["added"], "");
+        // Planning only: the switch to working stays possible in the same session.
+        core.set_config(id, &Config { access: Some(Access::Read), ..Default::default() }).unwrap();
+        assert_eq!(spawner.of(id).controls.lock().unwrap().last().unwrap()["mode"], "plan");
+        core.stop(id);
+        core.resume(id).unwrap();
+        let (spec, _) = spawner.last();
+        assert!(spec.args.windows(2).any(|w| w == ["--permission-mode", "plan"]) && spec.args.contains(&"--allow-dangerously-skip-permissions".to_string()));
+        // An Orchestrator is told its place, and that alone.
+        let o = core.open_chat(&NewChat { role: Some(Role::Orchestrator), cwd: d.path().to_string_lossy().into(), text: "Hi".into(), ..Default::default() }).unwrap();
+        let said = core.what_is_sent(o).unwrap()["added"].as_str().unwrap().to_string();
+        assert!(said.contains("propose_workers") && !said.contains("{{"), "{said}");
+        assert_eq!(spawner.of(o).sent.lock().unwrap().as_slice(), ["Hi"], "the message goes as it was written");
+    }
+
+    #[test]
+    fn a_chat_goes_on_with_another_provider_and_knows_what_was_said() {
+        let (core, spawner, d) = core();
+        let id = core.open_chat(&NewChat { cwd: d.path().to_string_lossy().into(), account: Some("sub".into()), text: "Remember 42".into(), ..Default::default() }).unwrap();
+        let sid = core.get(id).unwrap().session_id;
+        let proj = d.path().join("cfg-sub").join("projects").join("C--p");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join(format!("{sid}.jsonl")), concat!(r#"{"type":"user","message":{"role":"user","content":"Remember 42"}}"#, "\n", r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"I will."}]}}"#, "\n")).unwrap();
+        let to = Config { model: Some("gpt-6.2-sol".into()), effort: Some("max".into()), ..Default::default() };
+        assert!(core.set_config(id, &to).is_err(), "not in the middle of a turn");
+        spawner.of(id).emit(ProcEvent::TurnEnded { error: false });
+        core.set_config(id, &to).unwrap();
+        let t = core.get(id).unwrap();
+        assert_eq!((t.provider, t.account.as_str(), t.model.as_deref(), t.earlier.len(), t.access), (Provider::Codex, "", Some("gpt-6.2-sol"), 1, Access::Write));
+        let (spec, _) = spawner.last();
+        let turn = spec.turns.unwrap();
+        assert!(turn.instructions.contains("Remember 42") && turn.instructions.contains("I will."));
+        assert_eq!(spec.history.iter().filter(|e| e["type"] != "tandem").count(), 2, "what was said stays on the screen");
+        // And back: Claude is told both parts.
+        std::fs::create_dir_all(turn.record.parent().unwrap()).unwrap();
+        std::fs::write(&turn.record, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"And 7\"}}\n").unwrap();
+        core.set_config(id, &Config { model: Some("opus".into()), ..Default::default() }).unwrap();
+        let t = core.get(id).unwrap();
+        assert_eq!((t.provider, t.earlier.len()), (Provider::Claude, 2));
+        let told = core.system_prompt(&t, &core.settings());
+        assert!(told.contains("Remember 42") && told.contains("And 7"));
+    }
+
+    #[test]
+    fn a_question_is_answered_once_and_the_chat_goes_on() {
+        let (core, spawner, _d) = core();
+        let id = worker(&core, "main", "ask me");
+        spawner.of(id).emit(ProcEvent::Asks("Red or blue?".into()));
+        let t = core.get(id).unwrap();
+        assert_eq!((t.status, t.doing.as_deref()), (Status::Attention, Some("Red or blue?")));
+        core.answer(id, "r1", serde_json::json!({ "allow": true })).unwrap();
+        assert_eq!(core.get(id).unwrap().status, Status::Running);
+        assert_eq!(spawner.of(id).answers.lock().unwrap()[0].0, "r1");
+        core.stop(id);
+        assert!(core.answer(id, "r1", serde_json::json!({})).is_err());
+    }
+
+    #[test]
+    fn an_effort_a_model_does_not_have_becomes_the_nearest_below() {
+        let (core, _s, _d) = core();
+        core.catalog.hear(Provider::Claude, vec![serde_json::json!({ "id": "haiku", "efforts": ["low", "medium", "high"] })]);
+        let fit = |e: &str| core.fitting(Provider::Claude, Some("haiku"), Some(e.into()));
+        assert_eq!((fit("max").as_deref(), fit("medium").as_deref()), (Some("high"), Some("medium")));
+        assert_eq!(core.fitting(Provider::Claude, Some("unknown"), Some("max".into())).as_deref(), Some("max"), "an unlisted model takes what it is given");
+    }
+
+    #[test]
+    fn a_title_is_the_first_sentence_cut_at_a_word() {
+        assert_eq!(short_title("Fix the lamp. It flickers."), "Fix the lamp");
+        assert_eq!(short_title("# Heading here\nmore"), "Heading here");
+        assert_eq!(short_title("version 2.5 of the parser breaks"), "version 2.5 of the parser breaks");
+        let long = short_title("Please look at everything that has to do with the lamps in the northern streets");
+        assert!(long.ends_with('…') && long.chars().count() <= 49 && !long.contains("  "), "{long}");
     }
 
     #[test]
@@ -2483,14 +3102,14 @@ mod tests {
             }
             panic!("no end of turn: {}", core.screen(id, 40).unwrap());
         };
-        let config = Config { model: Some("haiku".into()), effort: Some("low".into()) };
+        let config = Config { model: Some("haiku".into()), effort: Some("low".into()), ..Default::default() };
         let id = core.spawn(SpawnReq { role: Some(Role::Manual), account: "sub".into(), config, ..Default::default() }).unwrap();
         core.send(id, "Reply with exactly: one").unwrap();
         let i = wait_idle(id);
         println!("turn 1: {:?} usage {:?}", i.status, i.usage);
         assert!(i.usage.as_ref().is_some_and(|u| u.context > 0 && u.window.is_some()));
 
-        core.set_config(id, &Config { model: Some("sonnet".into()), effort: Some("high".into()) }).unwrap();
+        core.set_config(id, &Config { model: Some("sonnet".into()), effort: Some("high".into()), ..Default::default() }).unwrap();
         core.send(id, "Reply with exactly: two").unwrap();
         wait_idle(id);
         core.send(id, "/model").unwrap();

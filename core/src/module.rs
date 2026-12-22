@@ -3,14 +3,17 @@
 //! (`call`) and streams a thread's conversation (`stream("chat")`), and ends the threads when the
 //! app closes.
 
-use std::sync::{Arc, OnceLock};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 use shell_contract::{Emit, Module, Sink};
 
+use crate::catalog::{Access, Provider};
 use crate::inherit::Inheritance;
 use crate::mcp;
-use crate::threads::{self, Config, Core};
+use crate::threads::{self, Config, Core, NewChat, Role, ThreadInfo};
 
 pub struct Ember {
     pub core: Arc<Core>,
@@ -42,60 +45,54 @@ fn str_of(args: &Value, k: &str) -> Option<String> {
     args[k].as_str().map(String::from)
 }
 
-/// The bridge's paths, as Android's `workstation/bridge.py` ALLOWED_PATHS lists them: the window
-/// uses the same calls as the Android app (chat, seats, catalog, Dispatch and Decision cards, jobs,
-/// threads, quotas, reports).
-const STATION_PATHS: &[&str] = &[
-    "/health", "/chat", "/seats", "/send", "/interrupt", "/picture", "/image", "/effort", "/config", "/reset",
-    "/jobs", "/job/cancel", "/job/delete",
-    "/wakes", "/wake/schedule", "/wake/cancel",
-    "/proposal/approve", "/proposal/update", "/proposal/cancel",
-    "/choice/select", "/choice/dismiss",
-    "/threads", "/thread/create", "/thread/read", "/thread/send", "/thread/stop",
-    "/models", "/workspaces", "/usage", "/consumption", "/reports", "/report",
-];
-
-fn station_path(path: &str) -> bool {
-    STATION_PATHS.contains(&path)
+fn config_of(a: &Value) -> Config {
+    Config { model: str_of(a, "model"), effort: str_of(a, "effort"), access: a["access"].as_str().and_then(Access::parse) }
 }
 
-/// How long a call may take: the readers that run a CLI (`agy models`, codex's limits) get more
-/// than Android's 20 s; approving a card writes every job at once.
-fn station_timeout(path: &str) -> std::time::Duration {
-    std::time::Duration::from_secs(match path {
-        "/models" | "/usage" | "/consumption" | "/image" | "/picture" => 25,
-        "/proposal/approve" | "/thread/create" | "/choice/select" => 20,
-        _ => 12,
-    })
+fn role_of(a: &Value) -> Option<Role> {
+    match a["role"].as_str() {
+        Some("orchestrator") => Some(Role::Orchestrator),
+        Some("evaluator") => Some(Role::Evaluator),
+        _ => None,
+    }
 }
 
-/** Relay to the same PC service used over USB/Tailscale. The UI never sees the bearer. */
-fn workstation(args: &Value) -> anyhow::Result<Value> {
-    use std::io::{Read, Write};
-    use std::net::{Ipv4Addr, TcpStream};
-    let path = args["path"].as_str().unwrap_or_default();
-    anyhow::ensure!(station_path(path), "Unknown chat action");
-    let file = dirs::config_dir().ok_or_else(|| anyhow::anyhow!("AppData not found"))?
-        .join("AntigravityRemote/config.json");
-    let config: Value = serde_json::from_slice(&std::fs::read(file)?)?;
-    let token = config["token"].as_str().unwrap_or_default();
-    anyhow::ensure!(token.len() >= 32 && token.bytes().all(|b| b.is_ascii_graphic()), "Check Workstation pairing");
-    let body = serde_json::to_vec(&args["body"])?;
-    let mut socket = TcpStream::connect((Ipv4Addr::LOCALHOST, 8766))
-        .map_err(|_| anyhow::anyhow!("Start the Workstation bridge on this computer."))?;
-    let timeout = Some(station_timeout(path));
-    socket.set_read_timeout(timeout)?;
-    socket.set_write_timeout(timeout)?;
-    write!(socket, "POST {path} HTTP/1.0\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len())?;
-    socket.write_all(&body)?;
-    let mut response = String::new();
-    socket.take(24 * 1024 * 1024).read_to_string(&mut response)?;
-    let (head, data) = response.split_once("\r\n\r\n").ok_or_else(|| anyhow::anyhow!("Invalid bridge reply"))?;
-    let reply: Value = serde_json::from_str(data)?;
-    anyhow::ensure!(head.split_whitespace().nth(1)==Some("200"), "{}",reply["error"].as_str().unwrap_or("Workstation bridge needs an update or pairing"));
-    Ok(reply)
+/// Who is watching: every window and phone names itself, so each has its own view of a chat.
+fn viewer(a: &Value) -> &str {
+    a["viewer"].as_str().unwrap_or("window")
 }
 
+/// A thread as the lists show it: without its long texts, which are asked for when one is opened
+/// (with two hundred threads they are megabytes, sent again at every change).
+fn row(t: &ThreadInfo) -> Value {
+    let mut v = serde_json::to_value(t).unwrap_or_default();
+    v["task"] = Value::Null;
+    if let Some(r) = &t.report {
+        v["report"] = json!({ "status": r.status, "summary": threads::truncate(&r.summary, 240), "at": r.at });
+    }
+    v
+}
+
+/// Tells the windows only which threads changed, and which are gone.
+#[derive(Default)]
+struct Told(HashMap<u32, Value>);
+
+impl Told {
+    fn news(&mut self, list: &[ThreadInfo]) -> Option<Value> {
+        let mut changed = vec![];
+        for t in list {
+            let r = row(t);
+            if self.0.get(&t.id) != Some(&r) {
+                self.0.insert(t.id, r.clone());
+                changed.push(r);
+            }
+        }
+        let here: std::collections::HashSet<u32> = list.iter().map(|t| t.id).collect();
+        let gone: Vec<u32> = self.0.keys().filter(|id| !here.contains(id)).copied().collect();
+        self.0.retain(|id, _| here.contains(id));
+        (!changed.is_empty() || !gone.is_empty()).then(|| json!({ "changed": changed, "gone": gone }))
+    }
+}
 
 impl Module for Ember {
     fn id(&self) -> &'static str {
@@ -104,9 +101,14 @@ impl Module for Ember {
 
     fn init(&self) -> Value {
         let core = &self.core;
+        let rows = |l: Vec<ThreadInfo>| l.iter().map(row).collect::<Vec<_>>();
         json!({
-            "threads": core.list(),
-            "saved": core.saved(),
+            "threads": rows(core.list()),
+            "saved": rows(core.saved()),
+            "cards": core.cards.all(),
+            "wakes": core.wakes.all(),
+            "catalog": core.catalog.view(&core.settings()),
+            "choices": core.choices(),
             "port": core.port(),
             "dataDir": core.data_dir.to_string_lossy(),
             // Where new threads start when no project is chosen: the window's root then.
@@ -127,13 +129,38 @@ impl Module for Ember {
                 ticker.expire_limits(threads::now_ms());
             }
         });
+        // Endings, waves, limits and wakes (`flow.rs`); it may start programs, so not on the server's
+        // own threads.
+        let work = core.clone();
+        std::thread::Builder::new().name("flow".into()).spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                work.tick();
+            }
+        })?;
+        core.save_lazily();
+        let saver = core.clone();
+        std::thread::Builder::new().name("save".into()).spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                saver.save_now();
+            }
+        })?;
+        let t = emit.clone();
+        core.set_teller(Box::new(move |what, v| t(what, v)));
+        learn_models(core.clone());
         let e = emit.clone();
         core.usage.set_listener(Box::new(move |view| {
             e("usage", serde_json::to_value(view).unwrap_or_default());
         }));
         start_usage(core.clone());
+        let told = Mutex::new(Told::default());
         core.set_listener(Box::new(move |list| {
-            emit("threads", serde_json::to_value(list).unwrap_or_default());
+            // Told while the list is held still, so two changes never arrive the wrong way round.
+            let mut told = told.lock().unwrap();
+            if let Some(news) = told.news(&list) {
+                emit("threads", news);
+            }
         }));
         Ok(())
     }
@@ -144,7 +171,6 @@ impl Module for Ember {
         let a = &args;
         let done = Ok(Value::Null);
         match cmd {
-            "workstation" => workstation(a).map_err(err),
             // Lists the threads saved at the last close again, and runs the ones in `start`.
             "resume_saved" => {
                 let start: Vec<u32> = serde_json::from_value(a["start"].clone()).unwrap_or_default();
@@ -156,21 +182,109 @@ impl Module for Ember {
                 done
             }
             "chat_detach" => {
-                core.detach(id_of(a)?);
+                core.detach(id_of(a)?, viewer(a));
+                done
+            }
+            // The part of a conversation before what the view was given.
+            "chat_earlier" => {
+                let (from, events) = core.earlier(id_of(a)?, a["before"].as_u64().unwrap_or(0) as usize, a["count"].as_u64().unwrap_or(400).min(2000) as usize).map_err(err)?;
+                Ok(json!({ "from": from, "events": events }))
+            }
+            // The person's answer to what a chat asked: `{allow, answers?, message?}`.
+            "chat_answer" => {
+                core.answer(id_of(a)?, a["ask"].as_str().unwrap_or_default(), a["said"].clone()).map_err(err)?;
+                done
+            }
+            "chat_sent" => core.what_is_sent(id_of(a)?).map_err(err),
+            // Opens a chat (or the project's Orchestrator or Evaluator) with its first message.
+            "open_chat" => {
+                let provider = a["provider"].as_str().and_then(Provider::parse);
+                let config = config_of(a);
+                if a["choose"].as_bool().unwrap_or(true) {
+                    if let Some(p) = provider {
+                        core.remember(p, &config, Some(str_of(a, "account"))).map_err(err)?;
+                    }
+                }
+                let new = NewChat { role: role_of(a), provider, account: str_of(a, "account"), config, cwd: str_of(a, "cwd").unwrap_or_default(), text: str_of(a, "text").unwrap_or_default(), pictures: pictures(a)? };
+                Ok(json!(core.open_chat(&new).map_err(err)?))
+            }
+            // What new chats start with, chosen before one is open.
+            "choose" => {
+                let p = a["provider"].as_str().and_then(Provider::parse).ok_or("a provider is needed")?;
+                let account = a.as_object().is_some_and(|o| o.contains_key("account")).then(|| str_of(a, "account"));
+                core.remember(p, &config_of(a), account).map_err(err)?;
+                done
+            }
+            "catalog" => Ok(core.catalog.view(&core.settings())),
+            "card_run" => {
+                core.run_card(id_of(a)?).map_err(err)?;
+                done
+            }
+            "card_edit" => {
+                core.edit_card(id_of(a)?, Some(&a["workers"]).filter(|w| w.is_array()), a["review"].as_bool()).map_err(err)?;
+                done
+            }
+            "card_cancel" => {
+                core.cancel_card(id_of(a)?).map_err(err)?;
+                done
+            }
+            "wake_set" => {
+                let at = a["at"].as_u64().ok_or("a time is needed")?;
+                let prompt = str_of(a, "prompt").filter(|p| !p.trim().is_empty()).unwrap_or_else(|| crate::flow::GO_ON.into());
+                core.add_wake(crate::flow::Wake { thread: id_of(a)?, at, prompt, why: "you set it".into(), ..Default::default() });
+                done
+            }
+            "wake_cancel" => {
+                core.cancel_wake(id_of(a)?);
+                done
+            }
+            "quotas" => {
+                let c = core.clone();
+                let now = a["refresh"].as_bool().unwrap_or(false);
+                std::thread::spawn(move || {
+                    if c.quotas.refresh(&c.settings(), now) {
+                        c.emit("quotas", c.quotas.view());
+                    }
+                });
+                Ok(core.quotas.view())
+            }
+            "reports" => Ok(crate::reports::list(Path::new(a["dir"].as_str().unwrap_or_default()), &project_threads(core, a))),
+            "report" => crate::reports::read(Path::new(a["dir"].as_str().unwrap_or_default()), a["report"].as_str().unwrap_or_default(), &project_threads(core, a)).map_err(err),
+            // A picture named in a report or a reply.
+            "file_picture" => {
+                let folder = PathBuf::from(a["folder"].as_str().unwrap_or_default());
+                let known = core.settings().extra.get("projects").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p["path"].as_str().map(PathBuf::from)).collect::<Vec<_>>();
+                let mut allowed = known;
+                allowed.extend(core.settings().project_dir.map(PathBuf::from));
+                allowed.push(core.images_dir());
+                allowed.extend(core.list().into_iter().filter(|t| Path::new(&t.cwd) == folder).map(|t| PathBuf::from(t.cwd)));
+                Ok(json!(crate::reports::picture(a["name"].as_str().unwrap_or_default(), &folder, &allowed).map_err(err)?))
+            }
+            "folders" => crate::folders::list(a["path"].as_str().unwrap_or_default()).map_err(err),
+            // Another project for the switcher, or one taken off it (its folder and threads stay).
+            "projects_set" => {
+                let list = a["projects"].as_array().cloned().ok_or("a list is needed")?;
+                core.settings_file.update(|m| {
+                    m.insert("projects".into(), Value::Array(list.clone()));
+                }).map_err(err)?;
+                core.emit("projects", Value::Array(list));
+                core.changed();
                 done
             }
             // Switches a thread's model and effort, and makes them the ones new threads start with.
             "set_thread_config" => {
-                let c = Config { model: str_of(a, "model"), effort: str_of(a, "effort") };
+                let c = config_of(a);
                 if let Some(id) = a["id"].as_u64() {
                     core.set_config(id as u32, &c).map_err(err)?;
+                    let t = core.get(id as u32).ok_or("no such thread")?;
+                    core.remember(t.provider, &Config { model: c.model, effort: t.effort, access: c.access }, None).map_err(err)?;
+                } else {
+                    core.set_defaults(&c).map_err(err)?;
                 }
-                core.set_defaults(&c).map_err(err)?;
                 done
             }
             "chat_send" => {
-                let pictures: Vec<crate::images::Pasted> = if a["images"].is_null() { vec![] } else { serde_json::from_value(a["images"].clone()).map_err(err)? };
-                core.send_with(id_of(a)?, a["text"].as_str().unwrap_or_default(), &pictures).map_err(err)?;
+                core.send_with(id_of(a)?, a["text"].as_str().unwrap_or_default(), &pictures(a)?).map_err(err)?;
                 done
             }
             // A kept picture (pasted, read or shown) by its name, as a `data:` address.
@@ -214,7 +328,11 @@ impl Module for Ember {
                 core.rename(id_of(a)?, a["title"].as_str().unwrap_or_default()).map_err(err)?;
                 done
             }
-            "move_thread" => Ok(json!(core.move_to_other(id_of(a)?).map_err(err)?)),
+            "move_thread" => Ok(json!(match a["account"].as_str() {
+                Some(to) => core.move_to(id_of(a)?, to),
+                None => core.move_to_other(id_of(a)?),
+            }
+            .map_err(err)?)),
             // Picks the project folder: new threads start there.
             "set_project" => {
                 let mut s = core.settings();
@@ -238,7 +356,7 @@ impl Module for Ember {
     /// `chat`: a thread's conversation events (what it has so far first), in batches.
     fn stream(&self, cmd: &str, args: Value, sink: Sink) -> Result<(), String> {
         match cmd {
-            "chat" => self.core.attach(id_of(&args)?, Box::new(move |batch| sink(Value::Array(batch)))).map_err(err),
+            "chat" => self.core.attach(id_of(&args)?, viewer(&args), Box::new(move |batch| sink(Value::Array(batch)))).map_err(err),
             _ => Err(format!("ember has no stream '{cmd}'")),
         }
     }
@@ -247,6 +365,31 @@ impl Module for Ember {
         // The list is already on disk (saved at every change); end the processes.
         self.core.stop_all();
     }
+}
+
+fn pictures(a: &Value) -> Result<Vec<crate::images::Pasted>, String> {
+    if a["images"].is_null() { Ok(vec![]) } else { serde_json::from_value(a["images"].clone()).map_err(err) }
+}
+
+/// The threads of the project a command names.
+fn project_threads(core: &Core, a: &Value) -> Vec<ThreadInfo> {
+    let key = crate::inherit::norm(a["dir"].as_str().unwrap_or_default());
+    core.list().into_iter().filter(|t| t.project.as_deref().is_some_and(|p| crate::inherit::norm(p) == key)).collect()
+}
+
+/// Gemini's CLI tells its models only when asked: once at the start, then daily. (Claude Code lists
+/// its own whenever a session opens, Codex keeps its list in a file.)
+fn learn_models(core: Arc<Core>) {
+    let _ = std::thread::Builder::new().name("models".into()).spawn(move || {
+        loop {
+            let s = core.settings();
+            let said = crate::catalog::program(Provider::Gemini, &s).and_then(|p| crate::catalog::output(&p, &["models"], None, 25));
+            if said.is_some_and(|t| core.catalog.hear(Provider::Gemini, crate::catalog::gemini_models(&t))) {
+                core.emit("catalog", core.catalog.view(&s));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(24 * 3600));
+        }
+    });
 }
 
 /// Reads the transcripts off the window's thread: at the start, then every 30 s (only files that
@@ -506,19 +649,46 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_takes_every_path_the_android_app_uses_and_nothing_else() {
-        // Android `workstation/bridge.py` ALLOWED_PATHS: the Dispatch Card, Decision card, catalog,
-        // seats, quotas and threads go through the same relay as the chat.
-        for path in ["/chat", "/send", "/config", "/seats", "/models", "/consumption", "/reset", "/proposal/approve", "/proposal/update",
-            "/proposal/cancel", "/choice/select", "/choice/dismiss", "/job/cancel", "/jobs", "/threads", "/thread/read", "/workspaces", "/report"] {
-            assert!(station_path(path), "{path}");
-        }
-        for path in ["", "/", "/admin", "/chat/../x", "proposal/approve", "/PROPOSAL/APPROVE"] {
-            assert!(!station_path(path), "{path}");
-        }
-        assert!(station_timeout("/models") > station_timeout("/chat"), "slow readers get Android's 20 s and more");
-        assert_eq!(station_timeout("/consumption").as_secs(), 25);
-        let refused = workstation(&serde_json::json!({"path": "/admin", "body": {}})).unwrap_err();
-        assert_eq!(refused.to_string(), "Unknown chat action");
+    fn the_windows_are_told_only_what_changed_without_the_long_texts() {
+        let (core, _s, _d) = threads::testing::core();
+        let id = core.spawn(threads::SpawnReq { account: "main".into(), task: Some("a long brief".into()), ..Default::default() }).unwrap();
+        core.report(id, "done", &"x".repeat(9000), Some("details".into())).unwrap();
+        let mut told = Told::default();
+        let first = told.news(&core.list()).unwrap();
+        assert_eq!(first["changed"][0]["id"], id);
+        assert!(first["changed"][0]["task"].is_null() && first["changed"][0]["report"]["details"].is_null());
+        assert!(first.to_string().len() < 2500);
+        assert!(told.news(&core.list()).is_none(), "nothing new, nothing said");
+        let other = core.spawn(threads::SpawnReq { account: "sub".into(), task: Some("b".into()), ..Default::default() }).unwrap();
+        let news = told.news(&core.list()).unwrap();
+        assert_eq!((news["changed"].as_array().map(Vec::len), news["changed"][0]["id"].as_u64()), (Some(1), Some(other as u64)));
+        core.close(id);
+        assert_eq!(told.news(&core.list()).unwrap()["gone"], json!([id]));
+    }
+
+    #[test]
+    fn a_chat_opens_with_its_message_and_its_choices_are_kept_for_the_next() {
+        let (core, spawner, d) = threads::testing::core();
+        let ember = Ember::new(core.clone());
+        let dir = d.path().to_string_lossy().into_owned();
+        let open = |v: Value| ember.call("open_chat", v).unwrap().as_u64().unwrap() as u32;
+        let id = open(json!({ "provider": "claude", "account": "sub", "model": "haiku", "effort": "low", "cwd": dir, "text": "Fix the lamp. It flickers." }));
+        let t = core.get(id).unwrap();
+        assert_eq!((t.title.as_str(), t.account.as_str(), t.model.as_deref(), t.item), ("Fix the lamp", "sub", Some("haiku"), None));
+        assert_eq!(spawner.of(id).sent.lock().unwrap()[0], "Fix the lamp. It flickers.");
+        let c = core.choices();
+        assert_eq!((c["provider"].as_str(), c["choices"]["claude"]["account"].as_str(), c["choices"]["claude"]["model"].as_str()), (Some("claude"), Some("sub"), Some("haiku")));
+        // Codex has no account; its own choices are apart from Claude's.
+        let id = open(json!({ "provider": "codex", "account": "main", "model": "gpt-6.2-sol", "effort": "ultra", "access": "read", "cwd": dir, "text": "Look" }));
+        let t = core.get(id).unwrap();
+        assert_eq!((t.provider, t.account.as_str(), t.access), (Provider::Codex, "", Access::Read));
+        assert_eq!(spawner.last().0.turns.unwrap().model.as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(core.choices()["choices"]["claude"]["model"], "haiku");
+        // The two seats: one of each per project, opened by the first message.
+        let o = open(json!({ "role": "orchestrator", "cwd": dir, "text": "Hi" }));
+        assert_eq!(open(json!({ "role": "orchestrator", "cwd": dir, "text": "Again" })), o);
+        assert_eq!((core.get(o).unwrap().title.as_str(), core.get(o).unwrap().provider), ("Orchestrator", Provider::Codex), "on the last choice");
+        core.set_archived(o, true);
+        assert_ne!(open(json!({ "role": "orchestrator", "cwd": dir, "text": "Fresh" })), o, "a new one after the old is put away");
     }
 }

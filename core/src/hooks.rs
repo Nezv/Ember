@@ -51,7 +51,7 @@ pub const CONTEXT_WINDOW: u32 = 256_000;
 /// The `--settings` JSON with the hooks and the thread's context window.
 pub fn settings_json(port: u16, token: &str) -> Value {
     let hook = json!([{ "hooks": [{ "type": "command", "command": command(port, token), "timeout": 10 }] }]);
-    json!({ "autoCompactWindow": CONTEXT_WINDOW, "hooks": {
+    json!({ "autoCompactWindow": CONTEXT_WINDOW, "showThinkingSummaries": true, "hooks": {
         "SessionStart": hook,
         "UserPromptSubmit": hook,
         "Stop": hook,

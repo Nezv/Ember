@@ -35,9 +35,31 @@ pub struct Settings {
     /// The model and effort new threads start with: the last ones chosen in the window.
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
+    /// What new chats start on, the last choices made on any device: the provider, and for each
+    /// provider its model, effort, account and access. Claude's model and effort are the two above.
+    pub default_provider: crate::catalog::Provider,
+    pub choices: std::collections::BTreeMap<String, Choice>,
+    /// The other CLIs; none = where they are usually installed.
+    pub codex_path: Option<String>,
+    pub agy_path: Option<String>,
+    /// A chat that hit its usage limit goes on by itself once it resets.
+    pub resume_after_limit: bool,
+    /// A worker that hit it goes on at once on the other account, when that one has room.
+    pub move_when_limited: bool,
     /// Fields that aren't Ember's (the app's name, the projects, other modules' sections).
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// What was last chosen for a provider.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Choice {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// Claude: an account, or none for the one with most room.
+    pub account: Option<String>,
+    pub access: Option<crate::catalog::Access>,
 }
 
 impl Default for Settings {
@@ -64,6 +86,12 @@ impl Default for Settings {
             project_dir: None,
             default_model: Some("opus".into()),
             default_effort: Some("medium".into()),
+            default_provider: Default::default(),
+            choices: Default::default(),
+            codex_path: None,
+            agy_path: None,
+            resume_after_limit: true,
+            move_when_limited: true,
             extra: Default::default(),
         }
     }
@@ -99,6 +127,16 @@ impl Settings {
         self.accounts.iter().find(|a| a.id == id)
     }
 
+    /// What a new chat on a provider starts with, where nothing else is said.
+    pub fn choice(&self, p: crate::catalog::Provider) -> Choice {
+        let mut c = self.choices.get(p.id()).cloned().unwrap_or_default();
+        if p.is_claude() {
+            c.model = self.default_model.clone();
+            c.effort = self.default_effort.clone();
+        }
+        c
+    }
+
     /// The account that isn't `id` (for "move to the other account").
     pub fn other_account(&self, id: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.id != id)
@@ -122,12 +160,14 @@ impl Account {
             .map(|(k, _)| k)
             .filter(|k| {
                 let up = k.to_ascii_uppercase();
-                up.starts_with("CLAUDE") || up == "TRACEPARENT" || up == "TRACESTATE"
+                up.starts_with("CLAUDE") || up.starts_with("ANTHROPIC") || up == "TRACEPARENT" || up == "TRACESTATE"
             })
             .collect();
         let mut set = vec![
             ("TERM".to_string(), "xterm-256color".to_string()),
             ("COLORTERM".to_string(), "truecolor".to_string()),
+            // The task list the person follows: off by default for newer models in this mode.
+            ("CLAUDE_CODE_ENABLE_TODO_TOOLS".to_string(), "1".to_string()),
         ];
         if let Some(d) = self.config_dir.as_ref().filter(|d| !d.is_empty()) {
             let _ = std::fs::create_dir_all(d);

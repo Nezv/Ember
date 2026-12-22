@@ -5,7 +5,10 @@
 //! (`shell_contract`).
 
 pub mod accounts;
+pub mod catalog;
 pub mod chat;
+pub mod flow;
+pub mod folders;
 pub mod hooks;
 pub mod images;
 pub mod inherit;
@@ -15,7 +18,10 @@ pub mod mcp;
 pub mod module;
 pub mod persist;
 pub mod plan;
+pub mod quotas;
+pub mod reports;
 pub mod threads;
+pub mod turns;
 pub mod usage;
 
 pub use module::Ember;
