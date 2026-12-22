@@ -39,6 +39,7 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
   - supersedes: the left panel of D21, and D18's landing on a new chat (Android lands on the project's Orchestrator)
 - **D28** · 2026-12-22 · "Beside the settings button, we shall have the theme swap." · chat 2026-12-22
 - **D29** · 2026-12-22 · "We should, every time we click "Run", open an evaluator pop-up to click "Evaluate", that if, the thread has ended, the "Evaluate" should contain both the thread's completion report and the "Instructions" it was working on, the prompt. This is to guarantee we have a way of analysing smaller models working on random tasks, we'd run a better model to verify any caveat and spec divergent implementation. The only thing seen by the Evaluator model should be a simple one line header. "Evaluate this agents work against the provided task instructions" + "Instructions" + "Report", also allow the Evaluate pop-up to append or split batches of waiting evaluations, as well as sending them all in for the evaluator." · chat 2026-12-22
+- **D30** · 2026-12-22 · "Next compact a bit the Usage tab, redesign the panel, it's too dense with too many sub panels, reduce text, call it Quotas no need to make Provider Quotas explicit. No need for explicit "Main" or "Codex" so on. Keep the icon colours. and merge all providers into a single heatmap, no sub/main, you'll need all" · chat 2026-12-22
 
 ## References
 

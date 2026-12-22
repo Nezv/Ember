@@ -12,7 +12,7 @@ flow("opening: the project's Orchestrator, three tabs, four pages, no old new-ch
   assert.equal(await app.shown(), "Alpha");
   assert.deepEqual(await app.texts(".tabs-row button"), ["Orchestrator", "Evaluator", "Threads"]);
   assert.equal(await app.text(".tabs-row .on"), "Orchestrator");
-  assert.deepEqual(await pages(app), ["Chat", "Projects", "Reports", "Usage"]);
+  assert.deepEqual(await pages(app), ["Chat", "Projects", "Reports", "Quotas"]);
   assert.deepEqual(await app.rows(), []);
   await app.click(".side .new");
   assert.equal(await app.shown(), "New Thread");
@@ -21,7 +21,7 @@ flow("opening: the project's Orchestrator, three tabs, four pages, no old new-ch
 });
 
 flow("every page opens from the bar, and Back leaves what is on top", async (app) => {
-  for (const [id, title] of [["projects", "Projects"], ["reports", "Reports"], ["usage", "Usage"], ["chat", "Alpha"]]) {
+  for (const [id, title] of [["projects", "Projects"], ["reports", "Reports"], ["usage", "Quotas"], ["chat", "Alpha"]]) {
     await app.click(`.bottom [data-page="${id}"]`);
     assert.equal(await app.shown(), title);
   }
@@ -29,7 +29,7 @@ flow("every page opens from the bar, and Back leaves what is on top", async (app
   await app.click(".head .gear");
   assert.equal(await app.shown(), "Configuration");
   await app.click(".head .back");
-  assert.equal(await app.shown(), "Usage", "back where it was opened");
+  assert.equal(await app.shown(), "Quotas", "back where it was opened");
 });
 
 flow("the theme's button beside the gear swaps the theme, and it is kept", async (app) => {
@@ -117,22 +117,25 @@ flow("side panes on the desktop: dragged, reset, hidden", async (app) => {
   await app.press("Ctrl+B");
   await app.until(`!document.querySelector(".side").offsetParent`, "hidden");
   await app.press("Ctrl+B");
-  await app.click('.head .tool[title^="Show or hide the usage"]');
-  await app.until(`!document.querySelector("aside.right")?.offsetParent`, "the usage pane hidden");
+  await app.click('.head .tool[title^="Show or hide the quotas"]');
+  await app.until(`!document.querySelector("aside.right")?.offsetParent`, "the quotas pane hidden");
   assert.ok(await app.count(".head .controls, .head [title='Close'], .head [title='Minimise'], .head [title='Minimize']"), "the window's own buttons move to the header");
 });
 
 flow("nothing lies between the page and the usage pane, and the pane isn't cut", async (app) => {
-  await app.until(`document.querySelector("aside.right .usage .foot")`, "the numbers");
-  const c = await app.js(`(() => { const p = document.querySelector("main.page").getBoundingClientRect(), a = document.querySelector("aside.right").getBoundingClientRect(), u = document.querySelector("aside.right .usage"); return { gap: a.left - p.right, right: innerWidth - a.right, sideways: u.scrollWidth - u.clientWidth }; })()`);
+  await app.until(`document.querySelector("aside.right .quotas .cell")`, "the numbers");
+  const c = await app.js(`(() => { const p = document.querySelector("main.page").getBoundingClientRect(), a = document.querySelector("aside.right").getBoundingClientRect(), u = document.querySelector("aside.right .quotas"); return { gap: a.left - p.right, right: innerWidth - a.right, sideways: u.scrollWidth - u.clientWidth }; })()`);
   assert.deepEqual(c, { gap: 0, right: 0, sideways: 0 });
 }, { size: [1536, 864], storage: { rightWidth: 220 } });
 
-flow("Usage: a card for every provider", async (app) => {
+flow("Quotas: a line per provider without its name, and one heatmap of them all", async (app) => {
   await app.click('.bottom [data-page="usage"]');
   await app.until(`document.querySelector('[data-quota="deepseek"]')?.textContent.includes("USD") && document.querySelector('[data-quota="main"]')`, "the balances");
   assert.deepEqual(await app.js(`[...document.querySelectorAll(".column [data-quota]")].map((q) => q.dataset.quota)`), ["main", "sub", "codex", "gemini", "deepseek"]);
-  assert.match(await app.text('[data-quota="codex"]'), /5-HOUR ?20%.*7-DAY ?35%/);
+  assert.match(await app.text('[data-quota="codex"]'), /^20% ?35%$/);
+  assert.doesNotMatch(await app.text(".column .quotas"), /Main|Sub|Codex|Gemini|OpenAI|Anthropic|Google|DeepSeek|Provider/i);
+  assert.equal(await app.count(".column .quotas .heat"), 1);
+  await app.until(`[...document.querySelectorAll(".column .cell")].some((c) => c.title.includes("12k tokens"))`, "Claude's 7k and Codex's 5k on one square");
 });
 
 flow("Configuration: each seat has its own model; Concise is one switch for both places", async (app) => {

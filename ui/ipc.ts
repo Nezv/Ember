@@ -172,12 +172,12 @@ export interface AccountUsage {
   sessionFrom: number;
   session: Totals;
   month: Totals;
-  /** The last 16 weeks, oldest first; days with nothing left out. */
-  days: UsageDay[];
 }
 
 export interface UsageView {
   accounts: AccountUsage[];
+  /** Every provider's tokens in the last 16 weeks, oldest first; days with nothing left out. */
+  days: UsageDay[];
   /** Accounts whose limits are being asked for. */
   refreshing: string[];
   /** The first reading of the transcripts is still going. */

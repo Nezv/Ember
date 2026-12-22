@@ -10,7 +10,7 @@
   import { app, current, goBack, open, projectName, root, shell, showError, toggle } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
-  const PAGE = { chat: "", projects: "Projects", reports: "Reports", usage: "Usage" };
+  const PAGE = { chat: "", projects: "Projects", reports: "Reports", usage: "Quotas" };
   let over = $derived(top(app.nav));
   let thread = $derived(current());
   let title = $derived(
@@ -53,7 +53,7 @@
   <button class="round theme" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={20} /></button>
   {#if over?.kind !== "config"}<button class="round gear" title="Configuration" onclick={() => open({ kind: "config" })}><Icon name="gear" size={20} /></button>{/if}
   {#if !shell.narrow}
-    <button class="tool" class:on={shell.rightOpen} title="Show or hide the usage pane" onclick={() => toggle("rightOpen")}><Icon name="right" size={18} /></button>
+    <button class="tool" class:on={shell.rightOpen} title="Show or hide the quotas pane" onclick={() => toggle("rightOpen")}><Icon name="right" size={18} /></button>
     {#if !shell.rightOpen && !shell.remote}<WindowControls />{/if}
   {/if}
 </header>

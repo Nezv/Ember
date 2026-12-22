@@ -123,6 +123,15 @@ fn fixture(dir: &Path, fake: &str) {
         "defaultModel": "sonnet",
         "defaultEffort": "medium",
     });
+    // What was used today: 7k tokens on Claude's two accounts, 5k on Codex.
+    let at = chrono::Utc::now().to_rfc3339();
+    for (config, id, tokens) in [("cfg-main", "m1", 4000), ("cfg-sub", "m2", 3000)] {
+        let line = json!({ "type": "assistant", "timestamp": at, "message": { "id": id, "model": "claude-opus-5-6", "usage": { "input_tokens": tokens, "output_tokens": 0 } } });
+        write(&dir.join(config).join("projects").join("before").join("used.jsonl"), &format!("{line}\n"));
+    }
+    let line = json!({ "type": "event_msg", "timestamp": at, "payload": { "type": "token_count", "info": {
+        "total_token_usage": { "total_tokens": 5000 }, "last_token_usage": { "input_tokens": 4900, "cached_input_tokens": 0, "output_tokens": 100, "total_tokens": 5000 } } } });
+    write(&dir.join("codex").join("sessions").join("used.jsonl"), &format!("{line}\n"));
     write(&dir.join("data").join("settings.json"), &serde_json::to_string_pretty(&settings).unwrap());
 }
 
@@ -140,5 +149,7 @@ fn main() -> anyhow::Result<()> {
     // The fake claude notes its launches here; the env reaches it through the core (only CLAUDE* is
     // stripped).
     unsafe { std::env::set_var("EMBER_FAKE_LOG", dir.join("launches.jsonl")) };
+    // Codex's own records too: the scratch folder's, never this PC's.
+    unsafe { std::env::set_var("CODEX_HOME", dir.join("codex")) };
     harness::serve(options)
 }

@@ -16,7 +16,7 @@
   import Segments from "./Segments.svelte";
   import Sent from "./Sent.svelte";
   import ThreadList from "./ThreadList.svelte";
-  import Usage from "./Usage.svelte";
+  import Quotas from "./Quotas.svelte";
   import { app, current, evaluations, goTab, root } from "./store.svelte";
 
   let over = $derived(top(app.nav));
@@ -43,7 +43,7 @@
     {:else if over}<p class="gone">This thread is not in the list any more.</p>
     {:else if app.nav.page === "projects"}<Projects />
     {:else if app.nav.page === "reports"}{#key root()}<Reports />{/key}
-    {:else if app.nav.page === "usage"}<Usage />
+    {:else if app.nav.page === "usage"}<div class="scroll"><div class="column"><Quotas /></div></div>
     {:else if app.nav.tab === "threads"}<div class="scroll"><div class="column"><ThreadList /></div></div>
     {:else}{#key app.nav.tab + root()}<SeatEmpty role={app.nav.tab} />{/key}{/if}
   {/if}

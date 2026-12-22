@@ -1,5 +1,5 @@
-//! Usage for the right pane: how much of each account's limits is used, how many tokens it went
-//! through and what they would cost at the API's prices.
+//! Usage for the Quotas panel: how much of each account's limits is used, how many tokens it went
+//! through and what they would cost at the API's prices; and every provider's tokens per day.
 //!
 //! - Limits: the CLI's stream carries a `rate_limit_event` with `unifiedWindows` (the 5-hour and
 //!   the weekly window, how full each is, when each resets). The latest per account is kept with
@@ -9,6 +9,9 @@
 //!   across files and accounts; files are read oldest first, so a conversation copied to the other
 //!   account (moving a thread) stays with the account it ran on. Totals per local day, and the
 //!   last six hours message by message for the 5-hour window. Prices: `prices.json`.
+//! - Codex's tokens come from its own records (`<codex home>/sessions/**/*.jsonl`), read the same
+//!   way; Gemini's are counted as its turns end here (`Tracker::count`), as it keeps no readable
+//!   count. Neither has a price in the table: the days they share with Claude are in tokens.
 //!
 //! The `Tracker` does the reading off the window's thread and tells the window (`usage` event)
 //! only when what it shows changes, at most every `EMIT_EVERY_MS`.
@@ -28,6 +31,8 @@ const HOUR_MS: u64 = 3_600_000;
 const FIVE_HOURS_MS: u64 = 5 * HOUR_MS;
 /// Messages kept one by one (for the 5-hour window).
 const RECENT_MS: u64 = 6 * HOUR_MS;
+/// Codex's id among the sources `scan` reads (the others are Claude's accounts).
+pub const CODEX: &str = "codex";
 /// Days the heatmap shows.
 pub const HEATMAP_DAYS: i64 = 16 * 7;
 /// The window hears of changes at most this often (a refresh the person asked for goes at once).
@@ -272,8 +277,38 @@ fn parse_line(line: &[u8]) -> Option<Counted> {
     Some(Counted { id: id_hash(&id), at, day, totals: Totals::of(&model, &u) })
 }
 
-/// Every transcript under `<config>/projects`, subagents' too.
-fn transcripts(config: &Path) -> Vec<PathBuf> {
+/// Where Codex keeps its records.
+pub fn codex_home() -> PathBuf {
+    std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map_or_else(|| crate::accounts::home().join(".codex"), PathBuf::from)
+}
+
+fn local_day(at: u64) -> String {
+    chrono::DateTime::from_timestamp_millis(at as i64).unwrap_or_default().with_timezone(&chrono::Local).format("%Y-%m-%d").to_string()
+}
+
+/// One call to the model in Codex's records. The count is said again when only the limits moved,
+/// and by a session that takes up another: its id is the running total with the call's own numbers.
+fn parse_codex_line(line: &[u8]) -> Option<Counted> {
+    let pat = b"\"token_count\"";
+    if !line.windows(pat.len()).any(|w| w == pat) {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(line).ok()?;
+    let p = &v["payload"];
+    if p["type"] != "token_count" {
+        return None;
+    }
+    let last = &p["info"]["last_token_usage"];
+    let total = p["info"]["total_token_usage"]["total_tokens"].as_u64()?;
+    let n = |k: &str| last[k].as_u64().unwrap_or(0);
+    let (input, cached, output) = (n("input_tokens"), n("cached_input_tokens"), n("output_tokens"));
+    let at = chrono::DateTime::parse_from_rfc3339(v["timestamp"].as_str()?).ok()?.timestamp_millis().max(0) as u64;
+    let totals = Totals { input: input.saturating_sub(cached), output, cache_read: cached, ..Default::default() };
+    Some(Counted { id: id_hash(&format!("codex {total} {input} {cached} {output}")), at, day: local_day(at), totals })
+}
+
+/// Every transcript under `<root>/<folder>`, subagents' too.
+fn transcripts(root: &Path, folder: &str) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         let Ok(rd) = std::fs::read_dir(dir) else { return };
         for e in rd.flatten() {
@@ -286,12 +321,12 @@ fn transcripts(config: &Path) -> Vec<PathBuf> {
         }
     }
     let mut out = vec![];
-    walk(&config.join("projects"), &mut out, 0);
+    walk(&root.join(folder), &mut out, 0);
     out
 }
 
 /// Reads a file's new whole lines from `from`; returns the messages and where it stopped.
-fn read_new(path: &Path, from: u64) -> std::io::Result<(Vec<Counted>, u64)> {
+fn read_new(path: &Path, from: u64, parse: fn(&[u8]) -> Option<Counted>) -> std::io::Result<(Vec<Counted>, u64)> {
     let mut f = std::fs::File::open(path)?;
     f.seek(SeekFrom::Start(from))?;
     let mut r = BufReader::with_capacity(1 << 16, f);
@@ -306,7 +341,7 @@ fn read_new(path: &Path, from: u64) -> std::io::Result<(Vec<Counted>, u64)> {
             break;
         }
         pos += n as u64;
-        if let Some(c) = parse_line(&buf) {
+        if let Some(c) = parse(&buf) {
             out.push(c);
         }
     }
@@ -360,7 +395,7 @@ pub fn scan(book: &Mutex<Book>, accounts: &[(String, PathBuf)], now: u64) -> boo
     // Oldest first: a copy (a moved thread) comes after its original.
     let mut files: Vec<(std::time::SystemTime, String, PathBuf, u64)> = vec![];
     for (id, config) in accounts {
-        for p in transcripts(config) {
+        for p in transcripts(config, if id == CODEX { "sessions" } else { "projects" }) {
             let Ok(md) = std::fs::metadata(&p) else { continue };
             let key = p.to_string_lossy().into_owned();
             let len = md.len();
@@ -376,7 +411,7 @@ pub fn scan(book: &Mutex<Book>, accounts: &[(String, PathBuf)], now: u64) -> boo
     files.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
     let mut found = vec![];
     for (_, account, path, from) in files {
-        let Ok((mut msgs, read)) = read_new(&path, from) else { continue };
+        let Ok((mut msgs, read)) = read_new(&path, from, if account == CODEX { parse_codex_line } else { parse_line }) else { continue };
         // The same message on several lines (or files) counts once; a later file loses.
         msgs.retain(|c| seen.insert(c.id));
         // A line still being written is read again next time (the length differs from `read`).
@@ -412,14 +447,14 @@ pub struct AccountView {
     pub session_from: u64,
     pub session: Totals,
     pub month: Totals,
-    /// The last `HEATMAP_DAYS` days, oldest first (days with nothing are left out).
-    pub days: Vec<Day>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageView {
     pub accounts: Vec<AccountView>,
+    /// Every provider's tokens in the last `HEATMAP_DAYS` days, oldest first (days with nothing are left out).
+    pub days: Vec<Day>,
     /// Accounts whose limits are being asked for.
     pub refreshing: Vec<String>,
     /// The first reading of the transcripts is still going.
@@ -447,7 +482,6 @@ pub fn fresh_limits(l: &Limits, now: u64) -> Limits {
 pub fn view_of(book: &Book, accounts: &[(String, String)], now: u64) -> Vec<AccountView> {
     let local = chrono::DateTime::from_timestamp_millis(now as i64).unwrap_or_default().with_timezone(&chrono::Local);
     let month = local.format("%Y-%m").to_string();
-    let first_day = (local - chrono::Duration::days(HEATMAP_DAYS - 1)).format("%Y-%m-%d").to_string();
     let empty = AccountBook::default();
     accounts
         .iter()
@@ -462,11 +496,6 @@ pub fn view_of(book: &Book, accounts: &[(String, String)], now: u64) -> Vec<Acco
             for (_, t) in a.days.range(month.clone()..).filter(|(d, _)| d.starts_with(&month)) {
                 m.add(t);
             }
-            let days = a
-                .days
-                .range(first_day.clone()..)
-                .map(|(d, t)| Day { date: d.clone(), tokens: t.tokens(), cost: t.cost })
-                .collect();
             AccountView {
                 id: id.clone(),
                 label: label.clone(),
@@ -474,10 +503,20 @@ pub fn view_of(book: &Book, accounts: &[(String, String)], now: u64) -> Vec<Acco
                 session_from: from,
                 session,
                 month: m,
-                days,
             }
         })
         .collect()
+}
+
+/// The heatmap's days, all accounts and providers together.
+pub fn days_of(book: &Book, now: u64) -> Vec<Day> {
+    let local = chrono::DateTime::from_timestamp_millis(now as i64).unwrap_or_default().with_timezone(&chrono::Local);
+    let first = (local - chrono::Duration::days(HEATMAP_DAYS - 1)).format("%Y-%m-%d").to_string();
+    let mut days: BTreeMap<&str, Totals> = BTreeMap::new();
+    for (d, t) in book.accounts.values().flat_map(|a| a.days.range(first.clone()..)) {
+        days.entry(d).or_default().add(t);
+    }
+    days.into_iter().map(|(d, t)| Day { date: d.to_string(), tokens: t.tokens(), cost: t.cost }).collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -525,6 +564,13 @@ impl Tracker {
         }
     }
 
+    /// Tokens of a turn that ended here, for a provider without records to read.
+    pub fn count(&self, provider: &str, tokens: u64, now: u64) {
+        let mut b = self.book.lock().unwrap();
+        b.accounts.entry(provider.to_string()).or_default().days.entry(local_day(now)).or_default().add(&Totals { input: tokens, ..Default::default() });
+        self.dirty.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
     pub fn is_refreshing(&self, account: &str) -> bool {
         self.refreshing.lock().unwrap().iter().any(|a| a == account)
     }
@@ -552,9 +598,13 @@ impl Tracker {
     }
 
     pub fn view(&self, accounts: &[(String, String)], now: u64) -> UsageView {
-        let accounts = view_of(&self.book.lock().unwrap(), accounts, now);
+        let (accounts, days) = {
+            let b = self.book.lock().unwrap();
+            (view_of(&b, accounts, now), days_of(&b, now))
+        };
         UsageView {
             accounts,
+            days,
             refreshing: self.refreshing.lock().unwrap().clone(),
             scanning: self.scanning.load(std::sync::atomic::Ordering::SeqCst),
         }
@@ -772,6 +822,40 @@ mod tests {
     }
 
     #[test]
+    fn every_provider_goes_into_one_heatmap() {
+        let now = ms(2026, 12, 3, 12, 0);
+        let main = config_with(&[("p/s.jsonl", vec![line("m1", now - 1000, "claude-opus-5-5", 10, 100, 0, 0)])]);
+        let sub = config_with(&[("p/s.jsonl", vec![line("m2", now - 1000, "claude-opus-5-5", 5, 50, 0, 0)])]);
+        let codex = tempfile::tempdir().unwrap();
+        let day = codex.path().join("sessions").join("2026").join("12").join("03");
+        std::fs::create_dir_all(&day).unwrap();
+        let turn = |total: u64, input: u64, cached: u64, output: u64| {
+            serde_json::json!({ "timestamp": iso(now - 1000), "type": "event_msg", "payload": { "type": "token_count", "info": {
+                "total_token_usage": { "total_tokens": total },
+                "last_token_usage": { "input_tokens": input, "cached_input_tokens": cached, "output_tokens": output, "total_tokens": input + output } } } })
+            .to_string()
+        };
+        let empty = serde_json::json!({ "timestamp": iso(now), "type": "event_msg", "payload": { "type": "token_count", "info": null } }).to_string();
+        // Codex says a count again when only its limits moved, and a session taken up again starts by repeating it.
+        std::fs::write(day.join("a.jsonl"), format!("{empty}\n{}\n{}\n{}\n", turn(1000, 900, 600, 100), turn(3000, 1900, 0, 100), turn(3000, 1900, 0, 100))).unwrap();
+        std::fs::write(day.join("b.jsonl"), format!("{}\n", turn(3000, 1900, 0, 100))).unwrap();
+        let book = Mutex::new(Book::default());
+        let sources = vec![("main".to_string(), main.path().to_path_buf()), ("sub".to_string(), sub.path().to_path_buf()), (CODEX.to_string(), codex.path().to_path_buf())];
+        assert!(scan(&book, &sources, now));
+        let t = *book.lock().unwrap().accounts[CODEX].days.values().next().unwrap();
+        assert_eq!((t.input, t.cache_read, t.output), (2200, 600, 200));
+        assert!(!scan(&book, &sources, now));
+
+        let dir = tempfile::tempdir().unwrap();
+        let tracker = Tracker::new(dir.path().join("usage.json"));
+        *tracker.book.lock().unwrap() = book.into_inner().unwrap();
+        tracker.count("gemini", 1000, now);
+        let v = tracker.view(&[("main".into(), "Main".into()), ("sub".into(), "Sub".into())], now);
+        assert_eq!(v.accounts.len(), 2, "only Claude's accounts have their limits here");
+        assert_eq!(v.days.iter().map(|d| (d.date.as_str(), d.tokens)).collect::<Vec<_>>(), [("2026-12-03", 165 + 3000 + 1000)]);
+    }
+
+    #[test]
     fn month_and_heatmap_follow_local_days() {
         let now = ms(2026, 12, 1, 0, 30);
         let cfg = config_with(&[(
@@ -786,9 +870,10 @@ mod tests {
         scan(&book, &[("main".into(), cfg.path().to_path_buf())], now);
         let v = view_of(&book.lock().unwrap(), &[("main".into(), "Main".into())], now);
         assert_eq!(v[0].month.output, 7, "November's last minute is not December");
-        let dates: Vec<&str> = v[0].days.iter().map(|d| d.date.as_str()).collect();
+        let days = days_of(&book.lock().unwrap(), now);
+        let dates: Vec<&str> = days.iter().map(|d| d.date.as_str()).collect();
         assert_eq!(dates, ["2026-11-30", "2026-12-01"], "June is older than the heatmap");
-        assert!((v[0].days[0].cost - 100.0 * 20.0 / 1e6).abs() < 1e-12);
+        assert!((days[0].cost - 100.0 * 20.0 / 1e6).abs() < 1e-12);
     }
 
     #[test]
@@ -861,13 +946,14 @@ mod tests {
         assert_eq!(t.view(&accounts, now + 51_000).accounts[0].limits.as_ref().unwrap().seen_at, now + 23_000);
     }
 
-    /// Reads this PC's real transcripts (both accounts) and writes the view to `$USAGE_VIEW_OUT`.
+    /// Reads this PC's real transcripts (both accounts, Codex) and writes the view to `$USAGE_VIEW_OUT`.
     /// `cargo test real_transcripts -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn real_transcripts() {
         let s = crate::accounts::Settings::default();
-        let dirs: Vec<(String, PathBuf)> = s.accounts.iter().map(|a| (a.id.clone(), a.config_path())).collect();
+        let mut dirs: Vec<(String, PathBuf)> = s.accounts.iter().map(|a| (a.id.clone(), a.config_path())).collect();
+        dirs.push((CODEX.into(), codex_home()));
         let labels: Vec<(String, String)> = s.accounts.iter().map(|a| (a.id.clone(), a.label.clone())).collect();
         let book = Mutex::new(Book::default());
         let t0 = std::time::Instant::now();
@@ -879,13 +965,14 @@ mod tests {
         let v = view_of(&book.lock().unwrap(), &labels, crate::threads::now_ms());
         for a in &v {
             println!("{}: month {:?}
-  session {:?}
-  {} days", a.id, a.month, a.session, a.days.len());
+  session {:?}", a.id, a.month, a.session);
         }
+        let days = days_of(&book.lock().unwrap(), crate::threads::now_ms());
+        println!("{} days, codex {:?}", days.len(), book.lock().unwrap().accounts.get(CODEX).map(|c| &c.days));
         let size = serde_json::to_vec(&*book.lock().unwrap()).unwrap().len();
         println!("book {size} bytes");
         if let Ok(out) = std::env::var("USAGE_VIEW_OUT") {
-            std::fs::write(out, serde_json::to_string_pretty(&UsageView { accounts: v, ..Default::default() }).unwrap()).unwrap();
+            std::fs::write(out, serde_json::to_string_pretty(&UsageView { accounts: v, days, ..Default::default() }).unwrap()).unwrap();
         }
     }
 

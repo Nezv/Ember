@@ -1186,8 +1186,9 @@ impl Core {
 
     /// Reads new transcript lines and tells the window what changed (called off the UI thread).
     pub fn usage_tick(&self, scan: bool, now_please: bool) {
-        let (dirs, labels) = self.usage_accounts();
+        let (mut dirs, labels) = self.usage_accounts();
         if scan {
+            dirs.push((usage::CODEX.into(), usage::codex_home()));
             self.usage.scan(&dirs, now_ms());
         }
         self.usage.publish(&labels, now_ms(), now_please);
@@ -1319,7 +1320,11 @@ impl Core {
                 }
             }
             ProcEvent::Usage { context, window, cost } => {
-                let Some(old) = self.get(id).map(|i| i.usage.unwrap_or_default()) else { return };
+                let Some((provider, old)) = self.get(id).map(|i| (i.provider, i.usage.unwrap_or_default())) else { return };
+                // Gemini says what a turn took once, when it ends; the others leave records.
+                if let Some(tokens) = context.filter(|_| provider == Provider::Gemini) {
+                    self.usage.count("gemini", tokens, now_ms());
+                }
                 let mut u = old.clone();
                 if let Some(c) = context {
                     u.context = c;
@@ -2376,6 +2381,12 @@ mod tests {
         proc.emit(ProcEvent::Usage { context: None, window: Some(400_000), cost: Some(0.2) });
         let u = core.get(id).unwrap().usage.unwrap();
         assert_eq!((u.context, u.window, u.cost), (30_500, Some(400_000), 0.2));
+        assert!(core.usage_view().days.is_empty(), "Claude's tokens are read from its transcripts, not counted here too");
+        let day = |core: &Core| core.usage_view().days.iter().map(|d| d.tokens).sum::<u64>();
+        core.reg.lock().unwrap().threads.get_mut(&id).unwrap().info.provider = Provider::Gemini;
+        proc.emit(ProcEvent::Usage { context: Some(1_200), window: None, cost: None });
+        proc.emit(ProcEvent::Usage { context: Some(300), window: None, cost: None });
+        assert_eq!(day(&core), 1_500, "Gemini's turns are counted as they end");
     }
 
     #[test]

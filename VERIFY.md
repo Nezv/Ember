@@ -38,19 +38,15 @@ These checks came from Tandem's VERIFY when Tandem was split (2026-12-03). Ember
   - see: ui/Sidebar.svelte
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
 
-## Usage pane
+## Quotas
 
-- [ ] **usage-look** · The usage pane's look — the right pane shows the accounts' usage, minimal and in the window's look: the Both / Main / Sub switch, two thin bars per account (5 h, week), the session and month rows (in, cache, out, $), and the 16-week heatmap (its cells fill the pane's width and stay square at any pane width). Light and dark both read well.
-  - see: ../Shell/.probe/shot/usage-light.png, ../Shell/.probe/shot/usage-dark.png
-  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **usage-limits** · The limit bars — after any thread replies, its account's bars match what `/usage` says in a Claude Code terminal on that account (within a few percent); hovering a bar shows when it resets. A reading older than ten minutes says how old it is.
+- [ ] **quotas-look** · The Quotas page (S016) — on the phone and the desktop: a mark and two thin bars per provider, no names, and one heatmap of all of them. Light and dark both read well.
+  - see: ui/Quotas.svelte
+- [ ] **usage-limits** · The limit bars — after any thread replies, its account's bars match what `/usage` says in a Claude Code terminal on that account (within a few percent); hovering a bar shows when it resets. A reading older than six hours is dimmed.
   - see: core/src/usage.rs
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **usage-refresh** · The refresh button — the ↻ next to an account's name turns while it asks, and the bars update within about half a minute. It is never pressed by itself (no timer).
+- [ ] **usage-refresh** · The refresh button — the ↻ above the bars turns while it asks, and the bars update within about half a minute. It is never pressed by itself (no timer).
   - see: core/src/usage.rs
-  - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
-- [ ] **usage-numbers** · The dollars — the month's dollars look right against what you know of your use (the price is what the same tokens would cost on the API, not what the subscription costs). The switch's choice is kept after a restart.
-  - see: core/src/prices.json
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
 - [ ] **usage-smooth** · Smooth with many threads — with several threads working, the chat stays as smooth as before (the pane updates at most every 15 seconds; the first start after installing reads all transcripts once, in the background).
   - see: core/src/usage.rs
