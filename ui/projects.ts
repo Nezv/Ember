@@ -236,14 +236,3 @@ export function fixView(view: View, threads: ThreadInfo[]) {
   }
   if (ids.size) view.fresh = false;
 }
-
-/** The one list of tabs kept before projects were apart, shared out. */
-export function viewsFromTabs(tabs: number[], threads: ThreadInfo[]): Record<string, View> {
-  const views: Record<string, View> = {};
-  const order = [...threads].filter((t) => tabs.includes(t.id)).sort((a, b) => tabs.indexOf(a.id) - tabs.indexOf(b.id));
-  for (const t of order) {
-    const v = (views[norm(t.project)] ??= emptyView());
-    v.tabs.push(t.id);
-  }
-  return views;
-}

@@ -231,7 +231,7 @@
       focus
     >
       {#snippet extra()}
-        {#if usage && usage.context > 0 && !(shell.narrow && working)}
+        {#if usage && usage.context > 0 && (!shell.narrow || (fill ?? 0) > 0.6)}
           <button
             class="ctx"
             class:warn={fill !== null && fill > 0.8}

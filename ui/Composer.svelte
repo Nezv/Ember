@@ -14,8 +14,9 @@
   import type { Command } from "./chat.svelte";
   import Controls from "./Controls.svelte";
   import type { Picture } from "./ipc";
-  import { nextItem, prepare } from "./pictures";
+  import { prepare } from "./pictures";
   import { showError } from "./store.svelte";
+  import { nextItem } from "./words";
 
   let {
     id,
@@ -264,7 +265,6 @@
   }
   .add {
     color: var(--muted);
-    align-self: flex-start;
   }
   .round {
     width: 30px;
@@ -277,7 +277,6 @@
     color: var(--on-accent);
     cursor: pointer;
     flex: none;
-    align-self: flex-end;
   }
   .round:disabled {
     background: var(--sunken);

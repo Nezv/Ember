@@ -499,7 +499,7 @@ export class App {
 
   /** The sidebar's rows, as shown: the thread titles. */
   async rows(): Promise<string[]> {
-    return this.texts(".side .list .row .name");
+    return this.texts(".side .list > .row .name");
   }
 
   /** The thread shown in the page (its header's name). */
@@ -509,28 +509,45 @@ export class App {
 
   // Workflows used by many tests.
 
-  /** New thread from the sidebar's button: the new-chat page's account, item (or none) and name, then send. */
-  async newThread(o: { account?: "main" | "sub"; item?: string | null; name: string }): Promise<Thread> {
-    const before = (await this.threads()).length;
+  /** On a phone the list lies over the page: opens it when it is away. */
+  async list() {
+    if (!(await this.js(`document.querySelector(".app").classList.contains("narrow")`))) return;
+    if (await this.count(".drawer.open")) return;
+    await this.click(".head .list");
+    await sleep(260);
+  }
+
+  /** Picks from one of the controls under the message box: `choose("model", "haiku")`. */
+  async choose(what: "model" | "effort" | "account" | "access", id: string, provider?: string) {
+    await this.click(`[data-control="${what}"]`);
+    if (provider) await this.click(`.tabs [data-provider="${provider}"]`);
+    await this.click(`.menu [data-${what}="${id}"]`);
+  }
+
+  /** Writes in the message box of the chat shown and sends it. */
+  async say(text: string) {
+    await this.click(".composer textarea");
+    await this.type(text);
+    await this.click(".composer .send:not(:disabled)");
+  }
+
+  /** A new chat with its first message, on an account when one is named. */
+  async newThread(o: { text: string; account?: "main" | "sub" }): Promise<Thread> {
+    const before = Math.max(0, ...(await this.threads()).map((t) => t.id));
+    await this.list();
     await this.click(".side .nav .new");
-    await this.until(`document.querySelector(".newchat[data-loaded='true'] textarea")`, "the new chat page");
-    if (o.account) await this.click(`.newchat .accounts [data-account="${o.account}"]`);
-    if (o.item !== undefined) {
-      if (await this.count(".newchat .kinds")) await this.kind(o.item?.startsWith("F") ? "fix" : "item");
-      await this.click(`.newchat .items [role=option][data-id="${o.item ?? ""}"]`);
-    }
-    await this.fill(".newchat .field.name", o.name);
-    await this.click(".newchat .send");
-    await this.until(`!document.querySelector(".newchat textarea")`, "the new chat page closes");
-    const list = await this.untilCore(() => this.threads(), (l) => l.length > before, "the new thread");
+    await this.until(`document.querySelector(".new[data-role='manual'] textarea")`, "the new chat page");
+    if (o.account) await this.choose("account", o.account);
+    await this.say(o.text);
+    const list = await this.untilCore(() => this.threads(), (l) => l.some((t) => t.id > before), "the new thread");
     const t = list.reduce((a, b) => (b.id > a.id ? b : a));
-    await this.until(`[...document.querySelectorAll(".side .list .row")].some((r) => r.dataset.id === "${t.id}")`, `${t.title} in the list`);
+    await this.until(`document.querySelector(".chat[data-thread='${t.id}'][data-loaded='true']")`, `${t.title} shown`);
     return t;
   }
 
-  /** The new chat's kind: a plan item or a fix. */
-  async kind(k: "item" | "fix") {
-    await this.click(`.kinds [data-kind="${k}"]`);
+  /** The thread by its title, once it is in this state. */
+  async when(title: string | RegExp, status: string): Promise<Thread> {
+    return this.untilCore(() => this.thread(title), (t) => t.status === status, `${title} is ${status}`);
   }
 
   /** Opens the thread's ⋮ menu from the header and picks an entry. */
@@ -541,6 +558,7 @@ export class App {
 
   /** Picks a project from the switcher at the top of the pane. */
   async switchTo(name: string) {
+    await this.list();
     await this.click(".side .top .project-name");
     await this.click(".menu .projects button", name);
     await this.until(`document.querySelector(".side .top .project-name").textContent.includes(${JSON.stringify(name)})`, `the project ${name}`);
