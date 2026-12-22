@@ -45,13 +45,14 @@ pub fn command(port: u16, token: &str) -> String {
     format!("curl.exe -s -m 5 --data-binary \"@-\" http://127.0.0.1:{port}/hook/{token}")
 }
 
-/// The context a thread may grow to before Claude Code compacts it (Nez, 2026-12-05).
+/// The context a thread may grow to before Claude Code compacts it (Nez, 2026-12-05), unless
+/// Configuration says otherwise (`contextWindow`).
 pub const CONTEXT_WINDOW: u32 = 256_000;
 
 /// The `--settings` JSON with the hooks and the thread's context window.
-pub fn settings_json(port: u16, token: &str) -> Value {
+pub fn settings_json(port: u16, token: &str, context: u32) -> Value {
     let hook = json!([{ "hooks": [{ "type": "command", "command": command(port, token), "timeout": 10 }] }]);
-    json!({ "autoCompactWindow": CONTEXT_WINDOW, "showThinkingSummaries": true, "hooks": {
+    json!({ "autoCompactWindow": context, "showThinkingSummaries": true, "hooks": {
         "SessionStart": hook,
         "UserPromptSubmit": hook,
         "Stop": hook,
@@ -78,8 +79,8 @@ mod tests {
     }
 
     #[test]
-    fn every_thread_is_limited_to_256k_of_context() {
-        assert_eq!(settings_json(5000, "abc123")["autoCompactWindow"], 256_000);
+    fn a_thread_compacts_at_the_chosen_context() {
+        assert_eq!(settings_json(5000, "abc123", 400_000)["autoCompactWindow"], 400_000);
     }
 
     #[test]
@@ -89,7 +90,7 @@ mod tests {
         for bad in ['&', '|', '?', '$', '\'', '`', ';'] {
             assert!(!c.contains(bad), "{bad}");
         }
-        let s = settings_json(5000, "abc123");
+        let s = settings_json(5000, "abc123", CONTEXT_WINDOW);
         for ev in ["SessionStart", "UserPromptSubmit", "Stop", "Notification"] {
             assert_eq!(s["hooks"][ev][0]["hooks"][0]["command"], c);
         }

@@ -483,9 +483,7 @@ impl ChatLog {
                     return found;
                 }
                 Some("compact_boundary") => {
-                    let m = &v["compact_metadata"];
-                    let k = |n: &Value| n.as_u64().map(|n| format!("{}k", n / 1000)).unwrap_or("?".into());
-                    self.push(json!({ "type": "tandem", "kind": "compact", "text": format!("Conversation compacted: {} tokens to {}.", k(&m["pre_tokens"]), k(&m["post_tokens"])) }));
+                    self.push(resumed());
                     return found;
                 }
                 Some("task_started" | "task_progress" | "task_updated" | "task_notification") => return self.background_event(&v),
@@ -573,6 +571,8 @@ impl ChatLog {
             }
             // Claude Code's note to the model after reading a large picture: nobody said it.
             "user" if is_scale_note(&v["message"]["content"]) => return found,
+            // What the model reads after a compaction; the boundary before it said "Resume".
+            "user" if is_summary(&v) => return found,
             "user" => {}
             "result" => {
                 self.now.remove("status");
@@ -851,6 +851,12 @@ pub fn history_from_transcript(path: &Path) -> Vec<Value> {
         if !matches!(kind, "user" | "assistant") || v["isMeta"] == true || v["isSidechain"] == true {
             continue;
         }
+        if kind == "user" && is_summary(&v) {
+            let mut mark = resumed();
+            mark["history"] = true.into();
+            out.push(mark);
+            continue;
+        }
         if kind == "user" && is_noise(&v["message"]["content"]) {
             continue;
         }
@@ -858,6 +864,18 @@ pub fn history_from_transcript(path: &Path) -> Vec<Value> {
     }
     let start = out.len().saturating_sub(LOG_EVENTS / 2);
     out.split_off(start)
+}
+
+/// The mark in the chat where a conversation was compacted.
+fn resumed() -> Value {
+    json!({ "type": "tandem", "kind": "compact", "text": "Resume" })
+}
+
+/// The summary Claude Code gives the model after a compaction (long, and written for the model).
+fn is_summary(v: &Value) -> bool {
+    let c = &v["message"]["content"];
+    v["isCompactSummary"] == true
+        || (v["isSynthetic"] == true && c.as_str().or_else(|| c[0]["text"].as_str()).is_some_and(|t| t.starts_with("This session is being continued from a previous conversation")))
 }
 
 /// "[Image: original 3200x1800, displayed at …]": a message of that alone.
@@ -1145,6 +1163,20 @@ mod tests {
         log.feed(r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"<local-command-stdout>Set model to `sonnet`</local-command-stdout>"}]},"parent_tool_use_id":null}"#);
         log.feed(r#"{"type":"user","message":{"role":"user","content":"<command-name>/model</command-name>"},"parent_tool_use_id":null}"#);
         assert_eq!(log.text(10), "· Set model to `sonnet`");
+    }
+
+    #[test]
+    fn a_compacted_conversation_shows_only_resume() {
+        let summary = r#"{"type":"user","isSynthetic":true,"message":{"role":"user","content":[{"type":"text","text":"This session is being continued from a previous conversation that ran out of context. The summary below covers"}]},"parent_tool_use_id":null}"#;
+        let mut log = ChatLog::default();
+        log.feed(r#"{"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":225032,"post_tokens":19341}}"#);
+        log.feed(summary);
+        assert_eq!(log.text(10), "· Resume");
+
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.jsonl");
+        std::fs::write(&p, [r#"{"type":"user","message":{"role":"user","content":"hello"}}"#, r#"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation"}}"#].join("\n")).unwrap();
+        assert_eq!(ChatLog::new(history_from_transcript(&p)).text(10), "> hello\n· Resume");
     }
 
     #[test]

@@ -6,7 +6,7 @@
   import { api, type SeatRole } from "./ipc";
   import Pickers from "./Pickers.svelte";
   import Segments from "./Segments.svelte";
-  import { app, chooseSeat, projectName, root, seatOf, seatSetup, setConcise, setupOf, shell, showError, showNote } from "./store.svelte";
+  import { app, chooseSeat, projectName, root, seatOf, seatSetup, setConcise, setContext, setupOf, shell, showError, showNote } from "./store.svelte";
 
   const SEATS: [SeatRole, string][] = [["orchestrator", "Orchestrator"], ["evaluator", "Evaluator"]];
   async function reset(role: SeatRole, name: string) {
@@ -23,6 +23,8 @@
     <Segments label="Appearance" name="look" options={[{ id: "light", label: "Default" }, { id: "dark", label: "Dark" }]} value={shell.theme} pick={(t) => setTheme(t as "light" | "dark")} />
     <h4>Orchestrator's replies, and report previews</h4>
     <Segments label="Style" name="style" options={[{ id: "concise", label: "Concise" }, { id: "detailed", label: "Detailed" }]} value={app.choices.concise ? "concise" : "detailed"} pick={(s) => setConcise(s === "concise")} />
+    <h4>Claude's context before it compacts (from a chat's next start)</h4>
+    <Segments label="Context size" name="context" options={[["128000", "128k"], ["256000", "256k"], ["400000", "400k"], ["1000000", "1M"]].map(([id, label]) => ({ id, label }))} value={String(app.choices.context ?? 256000)} pick={(t) => setContext(Number(t))} />
     <button class="pill all" onclick={() => (shell.showSettings = true)}>Accounts, programs{shell.remote ? "" : ", paired devices"}…</button>
     {#each SEATS as [role, name] (role)}
       {@const t = seatOf(role)}

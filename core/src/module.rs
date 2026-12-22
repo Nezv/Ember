@@ -224,6 +224,10 @@ impl Module for Ember {
                 core.set_concise(a["on"].as_bool().unwrap_or(false)).map_err(err)?;
                 done
             }
+            "context" => {
+                core.set_context(a["tokens"].as_u64().unwrap_or(0) as u32).map_err(err)?;
+                done
+            }
             "catalog" => Ok(core.catalog.view(&core.settings())),
             "card_run" => {
                 core.run_card(id_of(a)?).map_err(err)?;

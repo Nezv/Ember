@@ -263,6 +263,7 @@ export const api = {
   choose: (provider: string, c: { model?: string | null; effort?: string | null; access?: Access; account?: string | null }, role?: SeatRole) => call("choose", { provider, ...c, role }),
   /** The seats answer briefly, or in full. */
   concise: (on: boolean) => call("concise", { on }),
+  context: (tokens: number) => call("context", { tokens }),
   move: (id: number, account?: string) => call<string>("move_thread", { id, account }),
   stop: (id: number) => call("stop_thread", { id }),
   close: (id: number) => call("close_thread", { id }),

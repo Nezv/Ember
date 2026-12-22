@@ -43,6 +43,8 @@ export interface Choices {
   seats?: Record<string, Choice & { provider: string }>;
   /** They answer briefly. */
   concise?: boolean;
+  /** Tokens a Claude chat grows to before it is compacted. */
+  context?: number;
 }
 
 /** What the controls show and change, for a new chat or an open one. */

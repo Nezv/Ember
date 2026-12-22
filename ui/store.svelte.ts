@@ -244,6 +244,11 @@ export function setConcise(on: boolean) {
   saveChoice(api.concise(on));
 }
 
+export function setContext(tokens: number) {
+  app.choices.context = tokens;
+  saveChoice(api.context(tokens));
+}
+
 /** A choice made before a chat is open: kept for the next one, everywhere. */
 export function choose(s: Setup) {
   app.choices.provider = s.provider;

@@ -5,7 +5,7 @@
 format = 1
 id = "ember"
 name = "Ember"
-version = "0.6.1"
+version = "0.6.2"
 icon = "icon.svg"
 about = """
 The Workstation's chats: Orchestrator, Evaluator and threads on Claude, Codex and Gemini, the same on
@@ -38,7 +38,7 @@ gets = [
 events = ["threads", "cards", "wakes", "evals", "catalog", "choices", "quotas", "projects", "usage"]
 streams = ["chat"]
 settings = ["accounts", "claudePath", "skipPermissions", "extraArgs", "projectDir", "defaultModel", "defaultEffort", "projects",
-  "codexPath", "agyPath", "choices", "seats", "concise", "resumeAfterLimit", "moveWhenLimited"]
+  "codexPath", "agyPath", "choices", "seats", "concise", "contextWindow", "resumeAfterLimit", "moveWhenLimited"]
 data = [
   '%APPDATA%\Tandem (threads.json, usage.json, external.json, cards.json, wakes.json, evals.json, chats\, import\, run\, images\)',
   "reads each account's saved conversations (<config folder>/projects) and Codex's records (<codex home>/sessions)",

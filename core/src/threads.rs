@@ -1011,11 +1011,20 @@ impl Core {
         Ok(())
     }
 
+    /// How large a Claude chat grows before it is compacted; Claude Code takes no less than 100k.
+    pub fn set_context(&self, tokens: u32) -> anyhow::Result<()> {
+        let mut s = self.settings();
+        s.context_window = tokens.clamp(100_000, 1_000_000);
+        self.save_settings(s)?;
+        self.emit("choices", self.choices());
+        Ok(())
+    }
+
     /// What new chats start with, per provider; what each seat runs on; the reply style.
     pub fn choices(&self) -> serde_json::Value {
         let s = self.settings();
         let per: serde_json::Map<String, serde_json::Value> = Provider::ALL.iter().map(|p| (p.id().to_string(), serde_json::to_value(s.choice(*p)).unwrap_or_default())).collect();
-        serde_json::json!({ "provider": s.default_provider, "choices": per, "seats": s.seats, "concise": s.concise })
+        serde_json::json!({ "provider": s.default_provider, "choices": per, "seats": s.seats, "concise": s.concise, "context": s.context_window })
     }
 
     pub fn default_cwd(&self) -> String {
@@ -1104,7 +1113,7 @@ impl Core {
         args.extend(settings.extra_args.iter().cloned());
 
         let hooks_file = run.join("hooks.json");
-        std::fs::write(&hooks_file, hooks::settings_json(port, token).to_string())?;
+        std::fs::write(&hooks_file, hooks::settings_json(port, token, settings.context_window).to_string())?;
         args.push("--settings".into());
         args.push(hooks_file.to_string_lossy().into_owned());
 
@@ -2887,6 +2896,9 @@ mod tests {
         core.set_concise(true).unwrap();
         assert!(core.system_prompt(&o, &core.settings()).contains("Keep replies short"));
         assert_eq!((core.choices()["seats"]["evaluator"]["provider"].as_str(), core.choices()["concise"].as_bool()), (Some("codex"), Some(true)));
+        assert_eq!(core.choices()["context"], 256_000);
+        core.set_context(400_000).unwrap();
+        assert_eq!((core.choices()["context"].as_u64(), core.settings().context_window), (Some(400_000), 400_000));
     }
 
     #[test]

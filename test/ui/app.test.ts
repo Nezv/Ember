@@ -145,6 +145,8 @@ flow("Configuration: each seat has its own model; Concise is one switch for both
   assert.notEqual(await app.js(`document.querySelector('[data-seat="orchestrator"] [data-model="opus"]').ariaChecked`), "true", "the Orchestrator keeps its own");
   await app.click('[data-style="concise"]');
   await app.untilCore(() => app.settings(), (s) => s.concise === true, "saved");
+  await app.click('[data-context="400000"]');
+  await app.untilCore(() => app.settings(), (s) => s.contextWindow === 400000, "the context size saved");
   await app.click(".head .back");
   await app.click('.bottom [data-page="reports"]');
   await app.until(`document.querySelector(".pill.strong")?.textContent.includes("ON")`, "Reports shows it on");

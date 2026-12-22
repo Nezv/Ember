@@ -43,6 +43,8 @@ pub struct Settings {
     pub seats: std::collections::BTreeMap<String, SeatChoice>,
     /// The Orchestrator and the Evaluator answer briefly.
     pub concise: bool,
+    /// Tokens a Claude chat grows to before it is compacted (from its next start).
+    pub context_window: u32,
     /// The other CLIs; none = where they are usually installed.
     pub codex_path: Option<String>,
     pub agy_path: Option<String>,
@@ -103,6 +105,7 @@ impl Default for Settings {
             choices: Default::default(),
             seats: Default::default(),
             concise: false,
+            context_window: crate::hooks::CONTEXT_WINDOW,
             codex_path: None,
             agy_path: None,
             resume_after_limit: true,
