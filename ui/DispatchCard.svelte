@@ -2,7 +2,6 @@
   // The Orchestrator's card: the workers it proposes, wave by wave, each one's provider, model,
   // effort, account and access editable until Run. Then it follows them: the thread each became,
   // what it does now, how it ended and what the Evaluator said.
-  import Icon from "@shell/Icon.svelte";
   import Controls from "./Controls.svelte";
   import * as cat from "./catalog";
   import type { Setup } from "./catalog";
@@ -45,7 +44,7 @@
     if (w) workers[at] = { ...w, files: files.split(/[\n,]/).map((f) => f.trim()).filter(Boolean) };
     else workers.splice(at, 1);
     void act(async () => {
-      await api.editCard(card.id, { workers });
+      await api.editCard(card.id, workers);
       editing = null;
     });
   }
@@ -64,8 +63,8 @@
 
 <div class="card" class:live data-card={card.id} data-status={card.status}>
   <div class="head">
-    <b>{n} worker{n === 1 ? "" : "s"}</b>
-    <span class="state">{pending ? "waits for you" : card.status}</span>
+    <b>DISPATCH · {n} WORKER{n === 1 ? "" : "S"}</b>
+    <span class="state">{card.status.toUpperCase()}</span>
   </div>
   {#if card.summary}<p class="summary selectable">{card.summary}</p>{/if}
   {#each list as g (g.wave)}
@@ -91,7 +90,7 @@
           <div class="row">
             {#if t}<span class="dot {t.status}"></span>{/if}
             <button class="title" onclick={() => (open[at] = !open[at])}>{w.title}</button>
-            {#if how}<span class="how" class:good={how === "passed" || how === "done"}>{how}</span>{/if}
+            {#if how}<span class="how" class:good={how === "done"}>{how}</span>{/if}
             {#if pending}<button class="btn small" onclick={() => edit(at)}>Edit</button>
             {:else if w.thread !== null}<button class="btn small" onclick={() => openThread(w.thread!)}>#{t?.number ?? w.thread}</button>{/if}
           </div>
@@ -101,7 +100,6 @@
           {#if open[at]}
             <div class="brief selectable">{w.brief}</div>
             {#if w.files.length}<div class="brief files selectable">{w.files.join("\n")}</div>{/if}
-            {#if w.review?.findings}<div class="brief selectable"><b>Evaluator</b>{"\n"}{w.review.findings}</div>{/if}
           {/if}
         {/if}
       </div>
@@ -110,26 +108,21 @@
   {#if card.held}<p class="held">Wave {list.find((g) => g.workers.some((x) => x.w.thread === null))?.wave} waits: {card.held}.</p>{/if}
   {#if live && editing === null}
     <div class="row foot">
-      {#if pending}
-        <button class="btn small" aria-pressed={card.review} title="The Evaluator checks each result first" disabled={busy} onclick={() => act(() => api.editCard(card.id, { review: !card.review }))}>
-          <span class="tick" class:on={card.review}>{#if card.review}<Icon name="check" size={11} stroke={2.6} />{/if}</span> Review
-        </button>
-      {/if}
       <span class="grow"></span>
       <button class="btn" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Cancel</button>
-      <button class="btn primary run" disabled={busy} onclick={() => act(() => api.runCard(card.id))}>{card.held ? "Start anyway" : "Run"}</button>
+      <button class="btn primary run" disabled={busy} onclick={() => act(async () => { await api.runCard(card.id); app.evaluating = true; })}>{card.held ? "Start anyway" : `Run ${n}`}</button>
     </div>
   {:else if card.status === "running"}
-    <div class="row foot"><span class="grow"></span><button class="btn small" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Stop all</button></div>
+    <div class="row foot"><button class="btn small" onclick={() => (app.evaluating = true)}>Evaluate…</button><span class="grow"></span><button class="btn small" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Stop all</button></div>
   {/if}
 </div>
 
 <style>
   .card {
     border: 1px solid var(--line);
-    border-radius: 16px;
-    padding: 12px;
-    background: var(--panel);
+    border-radius: 18px;
+    padding: 12px 14px;
+    background: var(--surface);
     font-size: 13px;
   }
   .card.live {
@@ -155,9 +148,12 @@
     color: var(--muted);
     font-size: 11.5px;
   }
+  .head b {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+  }
   .worker {
-    background: var(--paper);
-    border: 1px solid var(--line);
+    background: var(--panel);
     border-radius: 12px;
     padding: 9px 11px;
     margin-top: 8px;
@@ -233,19 +229,6 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-  }
-  .tick {
-    width: 13px;
-    height: 13px;
-    border-radius: 3px;
-    display: grid;
-    place-items: center;
-    box-shadow: inset 0 0 0 1.5px var(--rule);
-  }
-  .tick.on {
-    background: var(--ink);
-    color: var(--paper);
-    box-shadow: none;
   }
   .run {
     min-width: 74px;

@@ -2,13 +2,6 @@
 // the person runs. Pure: tested by test/dispatch.test.ts with Node alone.
 import type { Access } from "./catalog";
 
-export interface Review {
-  /** asked, pass, changes or unverified. */
-  verdict: string;
-  findings: string;
-  at: number;
-}
-
 export interface Worker {
   title: string;
   brief: string;
@@ -20,7 +13,6 @@ export interface Worker {
   files: string[];
   wave: number;
   thread: number | null;
-  review: Review | null;
   /** done, blocked, failed or stopped. */
   ended: string | null;
   error: string | null;
@@ -33,7 +25,6 @@ export interface Card {
   summary: string;
   /** pending, running, done or cancelled. */
   status: string;
-  review: boolean;
   workers: Worker[];
   at: number;
   key?: string;
@@ -87,8 +78,6 @@ export function waves(c: Card): { wave: number; workers: { at: number; w: Worker
 /** How a worker stands, in a word. */
 export function standing(w: Worker, status: string): string {
   if (w.error) return "could not start";
-  if (w.review?.verdict === "asked") return "in review";
-  if (w.review) return { pass: "passed", changes: "changes asked", unverified: "unverified" }[w.review.verdict] ?? w.review.verdict;
   if (w.ended) return w.ended;
   if (w.thread !== null) return "working";
   return status === "pending" ? "" : status === "cancelled" ? "not started" : "waits";

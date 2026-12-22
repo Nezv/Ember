@@ -39,6 +39,10 @@ pub struct Settings {
     /// provider its model, effort, account and access. Claude's model and effort are the two above.
     pub default_provider: crate::catalog::Provider,
     pub choices: std::collections::BTreeMap<String, Choice>,
+    /// What the Orchestrator and the Evaluator run on, each its own.
+    pub seats: std::collections::BTreeMap<String, SeatChoice>,
+    /// The Orchestrator and the Evaluator answer briefly.
+    pub concise: bool,
     /// The other CLIs; none = where they are usually installed.
     pub codex_path: Option<String>,
     pub agy_path: Option<String>,
@@ -60,6 +64,15 @@ pub struct Choice {
     /// Claude: an account, or none for the one with most room.
     pub account: Option<String>,
     pub access: Option<crate::catalog::Access>,
+}
+
+/// What a seat runs on.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SeatChoice {
+    pub provider: crate::catalog::Provider,
+    #[serde(flatten)]
+    pub choice: Choice,
 }
 
 impl Default for Settings {
@@ -88,6 +101,8 @@ impl Default for Settings {
             default_effort: Some("medium".into()),
             default_provider: Default::default(),
             choices: Default::default(),
+            seats: Default::default(),
+            concise: false,
             codex_path: None,
             agy_path: None,
             resume_after_limit: true,

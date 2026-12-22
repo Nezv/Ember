@@ -3,7 +3,7 @@
   import { ask } from "@tauri-apps/plugin-dialog";
   import { api, settings, type ThreadInfo } from "./ipc";
   import { isSeat } from "./projects";
-  import { accountLabel, app, forgetThread, openThread, showError } from "./store.svelte";
+  import { accountLabel, app, awaitEvaluation, forgetThread, openThread, showError } from "./store.svelte";
 
   let { thread, x, y, onClose }: { thread: ThreadInfo; x: number; y: number; onClose: () => void } = $props();
 
@@ -75,6 +75,7 @@
   {#if other}
     <button onclick={() => act((t) => api.move(t.id))}>Move to {accountLabel(other.id)}</button>
   {/if}
+  {#if !seat}<button onclick={() => (awaitEvaluation(thread.id), onClose())}>Evaluate…</button>{/if}
   <button onclick={() => ((app.sent = thread.id), onClose())}>What was sent</button>
   <button onclick={() => act((t) => navigator.clipboard.writeText(t.sessionId))}>Copy session id</button>
   <hr />

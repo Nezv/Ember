@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as d from "../ui/dispatch.ts";
 
-const w = (x: Partial<d.Worker>): d.Worker => ({ title: "W", brief: "b", provider: "claude", model: null, effort: null, account: null, access: "full", files: [], wave: 1, thread: null, review: null, ended: null, error: null, ...x });
+const w = (x: Partial<d.Worker>): d.Worker => ({ title: "W", brief: "b", provider: "claude", model: null, effort: null, account: null, access: "full", files: [], wave: 1, thread: null, ended: null, error: null, ...x });
 
 test("a block finds its card by the sum the core works out too", () => {
   assert.equal(d.blockKey(7, "abc"), "7:1a47e90b", "flow.rs has the same in its test");
@@ -26,8 +26,6 @@ test("how a worker stands", () => {
   assert.equal(says({}), "waits");
   assert.equal(says({ thread: 1 }), "working");
   assert.equal(says({ thread: 1, ended: "blocked" }), "blocked");
-  assert.equal(says({ thread: 1, ended: "done", review: { verdict: "asked", findings: "", at: 1 } }), "in review");
-  assert.equal(says({ thread: 1, ended: "done", review: { verdict: "changes", findings: "", at: 1 } }), "changes asked");
   assert.equal(says({ error: "no account" }), "could not start");
 });
 

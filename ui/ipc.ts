@@ -5,6 +5,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Access, Catalog, Choices } from "./catalog";
 import type { Card } from "./dispatch";
+import type { Batch } from "./evals";
 import type { MapData } from "./map";
 import { moduleCall, saveSettings, shell, type Settings } from "@shell/shell.svelte";
 
@@ -127,6 +128,7 @@ export interface InitData {
   saved: ThreadInfo[];
   cards: Card[];
   wakes: Wake[];
+  evals: Batch[];
   catalog: Catalog;
   choices: Choices;
   port: number;
@@ -259,7 +261,9 @@ export const api = {
   /** Switches a thread's model, effort or access, now; the choice is kept for new chats. */
   setConfig: (id: number, c: { model?: string; effort?: string; access?: Access }) => call("set_thread_config", { id, ...c }),
   /** What new chats start with (`account: null` = the one with most room). */
-  choose: (provider: string, c: { model?: string | null; effort?: string | null; access?: Access; account?: string | null }) => call("choose", { provider, ...c }),
+  choose: (provider: string, c: { model?: string | null; effort?: string | null; access?: Access; account?: string | null }, role?: SeatRole) => call("choose", { provider, ...c, role }),
+  /** The seats answer briefly, or in full. */
+  concise: (on: boolean) => call("concise", { on }),
   move: (id: number, account?: string) => call<string>("move_thread", { id, account }),
   stop: (id: number) => call("stop_thread", { id }),
   close: (id: number) => call("close_thread", { id }),
@@ -267,8 +271,17 @@ export const api = {
   archive: (id: number, archived: boolean) => call("archive_thread", { id, archived }),
   rename: (id: number, title: string) => call("rename_thread", { id, title }),
   runCard: (id: number) => call("card_run", { id }),
-  editCard: (id: number, c: { workers?: unknown[]; review?: boolean }) => call("card_edit", { id, ...c }),
+  editCard: (id: number, workers: unknown[]) => call("card_edit", { id, workers }),
   cancelCard: (id: number) => call("card_cancel", { id }),
+  /** Puts a thread up for evaluation, in a batch of its own. */
+  evalAdd: (id: number) => call("eval_add", { id }),
+  evalSplit: (id: number, thread: number) => call("eval_split", { id, thread }),
+  evalAppend: (id: number, to: number) => call("eval_append", { id, to }),
+  evalDrop: (id: number, thread?: number) => call("eval_drop", { id, thread }),
+  /** The very text these threads' Evaluator would get. */
+  evalText: (threads: number[]) => call<string>("eval_text", { threads }),
+  evaluate: (id: number) => call<number>("evaluate", { id }),
+  evaluateAll: (dir: string) => call<number>("evaluate_all", { dir }),
   setWake: (id: number, at: number, prompt = "") => call("wake_set", { id, at, prompt }),
   cancelWake: (id: number) => call("wake_cancel", { id }),
   quotas: (refresh = false) => call<{ items: Quota[]; refreshing: boolean }>("quotas", { refresh }),

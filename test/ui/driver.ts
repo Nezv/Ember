@@ -265,7 +265,7 @@ export class App {
 
   private async load() {
     await this.send("Page.navigate", { url: `http://127.0.0.1:${this.far ? this.server.remote.port : this.server.port}/` });
-    await this.until(`!!document.querySelector(".side .nav .new") && !document.querySelector(".side .nav .new").disabled`, "the window is ready");
+    await this.until(`!!document.querySelector(".bottom button") && !!document.querySelector(".composer textarea, .scroll")`, "the window is ready");
     await this.watchToasts();
   }
 
@@ -499,25 +499,30 @@ export class App {
 
   /** The sidebar's rows, as shown: the thread titles. */
   async rows(): Promise<string[]> {
-    return this.texts(".side .list > .row .name");
+    return this.js(`[...document.querySelectorAll(".threads .row .name")].map((e) => e.textContent.replace("●", "").trim())`);
   }
 
   /** The thread shown in the page (its header's name). */
   async shown(): Promise<string> {
-    return this.text(".head .crumbs .name");
+    return this.text(".head .title");
   }
 
   // Workflows used by many tests.
 
-  /** On a phone the list lies over the page: opens it when it is away. */
+  /** Shows the threads: the tab on a phone; on the desktop they are always beside the page. */
   async list() {
-    if (!(await this.js(`document.querySelector(".app").classList.contains("narrow")`))) return;
-    if (await this.count(".drawer.open")) return;
-    await this.click(".head .list");
-    await sleep(260);
+    if (await this.count(".side .row, .side .new")) return;
+    await this.tab("threads");
   }
 
-  /** Picks from one of the controls under the message box: `choose("model", "haiku")`. */
+  /** One of the chat page's tabs, from anywhere. */
+  async tab(id: "orchestrator" | "evaluator" | "threads") {
+    while (await this.count(".head .back")) await this.click(".head .back");
+    await this.click('.bottom [data-page="chat"]');
+    await this.click(`.tabs-row [data-tab="${id}"]`);
+  }
+
+  /** Picks from one of the parts of the status line: `choose("model", "haiku")`. */
   async choose(what: "model" | "effort" | "account" | "access", id: string, provider?: string) {
     await this.click(`[data-control="${what}"]`);
     if (provider) await this.click(`.tabs [data-provider="${provider}"]`);
@@ -535,9 +540,9 @@ export class App {
   async newThread(o: { text: string; account?: "main" | "sub" }): Promise<Thread> {
     const before = Math.max(0, ...(await this.threads()).map((t) => t.id));
     await this.list();
-    await this.click(".side .nav .new");
-    await this.until(`document.querySelector(".new[data-role='manual'] textarea")`, "the new chat page");
-    if (o.account) await this.choose("account", o.account);
+    await this.click(".threads .new");
+    await this.until(`document.querySelector(".new-thread")`, "the New Thread page");
+    if (o.account) await this.click(`.new-thread [data-account="${o.account}"]`);
     await this.say(o.text);
     const list = await this.untilCore(() => this.threads(), (l) => l.some((t) => t.id > before), "the new thread");
     const t = list.reduce((a, b) => (b.id > a.id ? b : a));
@@ -556,11 +561,10 @@ export class App {
     await this.click(".menu button", entry);
   }
 
-  /** Picks a project from the switcher at the top of the pane. */
+  /** Picks a project on the Projects page. */
   async switchTo(name: string) {
-    await this.list();
-    await this.click(".side .top .project-name");
-    await this.click(".menu .projects button", name);
-    await this.until(`document.querySelector(".side .top .project-name").textContent.includes(${JSON.stringify(name)})`, `the project ${name}`);
+    await this.click('.bottom [data-page="projects"]');
+    await this.click(".project", name);
+    await this.until(`document.querySelector(".head .title").textContent === ${JSON.stringify(name)}`, `the project ${name}`);
   }
 }

@@ -107,6 +107,7 @@ impl Module for Ember {
             "saved": rows(core.saved()),
             "cards": core.cards.all(),
             "wakes": core.wakes.all(),
+            "evals": core.evals.all(),
             "catalog": core.catalog.view(&core.settings()),
             "choices": core.choices(),
             "port": core.port(),
@@ -200,10 +201,10 @@ impl Module for Ember {
             "open_chat" => {
                 let provider = a["provider"].as_str().and_then(Provider::parse);
                 let config = config_of(a);
-                if a["choose"].as_bool().unwrap_or(true) {
-                    if let Some(p) = provider {
-                        core.remember(p, &config, Some(str_of(a, "account"))).map_err(err)?;
-                    }
+                match (provider, role_of(a)) {
+                    (Some(p), Some(r)) => core.remember_seat(r, p, &config, str_of(a, "account")).map_err(err)?,
+                    (Some(p), None) => core.remember(p, &config, Some(str_of(a, "account"))).map_err(err)?,
+                    _ => {}
                 }
                 let new = NewChat { role: role_of(a), provider, account: str_of(a, "account"), config, cwd: str_of(a, "cwd").unwrap_or_default(), text: str_of(a, "text").unwrap_or_default(), pictures: pictures(a)? };
                 Ok(json!(core.open_chat(&new).map_err(err)?))
@@ -211,8 +212,16 @@ impl Module for Ember {
             // What new chats start with, chosen before one is open.
             "choose" => {
                 let p = a["provider"].as_str().and_then(Provider::parse).ok_or("a provider is needed")?;
+                if let Some(r) = role_of(a) {
+                    core.remember_seat(r, p, &config_of(a), str_of(a, "account")).map_err(err)?;
+                    return done;
+                }
                 let account = a.as_object().is_some_and(|o| o.contains_key("account")).then(|| str_of(a, "account"));
                 core.remember(p, &config_of(a), account).map_err(err)?;
+                done
+            }
+            "concise" => {
+                core.set_concise(a["on"].as_bool().unwrap_or(false)).map_err(err)?;
                 done
             }
             "catalog" => Ok(core.catalog.view(&core.settings())),
@@ -221,13 +230,34 @@ impl Module for Ember {
                 done
             }
             "card_edit" => {
-                core.edit_card(id_of(a)?, Some(&a["workers"]).filter(|w| w.is_array()), a["review"].as_bool()).map_err(err)?;
+                core.edit_card(id_of(a)?, &a["workers"]).map_err(err)?;
                 done
             }
             "card_cancel" => {
                 core.cancel_card(id_of(a)?).map_err(err)?;
                 done
             }
+            // Evaluations (`evals.rs`): the batches that wait, and what is done with them.
+            "eval_add" => {
+                let t = core.get(id_of(a)?).ok_or("no such thread")?;
+                core.await_evaluation(t.project.as_deref().unwrap_or(&t.cwd), &[t.id], &[]);
+                done
+            }
+            "eval_split" => {
+                core.split_eval(id_of(a)?, a["thread"].as_u64().unwrap_or(0) as u32).map_err(err)?;
+                done
+            }
+            "eval_append" => {
+                core.append_eval(id_of(a)?, a["to"].as_u64().unwrap_or(0) as u32).map_err(err)?;
+                done
+            }
+            "eval_drop" => {
+                core.drop_eval(id_of(a)?, a["thread"].as_u64().map(|t| t as u32)).map_err(err)?;
+                done
+            }
+            "eval_text" => Ok(crate::evals::preview(core, a)),
+            "evaluate" => Ok(json!(core.evaluate(id_of(a)?).map_err(err)?)),
+            "evaluate_all" => Ok(json!(core.evaluate_all(a["dir"].as_str().unwrap_or_default()).map_err(err)?)),
             "wake_set" => {
                 let at = a["at"].as_u64().ok_or("a time is needed")?;
                 let prompt = str_of(a, "prompt").filter(|p| !p.trim().is_empty()).unwrap_or_else(|| crate::flow::GO_ON.into());
@@ -277,7 +307,12 @@ impl Module for Ember {
                 if let Some(id) = a["id"].as_u64() {
                     core.set_config(id as u32, &c).map_err(err)?;
                     let t = core.get(id as u32).ok_or("no such thread")?;
-                    core.remember(t.provider, &Config { model: c.model, effort: t.effort, access: c.access }, None).map_err(err)?;
+                    if t.role.seat() {
+                        let account = Some(t.account.clone()).filter(|a| !a.is_empty());
+                        core.remember_seat(t.role, t.provider, &Config { model: t.model, effort: t.effort, access: Some(t.access) }, account).map_err(err)?;
+                    } else {
+                        core.remember(t.provider, &Config { model: c.model, effort: t.effort, access: c.access }, None).map_err(err)?;
+                    }
                 } else {
                     core.set_defaults(&c).map_err(err)?;
                 }
@@ -687,7 +722,7 @@ mod tests {
         // The two seats: one of each per project, opened by the first message.
         let o = open(json!({ "role": "orchestrator", "cwd": dir, "text": "Hi" }));
         assert_eq!(open(json!({ "role": "orchestrator", "cwd": dir, "text": "Again" })), o);
-        assert_eq!((core.get(o).unwrap().title.as_str(), core.get(o).unwrap().provider), ("Orchestrator", Provider::Codex), "on the last choice");
+        assert_eq!((core.get(o).unwrap().title.as_str(), core.get(o).unwrap().provider), ("Orchestrator", Provider::Codex), "with nothing chosen for it, on the last choice");
         core.set_archived(o, true);
         assert_ne!(open(json!({ "role": "orchestrator", "cwd": dir, "text": "Fresh" })), o, "a new one after the old is put away");
     }

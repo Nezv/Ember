@@ -5,45 +5,34 @@
 </script>
 
 <script lang="ts">
-  // The message box, the same for every chat: words, pictures (pasted, dropped, picked), the
-  // session's own commands after "/", what it runs on, send and stop. While the chat works a
-  // message is taken in after the step it is on.
-  import { tick, type Snippet } from "svelte";
+  // Android's message box, the same for every chat: the words and the arrow, nothing else in it. Pictures
+  // are pasted, dropped or shared into it; "/" offers the session's own commands. While the chat
+  // works a message is taken in after the step it is on.
+  import { tick } from "svelte";
   import Icon from "@shell/Icon.svelte";
-  import type { Setup } from "./catalog";
   import type { Command } from "./chat.svelte";
-  import Controls from "./Controls.svelte";
   import type { Picture } from "./ipc";
   import { prepare } from "./pictures";
-  import { showError } from "./store.svelte";
+  import { app, shell, showError } from "./store.svelte";
   import { nextItem } from "./words";
 
   let {
     id,
     placeholder,
-    setup,
-    change,
     send,
     stop,
     working = false,
-    open = false,
     commands = [],
     focus = false,
-    extra,
   }: {
     /** Whose draft it is. */
     id: string;
     placeholder: string;
-    setup: Setup;
-    change: (s: Setup) => void;
     send: (text: string, images: Picture[]) => Promise<unknown>;
     stop?: () => void;
     working?: boolean;
-    open?: boolean;
     commands?: Command[];
     focus?: boolean;
-    /** Beside the controls (the context's meter). */
-    extra?: Snippet;
   } = $props();
 
   const touch = window.matchMedia("(pointer: coarse)").matches;
@@ -53,8 +42,23 @@
   let preparing = $state(0);
   let sending = $state(false);
   let box: HTMLTextAreaElement | undefined = $state();
-  let files: HTMLInputElement | undefined = $state();
+  let tall = $state(false);
   let at = $state(0);
+
+  /** Begins a message with these words. */
+  export function begin(words: string) {
+    text = words;
+    typed();
+    box?.focus();
+  }
+
+  // On a phone the keyboard takes half the screen: the header and the bars make room while it is up.
+  let whole = innerHeight;
+  function room() {
+    whole = Math.max(whole, innerHeight);
+    app.writing = shell.narrow && document.activeElement === box && innerHeight < whole - 120;
+  }
+  $effect(() => () => (app.writing = false));
 
   // Another chat: its own draft.
   $effect(() => {
@@ -103,7 +107,7 @@
   function grow() {
     if (!box) return;
     box.style.height = "auto";
-    box.style.height = Math.min(box.scrollHeight, 260) + "px";
+    box.style.height = Math.min(box.scrollHeight, tall ? innerHeight * 0.5 : 136) + "px";
   }
 
   async function go() {
@@ -182,124 +186,101 @@
   });
 </script>
 
-<div
-  class="box"
-  role="group"
-  aria-label="Message"
-  ondragover={(e) => e.preventDefault()}
-  ondrop={(e) => {
-    e.preventDefault();
-    void take(e.dataTransfer?.files ?? []);
-  }}
->
-  {#if offered.length}
-    <div class="commands" role="listbox">
-      {#each offered as c, i (c.name)}
-        <button role="option" aria-selected={i === at} class:on={i === at} onclick={() => put(c)}><b>/{c.name}</b> <span>{c.about}</span></button>
-      {/each}
-    </div>
+<svelte:window onresize={room} />
+
+<div class="composer">
+  {#if text.length >= 120 || text.split("\n").length > 2 || tall}
+    <div class="above"><button class="pill" onclick={() => ((tall = !tall), void tick().then(grow))}>{tall ? "⤡ Compact" : "⤢ Expand"}</button></div>
   {/if}
   {#if attached.length || preparing}
     <div class="attached">
       {#each attached as a, i (a)}
-        <span>
-          <img src={a.url} alt="To send" />
-          <button class="remove" title="Take this picture out" onclick={() => (attached = attached.filter((_, k) => k !== i))}>✕</button>
-        </span>
+        <button class="remove" title="Take this picture out" onclick={() => (attached = attached.filter((_, k) => k !== i))}><img src={a.url} alt="To send" /></button>
       {/each}
-      {#if preparing}<span class="wait">…</span>{/if}
+      {#if preparing}<span>…</span>{/if}
     </div>
   {/if}
-  <textarea bind:this={box} bind:value={text} rows="1" {placeholder} onkeydown={onKey} onpaste={onPaste} oninput={(e) => (listed(e), typed())} enterkeyhint={touch ? "enter" : "send"}></textarea>
-  <div class="row">
-    <button class="tool add" title="Add pictures" onclick={() => files?.click()}><Icon name="plus" size={17} /></button>
-    <input bind:this={files} type="file" accept="image/*" multiple hidden onchange={(e) => (void take([...(e.currentTarget.files ?? [])]), (e.currentTarget.value = ""))} />
-    <Controls {setup} {change} locked={working} {open} />
-    <span class="grow"></span>
-    {@render extra?.()}
-    {#if working && stop}
-      <button class="round stop" title="Stop this turn (Esc)" onclick={stop}><Icon name="stop" size={14} /></button>
+  <div class="box" role="group" aria-label="Message" ondragover={(e) => e.preventDefault()} ondrop={(e) => (e.preventDefault(), void take(e.dataTransfer?.files ?? []))}>
+    {#if offered.length}
+      <div class="commands" role="listbox">
+        {#each offered as c, i (c.name)}
+          <button role="option" aria-selected={i === at} class:on={i === at} onclick={() => put(c)}><b>/{c.name}</b> <span>{c.about}</span></button>
+        {/each}
+      </div>
     {/if}
-    <button class="round send" title={working ? "Send: it takes it in after this step" : "Send"} disabled={!ready} onclick={go}><Icon name="send" size={16} /></button>
+    <textarea bind:this={box} bind:value={text} rows="1" {placeholder} onkeydown={onKey} onpaste={onPaste} oninput={(e) => (listed(e), typed())} onfocus={() => setTimeout(room, 350)} onblur={() => (app.writing = false)} enterkeyhint={touch ? "enter" : "send"}></textarea>
+    <!-- Pressed without taking the focus: the keyboard stays, and nothing moves under the finger. -->
+    <button class="send" title={working ? "Send: it takes it in after this step" : "Send"} disabled={!ready} onpointerdown={(e) => e.preventDefault()} onclick={go}><Icon name="send" size={19} stroke={2.2} /></button>
   </div>
 </div>
 
 <style>
+  .composer {
+    width: 100%;
+    max-width: 784px;
+    margin: 0 auto;
+    padding: 3px 12px 5px;
+    flex: none;
+  }
   .box {
     position: relative;
-    max-width: 760px;
-    margin: 0 auto;
-    background: var(--paper);
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 16px;
-    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.05);
+    border-radius: 24px;
+    padding: 6px 7px 6px 12px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
   }
   .box:focus-within {
     border-color: var(--rule);
   }
   textarea {
-    display: block;
-    width: 100%;
+    flex: 1;
+    min-width: 0;
     resize: none;
     border: none;
     outline: none;
     background: transparent;
     color: var(--ink);
-    font: inherit;
-    font-size: 14px;
-    line-height: 1.5;
-    padding: 12px 14px 4px;
-    max-height: 260px;
+    font: 15.5px/1.4 var(--sans);
+    padding: 8px 4px;
   }
   textarea::placeholder {
     color: var(--muted);
   }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 8px 8px 8px;
-  }
-  .grow {
-    flex: 1;
-  }
-  .add {
-    color: var(--muted);
-  }
-  .round {
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
+  .send {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
     border: none;
     display: grid;
     place-items: center;
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--ink);
+    color: var(--paper);
     cursor: pointer;
     flex: none;
   }
-  .round:disabled {
-    background: var(--sunken);
-    color: var(--muted);
+  .send:disabled {
+    opacity: 0.35;
     cursor: default;
   }
-  .round.stop {
-    background: var(--sunken);
-    color: var(--ink);
-  }
-  .round.stop:hover {
-    background: var(--line);
+  .above {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 2px 5px;
   }
   .commands {
     position: absolute;
     left: 0;
     right: 0;
     bottom: calc(100% + 6px);
-    background: var(--paper);
+    background: var(--surface);
     border: 1px solid var(--line);
-    border-radius: 12px;
+    border-radius: 16px;
     box-shadow: var(--shadow);
-    padding: 4px;
+    padding: 5px;
     z-index: 5;
   }
   .commands button {
@@ -308,17 +289,17 @@
     text-align: left;
     border: none;
     background: none;
-    border-radius: 8px;
-    padding: 6px 10px;
+    border-radius: 11px;
+    padding: 8px 10px;
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-size: 12.5px;
+    font: 12.5px var(--sans);
   }
   .commands .on,
   .commands button:hover {
-    background: var(--sunken);
+    background: var(--panel);
   }
   .commands span {
     color: var(--muted);
@@ -327,47 +308,25 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 10px 12px 0;
+    padding: 0 4px 6px;
   }
-  .attached span {
-    position: relative;
+  .remove {
+    border: none;
+    background: none;
+    padding: 0;
+    cursor: pointer;
   }
   .attached img {
     display: block;
-    height: 64px;
-    max-width: 140px;
-    object-fit: contain;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--panel);
-  }
-  .remove {
-    position: absolute;
-    top: -6px;
-    right: -6px;
-    width: 20px;
-    height: 20px;
-    padding: 0;
-    border: 1px solid var(--line);
-    border-radius: 50%;
-    background: var(--paper);
-    color: var(--ink-2);
-    font-size: 10px;
-    cursor: pointer;
-  }
-  .wait {
-    align-self: center;
-    color: var(--muted);
+    width: 76px;
+    height: 68px;
+    object-fit: cover;
+    border-radius: 12px;
   }
   @media (max-width: 760px) {
+    /* Smaller, and the page zooms in on the box. */
     textarea {
       font-size: 16px;
-      max-height: 38vh;
-    }
-    .round {
-      width: 38px;
-      height: 38px;
-      border-radius: 12px;
     }
   }
 </style>

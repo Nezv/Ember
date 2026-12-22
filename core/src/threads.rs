@@ -64,7 +64,16 @@ pub enum Role {
 impl Role {
     /// One of the two chats every project has at the top of its list.
     pub fn seat(self) -> bool {
-        matches!(self, Role::Orchestrator | Role::Evaluator)
+        self.id().is_some()
+    }
+
+    /// A seat's name in the settings.
+    pub fn id(self) -> Option<&'static str> {
+        match self {
+            Role::Orchestrator => Some("orchestrator"),
+            Role::Evaluator => Some("evaluator"),
+            _ => None,
+        }
     }
 }
 
@@ -460,6 +469,7 @@ pub struct Core {
     pub quotas: crate::quotas::Quotas,
     pub cards: Kept<Card>,
     pub wakes: Kept<Wake>,
+    pub evals: Kept<crate::evals::Batch>,
     /// Tells the windows something by name (`cards`, `wakes`, `catalog`, `quotas`).
     teller: Mutex<Option<Teller>>,
     /// With a saver running, a change only marks the list; it is written once a second.
@@ -475,7 +485,6 @@ pub fn now_ms() -> u64 {
 
 const WORKER_PROMPT: &str = include_str!("../prompts/worker.md");
 const ORCHESTRATOR_PROMPT: &str = include_str!("../prompts/orchestrator.md");
-const EVALUATOR_PROMPT: &str = include_str!("../prompts/evaluator.md");
 /// How much of a conversation goes along when it is switched to another provider.
 const HANDOVER_CHARS: usize = 60_000;
 
@@ -512,6 +521,7 @@ impl Core {
             quotas: Default::default(),
             cards,
             wakes,
+            evals: Kept::open(data_dir.join("evals.json")),
             teller: Mutex::new(None),
             lazy: Default::default(),
             unsaved: Default::default(),
@@ -923,21 +933,37 @@ impl Core {
                 return Ok(id);
             }
         }
+        self.open_fresh(new, None)
+    }
+
+    /// A chat of its own, even when the project has one in that role; `title` when it has a name.
+    pub(crate) fn open_fresh(&self, new: &NewChat, title: Option<String>) -> anyhow::Result<u32> {
+        let role = new.role.unwrap_or(Role::Manual);
+        let cwd = if new.cwd.trim().is_empty() { self.default_cwd() } else { new.cwd.clone() };
+        let wants = !new.text.trim().is_empty() || !new.pictures.is_empty();
         let settings = self.settings();
-        let provider = new.provider.or_else(|| new.config.model.as_deref().and_then(Provider::of_model)).unwrap_or(settings.default_provider);
-        let named = new.account.clone().or(settings.choice(provider).account).filter(|a| !a.is_empty() && a != "auto");
+        // A seat opened by itself (a review) runs on what the person chose for it.
+        let seat = role.id().filter(|_| new.provider.is_none() && new.config.model.is_none()).and_then(|r| settings.seats.get(r)).cloned();
+        let config = match &seat {
+            Some(s) => Config { model: s.choice.model.clone(), effort: s.choice.effort.clone(), access: s.choice.access },
+            None => new.config.clone(),
+        };
+        let provider = seat.as_ref().map(|s| s.provider).or(new.provider).or_else(|| config.model.as_deref().and_then(Provider::of_model)).unwrap_or(settings.default_provider);
+        let usual = seat.map_or_else(|| settings.choice(provider).account, |s| s.choice.account);
+        let named = new.account.clone().or(usual).filter(|a| !a.is_empty() && a != "auto");
         let account = match named {
             _ if !provider.is_claude() => String::new(),
             Some(a) => a,
             None => self.pick_account()?,
         };
         let title = match role {
+            _ if title.is_some() => title.unwrap_or_default(),
             Role::Orchestrator => "Orchestrator".to_string(),
             Role::Evaluator => "Evaluator".to_string(),
             _ if new.text.trim().is_empty() => "New chat".to_string(),
             _ => short_title(&new.text),
         };
-        let id = self.spawn(SpawnReq { role: Some(role), provider: Some(provider), account, title: Some(title), cwd: Some(cwd), config: new.config.clone(), ..Default::default() })?;
+        let id = self.spawn(SpawnReq { role: Some(role), provider: Some(provider), account, title: Some(title), cwd: Some(cwd), config, ..Default::default() })?;
         if wants {
             self.send_with(id, &new.text, &new.pictures)?;
         }
@@ -965,11 +991,31 @@ impl Core {
         Ok(())
     }
 
-    /// What new chats start with, per provider.
+    /// Keeps what a seat runs on, apart from what new chats start with.
+    pub fn remember_seat(&self, role: Role, provider: Provider, c: &Config, account: Option<String>) -> anyhow::Result<()> {
+        c.check()?;
+        let Some(id) = role.id() else { return Ok(()) };
+        let mut s = self.settings();
+        let choice = accounts::Choice { model: c.model.clone(), effort: c.effort.clone(), account: account.filter(|a| a != "auto"), access: c.access };
+        s.seats.insert(id.into(), accounts::SeatChoice { provider, choice });
+        self.save_settings(s)?;
+        self.emit("choices", self.choices());
+        Ok(())
+    }
+
+    pub fn set_concise(&self, on: bool) -> anyhow::Result<()> {
+        let mut s = self.settings();
+        s.concise = on;
+        self.save_settings(s)?;
+        self.emit("choices", self.choices());
+        Ok(())
+    }
+
+    /// What new chats start with, per provider; what each seat runs on; the reply style.
     pub fn choices(&self) -> serde_json::Value {
         let s = self.settings();
         let per: serde_json::Map<String, serde_json::Value> = Provider::ALL.iter().map(|p| (p.id().to_string(), serde_json::to_value(s.choice(*p)).unwrap_or_default())).collect();
-        serde_json::json!({ "provider": s.default_provider, "choices": per })
+        serde_json::json!({ "provider": s.default_provider, "choices": per, "seats": s.seats, "concise": s.concise })
     }
 
     pub fn default_cwd(&self) -> String {
@@ -1177,25 +1223,27 @@ impl Core {
     pub fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
         let project = info.project.clone().unwrap_or_else(|| self.get(info.id).and_then(|t| t.project).unwrap_or(info.cwd.clone()));
         let project = project.split(['/', '\\']).filter(|p| !p.is_empty()).next_back().unwrap_or("this project").to_string();
-        // Gemini's CLI takes no tools of ours: it proposes and judges in words.
+        // Gemini's CLI takes no tools of ours: it proposes in words.
         let tools = info.provider != Provider::Gemini;
         let show = if tools { "- Pictures you make for the person (a render, a screenshot, a chart): show them with `show_images` (MCP server `tandem`)." } else { "" };
         let text = match info.role {
-            Role::Manual => String::new(),
+            // The Evaluator too: it sees what it is given to evaluate, and nothing said about it.
+            Role::Manual | Role::Evaluator => String::new(),
             Role::Worker => WORKER_PROMPT.replace("{{REPORT}}", if tools {
                 "- When you are finished, call `report_result` (MCP server `tandem`) once, then stop: `done` (complete and checked: what you changed and how you checked it), `blocked` (you need a decision or something you can't get: say exactly what) or `failed` (why, and what you tried). After a follow-up, report again."
             } else {
                 "- When you are finished, end with your report: what you changed and how you checked it, or what stopped you."
             }),
             Role::Orchestrator => ORCHESTRATOR_PROMPT.replace("{{PROPOSE}}", if tools { " with `propose_workers` (MCP server `tandem`)" } else {
-                " by writing a block that starts with ```dispatch and holds one JSON object: {\"summary\": \"…\", \"review\": true, \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"wave\": 1}]}"
+                " by writing a block that starts with ```dispatch and holds one JSON object: {\"summary\": \"…\", \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"wave\": 1}]}"
             }),
-            Role::Evaluator => EVALUATOR_PROMPT.replace("{{VERDICT}}", if tools { "the `verdict` tool (MCP server `tandem`)" } else { "the word itself on its own last line" }),
         };
         let more = match (info.role, tools) {
             (Role::Orchestrator, true) => format!("- The `tandem` tools also show what the project's other chats are doing, talk to them, set a time for one to go on, and say how much of each account's limits is left: look at that before you plan big work.\n{show}"),
             _ => show.to_string(),
         };
+        // The person's own choice of style, not a limit: long answers stay possible when they ask.
+        let more = if settings.concise && info.role == Role::Orchestrator { format!("{more}\n- Keep replies short and easy to scan on a phone, unless the person asks for more.") } else { more };
         let mut text = text
             .replace("{{TOOLS}}", &more)
             .replace("{{APP}}", &self.settings_file.app_name())
@@ -1666,6 +1714,14 @@ impl Core {
         }))
     }
 
+    /// The first thing the person wrote in a thread.
+    pub(crate) fn first_words(&self, id: u32) -> Option<String> {
+        self.history(id).ok()?.iter().filter(|v| v["type"] == "user").find_map(|v| {
+            let c = &v["message"]["content"];
+            c.as_str().map(String::from).or_else(|| c.as_array()?.iter().find_map(|b| b["text"].as_str().map(String::from)))
+        })
+    }
+
     /// The last thing a thread wrote.
     pub fn last_words(&self, id: u32) -> Option<String> {
         self.view_of(id).and_then(|p| p.last_text()).or_else(|| chat::ChatLog::new(self.history(id).ok()?).last_text())
@@ -2126,6 +2182,8 @@ pub mod testing {
         /// Messages of several blocks (with pictures).
         pub blocks: Mutex<Vec<Vec<serde_json::Value>>>,
         pub answers: Mutex<Vec<(String, serde_json::Value)>>,
+        /// The last thing it wrote.
+        pub said: Mutex<Option<String>>,
         pub killed: Mutex<bool>,
         pub screen: Mutex<String>,
         /// Shared, so an event is delivered without holding the lock: the core may answer an
@@ -2156,6 +2214,9 @@ pub mod testing {
             }
             self.controls.lock().unwrap().push(request);
             Ok(())
+        }
+        fn last_text(&self) -> Option<String> {
+            self.said.lock().unwrap().clone()
         }
         fn detach(&self, _: &str) {}
         fn earlier(&self, _: usize, _: usize) -> (usize, Vec<serde_json::Value>) {
@@ -2795,6 +2856,21 @@ mod tests {
         let said = core.what_is_sent(o).unwrap()["added"].as_str().unwrap().to_string();
         assert!(said.contains("propose_workers") && !said.contains("{{"), "{said}");
         assert_eq!(spawner.of(o).sent.lock().unwrap().as_slice(), ["Hi"], "the message goes as it was written");
+    }
+
+    #[test]
+    fn each_seat_runs_on_its_own_choice_and_style_is_a_choice_too() {
+        let (core, _s, d) = core();
+        let dir = d.path().to_string_lossy().into_owned();
+        core.remember_seat(Role::Evaluator, Provider::Codex, &Config { model: Some("gpt-6.3-astra".into()), effort: Some("max".into()), access: Some(Access::Read) }, None).unwrap();
+        let e = core.get(core.open_seat(Role::Evaluator, &dir).unwrap()).unwrap();
+        assert_eq!((e.provider, e.model.as_deref(), e.effort.as_deref(), e.access), (Provider::Codex, Some("gpt-6.3-astra"), Some("max"), Access::Read));
+        let o = core.get(core.open_seat(Role::Orchestrator, &dir).unwrap()).unwrap();
+        assert_eq!(o.provider, Provider::Claude, "the Evaluator's choice is its own");
+        assert!(!core.system_prompt(&o, &core.settings()).contains("Keep replies short"));
+        core.set_concise(true).unwrap();
+        assert!(core.system_prompt(&o, &core.settings()).contains("Keep replies short"));
+        assert_eq!((core.choices()["seats"]["evaluator"]["provider"].as_str(), core.choices()["concise"].as_bool()), (Some("codex"), Some(true)));
     }
 
     #[test]

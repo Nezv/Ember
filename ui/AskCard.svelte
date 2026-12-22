@@ -103,7 +103,7 @@
     border: 1px solid var(--line);
     border-radius: 16px;
     padding: 12px 14px;
-    background: var(--panel);
+    background: var(--surface);
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -135,8 +135,8 @@
     gap: 10px;
     text-align: left;
     border: 1px solid var(--line);
-    background: var(--paper);
-    border-radius: 12px;
+    background: var(--panel);
+    border-radius: 13px;
     padding: 9px 12px;
     cursor: pointer;
   }

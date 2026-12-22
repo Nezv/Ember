@@ -85,6 +85,9 @@
   .steps {
     font-size: 12.5px;
     color: var(--ink-2);
+    background: var(--panel);
+    border-radius: 12px;
+    padding: 4px 11px;
   }
   .fold {
     display: flex;
@@ -104,6 +107,8 @@
   }
   .sum {
     color: var(--muted);
+    font-weight: 700;
+    font-size: 11.5px;
   }
   .bad {
     color: var(--ink);

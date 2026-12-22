@@ -1,6 +1,6 @@
 //! How work moves between chats. The Orchestrator proposes workers on a **card**; the person presses
-//! Run; the workers start, wave by wave; each one's end goes to the Evaluator when the card asks
-//! for a review, then to the chat that proposed it, as a notice. A **wake** continues a chat at a
+//! Run; the workers start, wave by wave, and are put up for evaluation (`evals.rs`); each one's
+//! end is told to the chat that proposed it, as a notice. A **wake** continues a chat at a
 //! time: by itself when a usage limit it hit has reset, or when someone asked for it.
 //!
 //! Everything is looked at again every few seconds (`Core::tick`) from the threads' own state and
@@ -23,15 +23,6 @@ const QUIET_MS: u64 = 15_000;
 const AFTER_RESET_MS: u64 = 65_000;
 pub const GO_ON: &str = "The usage limit has reset. Continue from where you left off, and finish as you were asked to.";
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
-pub struct Review {
-    /// asked, pass, changes or unverified.
-    pub verdict: String,
-    pub findings: String,
-    pub at: u64,
-}
-
 /// One worker of a card.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -50,7 +41,6 @@ pub struct Plan {
     pub wave: u32,
     /// The thread it became.
     pub thread: Option<u32>,
-    pub review: Option<Review>,
     /// How it ended: done, blocked, failed or stopped.
     pub ended: Option<String>,
     pub error: Option<String>,
@@ -66,8 +56,6 @@ pub struct Card {
     pub summary: String,
     /// pending, running, done or cancelled.
     pub status: String,
-    /// The Evaluator checks each worker's result.
-    pub review: bool,
     pub workers: Vec<Plan>,
     pub at: u64,
     /// Proposed in words (a `dispatch` block) rather than with the tool: what it was made from.
@@ -185,7 +173,6 @@ impl Core {
                 project: t.project.clone().unwrap_or(t.cwd.clone()),
                 summary: text(args, "summary").unwrap_or_default(),
                 status: "pending".into(),
-                review: args["review"].as_bool().unwrap_or(true),
                 workers,
                 at: now_ms(),
                 key,
@@ -219,17 +206,14 @@ impl Core {
         Some(card)
     }
 
-    /// The person's changes to a card that waits: its workers, the review.
-    pub fn edit_card(&self, id: u32, workers: Option<&Value>, review: Option<bool>) -> anyhow::Result<()> {
-        let workers = workers.and_then(Value::as_array).map(|w| w.iter().map(plan).collect::<anyhow::Result<Vec<_>>>()).transpose()?;
+    /// The person's changes to the workers of a card that waits.
+    pub fn edit_card(&self, id: u32, workers: &Value) -> anyhow::Result<()> {
+        let workers = workers.as_array().into_iter().flatten().map(plan).collect::<anyhow::Result<Vec<_>>>()?;
         if self.card(id).is_none_or(|c| c.status != "pending") {
             anyhow::bail!("this card is no longer waiting");
         }
         self.change_card(id, |c| {
-            if let Some(w) = workers {
-                c.workers = w;
-            }
-            c.review = review.unwrap_or(c.review);
+            c.workers = workers;
             if c.workers.is_empty() {
                 c.status = "cancelled".into();
             }
@@ -280,6 +264,10 @@ impl Core {
                 }
             });
         }
+        // Up for evaluation, with the ones of the earlier waves while those still wait.
+        let Some(card) = self.card(id) else { return };
+        let of = |now: bool| card.workers.iter().filter(|w| (w.wave == wave) == now).filter_map(|w| w.thread).collect::<Vec<_>>();
+        self.await_evaluation(&card.project, &of(true), &of(false));
     }
 
     fn start_worker(&self, card: &Card, w: &Plan) -> anyhow::Result<u32> {
@@ -335,6 +323,7 @@ impl Core {
         self.expire_limits(now);
         self.limits(now);
         self.endings(now);
+        self.evals_over(now);
         self.wakes_due(now);
     }
 
@@ -348,20 +337,15 @@ impl Core {
             let how = if how == "stopped" && t.provider == Provider::Gemini && t.status == Status::Idle { "done" } else { how };
             if let Some((card, n)) = &at {
                 self.change_card(card.id, |c| c.workers[*n].ended = Some(how.into()));
-                if card.review && how == "done" && self.ask_review(card, *n, &t).is_ok() {
-                    self.change_card(card.id, |c| c.workers[*n].review = Some(Review { verdict: "asked".into(), at: now, ..Default::default() }));
-                    continue;
-                }
             }
-            self.notify(parent, &self.ending_text(&t, how, None));
+            self.notify(parent, &self.ending_text(&t, how));
             if let Some((card, _)) = at {
                 self.advance(card.id);
             }
         }
-        self.reviews_left(now);
     }
 
-    fn ending_text(&self, t: &ThreadInfo, how: &str, review: Option<&Review>) -> String {
+    fn ending_text(&self, t: &ThreadInfo, how: &str) -> String {
         let said = match &t.report {
             Some(r) if r.at >= t.prompt_at => [Some(r.summary.clone()), r.details.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n\n"),
             _ => self.last_words(t.id).unwrap_or_else(|| "(it said nothing)".into()),
@@ -372,13 +356,7 @@ impl Core {
             "failed" => "failed",
             _ => "stopped without a report",
         };
-        let review = match review {
-            Some(r) if r.verdict == "pass" => format!("\n\nThe Evaluator passed it:\n{}", r.findings),
-            Some(r) if r.verdict == "changes" => format!("\n\nThe Evaluator asks for changes:\n{}", r.findings),
-            Some(r) => format!("\n\nThe Evaluator could not confirm it:\n{}", r.findings),
-            None => String::new(),
-        };
-        format!("Thread #{} \"{}\" {what}.\n\n{}{}", t.number, t.title, truncate(&said, 8000), truncate(&review, 6000))
+        format!("Thread #{} \"{}\" {what}.\n\n{}", t.number, t.title, truncate(&said, 8000))
     }
 
     /// Tells a chat something that happened; it goes on with it at once, or after its turn.
@@ -392,66 +370,11 @@ impl Core {
         }
     }
 
-    fn ask_review(&self, card: &Card, n: usize, t: &ThreadInfo) -> anyhow::Result<()> {
-        let w = &card.workers[n];
-        let message = format!(
-            "{NOTICE}Review Thread #{} \"{}\" (thread_id {}).\n\nWhat it was asked:\n{}\n\nWhat it says it did:\n{}\n\nCheck the work itself, then call `verdict` for thread_id {}.",
-            t.number,
-            t.title,
-            t.id,
-            truncate(&w.brief, 8000),
-            truncate(&self.ending_text(t, "done", None), 8000),
-            t.id
-        );
-        let id = match self.seat(Role::Evaluator, &card.project) {
-            Some(id) => id,
-            None => self.open_seat(Role::Evaluator, &card.project)?,
-        };
-        self.send(id, &message)
-    }
-
-    /// The Evaluator's word on a worker (its `verdict` tool).
-    pub fn verdict(&self, thread: u32, verdict: &str, findings: &str) -> anyhow::Result<()> {
-        if !["pass", "changes", "unverified"].contains(&verdict) {
-            anyhow::bail!("verdict must be pass, changes or unverified, not '{verdict}'");
-        }
-        let t = self.get(thread).ok_or_else(|| anyhow::anyhow!("no thread {thread}"))?;
-        let review = Review { verdict: verdict.into(), findings: findings.into(), at: now_ms() };
-        let card = t.card.and_then(|c| self.change_card(c, |c| {
-            if let Some(w) = c.workers.iter_mut().find(|w| w.thread == Some(thread)) {
-                w.review = Some(review.clone());
-            }
-        }));
-        if let Some(parent) = t.parent {
-            self.notify(parent, &self.ending_text(&t, "done", Some(&review)));
-        }
-        if let Some(c) = card {
-            self.advance(c.id);
-        }
-        Ok(())
-    }
-
-    /// Reviews the Evaluator ended its turn on without a verdict: its last words stand for one.
-    fn reviews_left(&self, now: u64) {
-        for card in self.cards.all().into_iter().filter(|c| c.status == "running") {
-            for w in card.workers.iter().filter(|w| w.review.as_ref().is_some_and(|r| r.verdict == "asked")) {
-                let (Some(thread), Some(asked)) = (w.thread, w.review.as_ref().map(|r| r.at)) else { continue };
-                let seat = self.seat(Role::Evaluator, &card.project).and_then(|id| self.get(id));
-                let over = seat.as_ref().is_none_or(|s| !s.busy && s.status != Status::Limited && s.status_at > asked && now.saturating_sub(s.status_at) > QUIET_MS);
-                if over && now.saturating_sub(asked) > QUIET_MS {
-                    let said = seat.and_then(|s| self.last_words(s.id)).unwrap_or_else(|| "It gave no verdict.".into());
-                    let _ = self.verdict(thread, "unverified", &said);
-                }
-            }
-        }
-    }
-
     /// The next wave, when everything before it went well; else it waits for the person.
     fn advance(&self, id: u32) {
         let Some(card) = self.card(id).filter(|c| c.status == "running" && c.held.is_none()) else { return };
         let begun: Vec<&Plan> = card.workers.iter().filter(|w| w.thread.is_some() || w.error.is_some()).collect();
-        let open = |w: &&Plan| w.ended.is_none() || w.review.as_ref().is_some_and(|r| r.verdict == "asked");
-        if begun.iter().any(|w| open(&w)) {
+        if begun.iter().any(|w| w.ended.is_none()) {
             return;
         }
         let left = card.workers.len() - begun.len();
@@ -461,7 +384,7 @@ impl Core {
         }
         let bad: Vec<&str> = begun
             .iter()
-            .filter(|w| w.ended.as_deref() != Some("done") || w.review.as_ref().is_some_and(|r| r.verdict == "changes"))
+            .filter(|w| w.ended.as_deref() != Some("done"))
             .map(|w| w.title.as_str())
             .collect();
         if bad.is_empty() {
@@ -595,7 +518,7 @@ mod tests {
     }
 
     fn two_waves() -> Value {
-        json!({ "summary": "Split it", "review": false, "workers": [
+        json!({ "summary": "Split it", "workers": [
             { "title": "Parser", "brief": "Write the parser", "model": "sonnet", "effort": "high", "account": "sub", "files": ["a.rs"] },
             { "title": "Docs", "brief": "Write the docs", "model": "gpt-6.2-sol", "account": "main", "wave": 2 },
         ] })
@@ -657,28 +580,6 @@ mod tests {
         assert!(c.held.as_ref().unwrap().contains("Parser") && c.workers[1].thread.is_none());
         core.run_card(card.id).unwrap();
         assert!(core.card(card.id).unwrap().workers[1].thread.is_some(), "started anyway by the person");
-    }
-
-    #[test]
-    fn a_reviewed_worker_goes_to_the_evaluator_first() {
-        let (core, spawner, d) = testing::core();
-        let o = seat(&core, d.path());
-        let mut args = two_waves();
-        args["review"] = true.into();
-        args["workers"].as_array_mut().unwrap().pop();
-        let card = core.propose(o, &args, None).unwrap();
-        core.run_card(card.id).unwrap();
-        let w = core.card(card.id).unwrap().workers[0].thread.unwrap();
-        core.report(w, "done", "Parsed.", None).unwrap();
-        core.tick();
-        let e = core.seat(Role::Evaluator, &d.path().to_string_lossy()).expect("the Evaluator's chat opened");
-        assert!(spawner.of(e).sent.lock().unwrap()[0].contains("Write the parser"));
-        assert!(spawner.of(o).sent.lock().unwrap().is_empty(), "nothing to the Orchestrator yet");
-        assert!(core.verdict(w, "maybe", "").is_err());
-        core.verdict(w, "changes", "No tests.").unwrap();
-        let told = spawner.of(o).sent.lock().unwrap().clone();
-        assert!(told[0].contains("asks for changes") && told[0].contains("No tests."));
-        assert_eq!(core.card(card.id).unwrap().status, "done");
     }
 
     #[test]

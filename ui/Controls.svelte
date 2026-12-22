@@ -1,5 +1,5 @@
 <script lang="ts">
-  // What a chat runs on, under its message box: the model (of any provider), its effort, Claude's
+  // What a chat runs on, in its status line: the model (of any provider), its effort, Claude's
   // account, how far it may reach. Only what fits the provider is there. In an open chat a change
   // counts from the next step; before one is open it is what the next starts with, on every device.
   import Icon from "@shell/Icon.svelte";
@@ -11,7 +11,7 @@
   let { setup, change, locked = false, open = false }: { setup: Setup; change: (s: Setup) => void; /** Mid-turn: the provider stays. */ locked?: boolean; /** The chat is open already. */ open?: boolean } = $props();
 
   type Kind = "model" | "effort" | "account" | "access";
-  let menu = $state<{ kind: Kind; x: number; y: number } | null>(null);
+  let menu = $state<{ kind: Kind; x: number; at: string } | null>(null);
   let older = $state(false);
   /** Whose models the menu shows. */
   let tab = $state("");
@@ -41,7 +41,7 @@
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     older = false;
     tab = setup.provider;
-    menu = menu?.kind === kind ? null : { kind, x: Math.min(r.left, window.innerWidth - 270), y: window.innerHeight - r.top + 6 };
+    menu = menu?.kind === kind ? null : { kind, x: Math.max(6, Math.min(r.left, innerWidth - 270)), at: r.top > innerHeight / 2 ? `bottom:${innerHeight - r.top + 6}px` : `top:${r.bottom + 4}px` };
   }
   function pick(s: Partial<Setup>) {
     menu = null;
@@ -67,7 +67,7 @@
 </div>
 
 {#if menu}
-  <div class="menu sheet" style="left:{menu.x}px; bottom:{menu.y}px" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+  <div class="menu sheet" style="left:{menu.x}px; {menu.at}" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
     {#if menu.kind === "model"}
       {@const groups = cat.groups(app.catalog)}
       {@const g = groups.find((g) => g.provider.id === tab) ?? groups[0]}
@@ -130,31 +130,28 @@
 <style>
   .controls {
     display: flex;
-    flex-wrap: wrap;
-    gap: 2px;
     min-width: 0;
   }
   .chip {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
     border: none;
     background: none;
-    border-radius: 8px;
-    padding: 4px 4px 4px 8px;
+    border-radius: 10px;
+    padding: 5px 2px 5px 7px;
     cursor: pointer;
-    color: var(--ink-2);
-    font-size: 12.5px;
+    color: inherit;
+    font: inherit;
     white-space: nowrap;
-  }
-  .chip.model {
-    color: var(--ink);
   }
   .chip:hover {
     background: var(--panel);
     color: var(--ink);
   }
   .menu {
+    font: 13px var(--sans);
+    color: var(--ink);
+    white-space: normal;
     width: 262px;
     max-height: min(70vh, 560px);
     overflow-y: auto;
@@ -205,22 +202,5 @@
   }
   form input {
     width: 100%;
-  }
-  @media (max-width: 760px) {
-    .controls {
-      flex-wrap: nowrap;
-      overflow: hidden;
-      gap: 0;
-    }
-    .chip {
-      padding: 7px 3px 7px 7px;
-      font-size: 13px;
-      min-width: 0;
-      flex: 0 1 auto;
-      overflow: hidden;
-    }
-    .chip.model {
-      flex-shrink: 3;
-    }
   }
 </style>

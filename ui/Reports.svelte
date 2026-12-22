@@ -1,125 +1,88 @@
 <script lang="ts">
-  // The project's reports, newest first: what its threads reported and the Markdown reports in its
-  // folders. One opens in place, with its pictures.
-  import Icon from "@shell/Icon.svelte";
+  // Android's Reports page: a card per report, its first words under it, and the Concise switch.
   import { api, type ReportRow } from "./ipc";
-  import Markdown from "./Markdown.svelte";
-  import { app, clock, elapsed, openThread, root, showError } from "./store.svelte";
+  import { app, elapsed, open, projectName, root, setConcise, showError } from "./store.svelte";
 
   let list = $state<ReportRow[] | null>(null);
-  let open = $state<{ row: ReportRow; title: string; text: string; folder: string } | null>(null);
-  let query = $state("");
   const dir = root();
-  let shown = $derived((list ?? []).filter((r) => !query.trim() || `${r.title} ${r.about} ${r.file ?? ""}`.toLowerCase().includes(query.trim().toLowerCase())));
-
+  let concise = $derived(!!app.choices.concise);
   // Again when a thread reports.
   let reports = $derived(app.threads.reduce((n, t) => n + (t.report?.at ?? 0), 0));
   $effect(() => {
     void reports;
     api.reports(dir).then((l) => (list = l)).catch(showError);
   });
-
-  async function show(row: ReportRow) {
-    try {
-      open = { row, ...(await api.report(dir, row.id)) };
-    } catch (e) {
-      showError(e);
-    }
-  }
 </script>
 
-<section class="reports">
+<div class="scroll">
   <div class="column">
-    {#if open}
-      <div class="bar">
-        <button class="btn" onclick={() => (open = null)}><Icon name="back" size={14} /> Reports</button>
-        <span class="grow"></span>
-        {#if open.row.thread}<button class="btn" onclick={() => openThread(open!.row.thread!)}>Open #{open.row.number}</button>{/if}
-      </div>
-      <h1>{open.title}</h1>
-      <div class="meta">{open.row.file ?? open.row.status} · {clock(open.row.at)}</div>
-      <Markdown text={open.text} folder={open.folder} />
+    <div class="bar">
+      <span class="section">{projectName(dir)} · {list?.length ?? "…"} report{list?.length === 1 ? "" : "s"}</span>
+      <button class="pill" class:strong={concise} aria-pressed={concise} title="Short replies from the Orchestrator, and short previews here" onclick={() => setConcise(!concise)}>Concise: {concise ? "ON" : "OFF"}</button>
+    </div>
+    {#each list ?? [] as r (r.id)}
+      <button class="card report" data-report={r.id} onclick={() => open({ kind: "report", id: r.id, title: r.title })}>
+        <span class="top"><b>{r.title}</b><small>{r.number ? `#${r.number} · ${r.status}` : "file"} · {elapsed(r.at)}</small></span>
+        {#if r.about}<span class="about" style:-webkit-line-clamp={concise ? 2 : 4}>{r.about}</span>{/if}
+      </button>
     {:else}
-      <input class="field" placeholder="Find a report…" bind:value={query} />
-      {#each shown as r (r.id)}
-        <button class="row" data-report={r.id} onclick={() => show(r)}>
-          <span class="top"><b>{r.title}</b><small>{elapsed(r.at)}</small></span>
-          <span class="about">{r.about}</span>
-          <small>{r.number ? `#${r.number} · ${r.status}` : r.file}</small>
-        </button>
-      {:else}
-        <p>{list === null ? "…" : query ? "No report like that." : "No reports in this project yet."}</p>
-      {/each}
-    {/if}
+      {#if list}<p>No reports yet.</p>{/if}
+    {/each}
   </div>
-</section>
+</div>
 
 <style>
-  .reports {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    background: var(--paper);
-  }
-  .column {
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 16px 28px calc(28px + env(safe-area-inset-bottom));
+  .bar,
+  .top {
     display: flex;
-    flex-direction: column;
+    align-items: center;
     gap: 8px;
   }
   .bar {
-    display: flex;
+    padding: 4px 2px 10px;
   }
-  .bar .btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .grow {
+  .section {
     flex: 1;
   }
-  h1 {
-    font-family: var(--display);
-    font-size: 24px;
-    margin: 10px 0 0;
-  }
-  .meta,
-  small,
-  p {
-    color: var(--muted);
-    font-size: 12px;
-  }
-  .row {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
+  .report {
+    display: block;
+    width: 100%;
     text-align: left;
-    border: 1px solid var(--line);
-    background: var(--paper);
-    border-radius: 12px;
-    padding: 10px 14px;
+    border-radius: 13px;
+    padding: 10px 12px;
+    margin-bottom: 7px;
+    font: 14px/1.4 var(--sans);
     cursor: pointer;
   }
-  .row:hover {
-    background: var(--panel);
+  .report:hover {
+    border-color: var(--rule);
   }
-  .top {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
+  b {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  small {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    background: var(--panel);
+    border-radius: 8px;
+    padding: 2px 7px;
+    white-space: nowrap;
   }
   .about {
-    color: var(--ink-2);
-    font-size: 13px;
-    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--muted);
   }
-  @media (max-width: 760px) {
-    .column {
-      padding: 12px 14px 24px;
-      font-size: 15px;
-    }
+  p {
+    color: var(--muted);
+    padding: 14px 4px;
   }
 </style>

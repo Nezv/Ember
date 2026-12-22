@@ -5,7 +5,6 @@
   import { tick } from "svelte";
   import Activity from "./Activity.svelte";
   import AskCard from "./AskCard.svelte";
-  import BurstIcon from "./BurstIcon.svelte";
   import { Chat, type Item } from "./chat.svelte";
   import Composer from "./Composer.svelte";
   import { pieces } from "./dispatch";
@@ -15,9 +14,9 @@
   import { api, attach, type ThreadInfo } from "./ipc";
   import Markdown from "./Markdown.svelte";
   import type { Shot } from "./pictures";
-  import { isSeat, isWorking } from "./projects";
+  import StatusLine from "./StatusLine.svelte";
   import Steps from "./Steps.svelte";
-  import { app, change, clock, openThread, setupOf, shell, showError, tokens } from "./store.svelte";
+  import { app, awaitEvaluation, change, chooseSeat, clock, open, openThread, setupOf, showError, STATUS_TEXT } from "./store.svelte";
   import Thumbs from "./Thumbs.svelte";
   import Viewer from "./Viewer.svelte";
 
@@ -31,7 +30,7 @@
   let scroller: HTMLDivElement;
   let stick = $state(true);
   let limit = $state(PAGE);
-  let earlier = $state(false);
+  let loading = $state(false);
   /** The pictures open over the window, and the one shown first. */
   let viewing = $state<{ pictures: Shot[]; at: number } | null>(null);
   const look = (pictures: Shot[], at: number) => (viewing = { pictures, at });
@@ -40,7 +39,7 @@
   let hidden = $derived(Math.max(0, chat.items.length - limit));
   let more = $derived(hidden > 0 || chat.from > chat.first);
   let usage = $derived(thread.usage);
-  let fill = $derived(usage?.window ? Math.min(1, usage.context / usage.window) : null);
+  let stands = $derived(thread.status === "idle" ? "Idle" : STATUS_TEXT[thread.status][0].toUpperCase() + STATUS_TEXT[thread.status].slice(1));
   let wake = $derived(app.wakes.find((w) => w.thread === thread.id));
 
   type Row = { key: string; item: Item } | { key: string; steps: Item[] };
@@ -106,8 +105,8 @@
   }
 
   async function showEarlier() {
-    if (earlier) return;
-    earlier = true;
+    if (loading) return;
+    loading = true;
     const before = scroller.scrollHeight;
     try {
       if (hidden > 0) limit += PAGE;
@@ -121,7 +120,7 @@
     } catch (e) {
       showError(e);
     } finally {
-      earlier = false;
+      loading = false;
     }
   }
 
@@ -148,16 +147,23 @@
   const cardByKey = (key: string) => Object.values(app.cards).find((c) => c.key === key);
 </script>
 
+{#if !app.writing}
+  <StatusLine
+    setup={setupOf(thread)}
+    change={(s) => (thread.role === "orchestrator" || thread.role === "evaluator" ? chooseSeat(thread.role, s) : void change(thread, s))}
+    state={stands}
+    busy={working}
+    locked={working}
+    open
+    context={usage ? { used: usage.context, of: usage.window } : undefined}
+    onContext={() => (app.sent = thread.id)}
+  />
+{/if}
 <section class="chat" data-thread={thread.id} data-loaded={loaded}>
   <div class="scroll" bind:this={scroller} onscroll={onScroll}>
     <div class="column" bind:this={column}>
       {#if more}
-        <button class="earlier" disabled={earlier} onclick={showEarlier}>{earlier ? "…" : "Show earlier"}</button>
-      {:else if !isSeat(thread) && !shell.narrow}
-        <h1 class="title selectable">{thread.title}</h1>
-      {/if}
-      {#if loaded && !chat.items.length}
-        <div class="bare"><BurstIcon size={44} /></div>
+        <button class="earlier" disabled={loading} onclick={showEarlier}>{loading ? "…" : "Show earlier"}</button>
       {/if}
       {#each rows as r, i (r.key)}
         {#if "steps" in r}
@@ -191,8 +197,14 @@
           <details class="notice">
             <summary><span class="dot {t?.status ?? ''}"></span>{n.head}</summary>
             {#if n.body}<div class="told"><Markdown text={n.body} folder={thread.cwd} /></div>{/if}
-            {#if t}<button class="btn" onclick={() => openThread(t.id)}>Open #{t.number}</button>{/if}
           </details>
+          {#if t}
+            <div class="quick">
+              {#if t.report}<button class="pill strong" onclick={() => open({ kind: "report", id: `thread:${t.id}`, title: t.title })}>View Report ↗</button>{/if}
+              <button class="pill" onclick={() => openThread(t.id)}>Open Thread ↗</button>
+              <button class="pill" onclick={() => awaitEvaluation(t.id)}>Evaluate…</button>
+            </div>
+          {/if}
         {:else if r.item.kind === "turn"}
           {#if r.item.error}<div class="note err selectable">{r.item.text}</div>
           {:else if r.item.ms}<div class="turn">{seconds(r.item.ms)}</div>{/if}
@@ -206,45 +218,26 @@
     {/if}
   </div>
 
-  <div class="composer">
-    {#if wake}
-      <div class="wake">
-        <span>Goes on by itself at <b>{clock(wake.at)}</b>: {wake.why}.</span>
-        <button class="btn" onclick={() => api.cancelWake(thread.id).catch(showError)}>Don't</button>
-      </div>
-    {/if}
-    <Activity {chat} {thread} {working} />
-    <Composer
-      id="t{thread.id}"
-      placeholder={working ? "Write while it works" : thread.status === "exited" ? "A message starts it again" : "Message"}
-      setup={setupOf(thread)}
-      change={(s) => void change(thread, s)}
-      send={async (text, images) => {
-        await api.send(thread.id, text, images);
-        stick = true;
-        void follow();
-      }}
-      stop={() => api.interrupt(thread.id).catch(showError)}
-      {working}
-      open
-      commands={chat.commands}
-      focus
-    >
-      {#snippet extra()}
-        {#if usage && usage.context > 0 && (!shell.narrow || (fill ?? 0) > 0.6)}
-          <button
-            class="ctx"
-            class:warn={fill !== null && fill > 0.8}
-            title="Context: {usage.context.toLocaleString()} tokens{usage.window ? ` of ${usage.window.toLocaleString()}` : ''}. It is compacted by itself when nearly full.{usage.cost ? ` So far $${usage.cost.toFixed(2)} at the API's prices.` : ''} Click: what was sent"
-            onclick={() => (app.sent = thread.id)}
-          >
-            {#if fill !== null}<span class="meter"><span style:width="{fill * 100}%"></span></span>{/if}
-            {tokens(usage.context)}
-          </button>
-        {/if}
-      {/snippet}
-    </Composer>
-  </div>
+  {#if wake}
+    <div class="wake">
+      <span>Goes on by itself at <b>{clock(wake.at)}</b>: {wake.why}.</span>
+      <button class="pill" onclick={() => api.cancelWake(thread.id).catch(showError)}>Don't</button>
+    </div>
+  {/if}
+  <Activity {chat} {thread} {working} stop={() => api.interrupt(thread.id).catch(showError)} />
+  <Composer
+    id="t{thread.id}"
+    placeholder={thread.role === "orchestrator" || thread.role === "evaluator" ? `Message ${thread.role}…` : "Reply in thread…"}
+    send={async (text, images) => {
+      await api.send(thread.id, text, images);
+      stick = true;
+      void follow();
+    }}
+    stop={() => api.interrupt(thread.id).catch(showError)}
+    {working}
+    commands={chat.commands}
+    focus
+  />
 </section>
 
 {#if viewing}
@@ -267,13 +260,11 @@
     overscroll-behavior: contain;
     position: relative;
   }
-  .column {
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 12px 28px 16px;
+  .chat .column {
     display: flex;
     flex-direction: column;
     gap: 12px;
+    font-size: 15px;
   }
   .down {
     position: sticky;
@@ -293,15 +284,13 @@
   .user {
     display: flex;
     flex-direction: column;
-    align-items: flex-end;
     gap: 4px;
-    margin: 8px 0 4px;
+    margin-left: 38px;
   }
   .bubble {
-    max-width: 85%;
     background: var(--sunken);
-    border-radius: 16px;
-    padding: 8px 14px;
+    border-radius: 18px;
+    padding: 10px 14px;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     line-height: 1.55;
@@ -383,12 +372,16 @@
     padding-top: 8px;
     border-top: 1px solid var(--line);
   }
-  .composer {
-    padding: 8px 28px 16px;
+  .quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: -4px;
   }
   .wake {
-    max-width: 760px;
-    margin: 0 auto 8px;
+    width: calc(100% - 28px);
+    max-width: 756px;
+    margin: 0 auto 6px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -399,20 +392,6 @@
     border-radius: 14px;
     padding: 6px 8px 6px 14px;
   }
-  .title {
-    font-family: var(--display);
-    font-weight: 700;
-    font-size: 24px;
-    text-align: center;
-    margin: 18px 0 12px;
-    overflow-wrap: anywhere;
-  }
-  .bare {
-    display: flex;
-    justify-content: center;
-    padding: 48px 0 8px;
-    opacity: 0.85;
-  }
   .earlier {
     align-self: center;
     border: 1px solid var(--line);
@@ -422,62 +401,5 @@
     padding: 5px 14px;
     cursor: pointer;
     font-size: 12.5px;
-  }
-  .ctx {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    border: none;
-    background: none;
-    border-radius: 8px;
-    padding: 4px 6px;
-    font-size: 11.5px;
-    color: var(--muted);
-    font-variant-numeric: tabular-nums;
-    cursor: pointer;
-    flex: none;
-  }
-  .ctx:hover {
-    background: var(--panel);
-  }
-  .ctx.warn {
-    color: var(--ink);
-  }
-  .meter {
-    width: 34px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--sunken);
-    overflow: hidden;
-  }
-  .meter span {
-    display: block;
-    height: 100%;
-    background: var(--muted);
-  }
-  .ctx.warn .meter span {
-    background: var(--ink);
-  }
-  @media (max-width: 760px) {
-    .column {
-      padding: 10px 16px 14px;
-    }
-    .composer {
-      padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
-    }
-    .bubble {
-      max-width: 90%;
-      font-size: 15px;
-    }
-    .said {
-      font-size: 15px;
-    }
-    .title {
-      font-size: 20px;
-      margin: 8px 0;
-    }
-    .meter {
-      display: none;
-    }
   }
 </style>

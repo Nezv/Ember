@@ -131,11 +131,11 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
             }, "required": ["images"] }
         });
         // A thread started from the window is nobody's worker: it has nothing to report to.
-        if t.role == Role::Manual {
+        if matches!(t.role, Role::Manual | Role::Evaluator) {
             return json!([show]);
         }
-        if t.role.seat() {
-            let mut list = seat_tools(t.role, core);
+        if t.role == Role::Orchestrator {
+            let mut list = seat_tools(core);
             list.push(show);
             return Value::Array(list);
         }
@@ -233,9 +233,9 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
     ])
 }
 
-/// What the Orchestrator and the Evaluator have besides Claude Code's own tools: a view of the
-/// project's other chats, and their own part in the work (`flow.rs`).
-fn seat_tools(role: Role, core: &Core) -> Vec<Value> {
+/// What the Orchestrator has besides Claude Code's own tools: a view of the project's other chats,
+/// and its own part in the work (`flow.rs`).
+fn seat_tools(core: &Core) -> Vec<Value> {
     const LOOK: [&str; 5] = ["list_threads", "thread_status", "get_thread_result", "read_thread_output", "account_usage"];
     const STEER: [&str; 6] = ["send_to_thread", "interrupt_thread", "stop_thread", "set_thread_config", "rename_thread", "archive_thread"];
     let mut list: Vec<Value> = tools_for(&Caller::External, core)
@@ -244,29 +244,16 @@ fn seat_tools(role: Role, core: &Core) -> Vec<Value> {
         .flatten()
         .filter(|t| {
             let name = t["name"].as_str().unwrap_or_default();
-            LOOK.contains(&name) || (role == Role::Orchestrator && STEER.contains(&name))
+            LOOK.contains(&name) || STEER.contains(&name)
         })
         .cloned()
         .collect();
     let thread = json!({ "type": "integer", "description": "The thread's id (thread_id, not its #number)." });
-    if role == Role::Evaluator {
-        list.push(json!({
-            "name": "verdict",
-            "description": "Your word on a worker you were asked to review. The Orchestrator and the person read it.",
-            "inputSchema": { "type": "object", "properties": {
-                "thread_id": thread,
-                "verdict": { "type": "string", "enum": ["pass", "changes", "unverified"], "description": "pass: it does what was asked and you saw it work. changes: something must be fixed. unverified: you could not check it." },
-                "findings": { "type": "string", "description": "What you checked and how; for changes, what is wrong, where, and how you saw it." }
-            }, "required": ["thread_id", "verdict", "findings"] }
-        }));
-        return list;
-    }
     list.push(json!({
         "name": "propose_workers",
         "description": "Put a card in front of the person with workers to start: each becomes its own chat with its own model, working in the project's folder. They press Run (or edit it first); nothing starts before that, and you are told when each one ends.",
         "inputSchema": { "type": "object", "properties": {
             "summary": { "type": "string", "description": "The split in a line or two, for the top of the card." },
-            "review": { "type": "boolean", "description": "The Evaluator checks each result before you hear of it. Default true." },
             "workers": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
                 "title": { "type": "string", "description": "A short name." },
                 "brief": { "type": "string", "description": "The whole task, to stand alone: goal, files, limits, how to check it. The worker sees nothing else." },
@@ -306,7 +293,7 @@ fn models_line(core: &Core) -> String {
 }
 
 async fn call_seat(core: &Arc<Core>, t: &ThreadInfo, name: &str, args: &Value) -> anyhow::Result<String> {
-    let known = seat_tools(t.role, core).iter().any(|x| x["name"] == name);
+    let known = seat_tools(core).iter().any(|x| x["name"] == name);
     if !known {
         anyhow::bail!("unknown tool '{name}'");
     }
@@ -316,10 +303,6 @@ async fn call_seat(core: &Arc<Core>, t: &ThreadInfo, name: &str, args: &Value) -
             let card = core.propose(t.id, args, None)?;
             // The window finds the card by this line, now and when the conversation is read again.
             Ok(format!("ember-card {}\nThe person has the card with {} worker(s). Nothing has started: they press Run, or change it first. You will be told how each one ends.", card.id, card.workers.len()))
-        }
-        "verdict" => {
-            core.verdict(id()?, args["verdict"].as_str().unwrap_or_default(), args["findings"].as_str().unwrap_or_default())?;
-            Ok("Passed on to the Orchestrator and the person.".into())
         }
         "wake_thread" => {
             let at = args["at"].as_str().unwrap_or_default();
@@ -376,12 +359,12 @@ pub async fn call_tool(core: &Arc<Core>, caller: &Caller, name: &str, args: &Val
     if name == "show_images" {
         return core.show_images(t.id, args);
     }
-    if t.role.seat() {
+    if t.role == Role::Orchestrator {
         let mut t = t.clone();
         t.project = core.get(t.id).and_then(|t| t.project);
         return call_seat(core, &t, name, args).await;
     }
-    if name != "report_result" || t.role == Role::Manual {
+    if name != "report_result" || t.role != Role::Worker {
         anyhow::bail!("unknown tool '{name}'");
     }
     let status = args["status"].as_str().unwrap_or("");

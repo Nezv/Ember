@@ -5,13 +5,13 @@ import type { ShellModule } from "@shell/types";
 import BurstIcon from "./BurstIcon.svelte";
 import type { Catalog, Choices } from "./catalog";
 import type { Card } from "./dispatch";
+import type { Batch } from "./evals";
 import EmberPage from "./EmberPage.svelte";
 import EmberRight from "./EmberRight.svelte";
 import EmberSettings from "./EmberSettings.svelte";
-import EmberStatus from "./EmberStatus.svelte";
 import { api, on, settings, type InitData, type Project, type Quota, type ThreadInfo, type Wake } from "./ipc";
 import Sidebar from "./Sidebar.svelte";
-import { app, ember, fixSelection, showError, takeCards, takeThreads } from "./store.svelte";
+import { app, ember, goBack, showError, takeCards, takeThreads } from "./store.svelte";
 
 export const emberModule: ShellModule = {
   id: "ember",
@@ -20,8 +20,8 @@ export const emberModule: ShellModule = {
   page: EmberPage,
   left: Sidebar,
   right: EmberRight,
-  status: EmberStatus,
   settings: EmberSettings,
+  back: goBack,
   init(d: InitData) {
     ember.port = d.port;
     ember.dataDir = d.dataDir;
@@ -29,14 +29,15 @@ export const emberModule: ShellModule = {
     app.catalog = d.catalog;
     app.choices = d.choices;
     app.wakes = d.wakes;
+    app.evals = d.evals;
     takeCards(d.cards);
     app.ready = true;
     app.threads = d.threads;
-    fixSelection();
     const off = [
       on<{ changed: ThreadInfo[]; gone: number[] }>("threads", takeThreads),
       on<Card[]>("cards", takeCards),
       on<Wake[]>("wakes", (w) => (app.wakes = w)),
+      on<Batch[]>("evals", (b) => (app.evals = b)),
       on<Catalog>("catalog", (c) => (app.catalog = c)),
       on<Choices>("choices", (c) => (app.choices = c)),
       on<{ items: Quota[] }>("quotas", (q) => (app.quotas = q.items)),

@@ -17,7 +17,7 @@
   import { onMount } from "svelte";
   import { api } from "./ipc";
   import { layout, threadLine, type MapBox } from "./map";
-  import { app, newThread, openThread, root, STATUS_TEXT } from "./store.svelte";
+  import { app, open, openThread, root, STATUS_TEXT } from "./store.svelte";
 
   const born = performance.now();
   let dir = $derived(root());
@@ -152,7 +152,7 @@
     <div class="problem plain">
       <h2>{data.name}</h2>
       <p>A plain folder. A thread here needs only a short name.</p>
-      <button class="btn primary" onclick={() => newThread()}>New thread</button>
+      <button class="btn primary" onclick={() => open({ kind: "new" })}>New thread</button>
     </div>
   {:else if data.error && !lay?.areas.length}
     <div class="problem">
@@ -160,7 +160,7 @@
       <p>The plan can't be drawn.</p>
       <pre>{data.error}</pre>
       <p class="file">{data.file}</p>
-      <button class="btn" onclick={() => newThread()}>New thread</button>
+      <button class="btn" onclick={() => open({ kind: "new" })}>New thread</button>
     </div>
   {:else if lay}
     <div class="legend" role="group" aria-label="Map filters">

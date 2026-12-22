@@ -39,6 +39,10 @@ export interface Choice {
 export interface Choices {
   provider: string;
   choices: Record<string, Choice>;
+  /** What the Orchestrator and the Evaluator run on, each its own. */
+  seats?: Record<string, Choice & { provider: string }>;
+  /** They answer briefly. */
+  concise?: boolean;
 }
 
 /** What the controls show and change, for a new chat or an open one. */
@@ -136,6 +140,12 @@ export function setupFor(cat: Catalog, choices: Choices, id: string): Setup {
     account: p?.accounts.some((a) => a.id === c?.account) ? c!.account : null,
     access: c?.access && p?.access.includes(c.access) ? c.access : usual,
   };
+}
+
+/** What a seat runs on: its own choice, else what new chats start with. */
+export function seatSetup(cat: Catalog, choices: Choices, role: string): Setup {
+  const own = choices.seats?.[role];
+  return own ? setupFor(cat, { ...choices, choices: { ...choices.choices, [own.provider]: own } }, own.provider) : setupFor(cat, choices, choices.provider);
 }
 
 /** The setup after picking a model: another provider's brings that provider's own choices. */

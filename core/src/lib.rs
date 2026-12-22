@@ -7,6 +7,7 @@
 pub mod accounts;
 pub mod catalog;
 pub mod chat;
+pub mod evals;
 pub mod flow;
 pub mod folders;
 pub mod hooks;

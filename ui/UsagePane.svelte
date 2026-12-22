@@ -8,6 +8,8 @@
   import { api, onUsage, settings, type AccountUsage, type LimitWindow, type Totals, type UsageView } from "./ipc";
   import { app, keep, loadQuotas, showError, tokens } from "./store.svelte";
 
+  /** `bare`: only what the tokens came to; the Usage page has the limits as cards. */
+  let { bare = false }: { bare?: boolean } = $props();
   let view = $state<UsageView | null>(null);
   let who = $state<string>(JSON.parse(localStorage.getItem("usageWho") ?? '"both"'));
 
@@ -122,7 +124,7 @@
   ];
 </script>
 
-<div class="usage">
+<div class="usage" style="font-family: var(--sans)">
   <div class="switch" role="group" aria-label="Accounts">
     {#each [{ id: "both", label: "Both" }, ...(settings()?.accounts ?? []).map((a) => ({ id: a.id, label: a.label }))] as o (o.id)}
       <button class:on={who === o.id} onclick={() => pick(o.id)}>{o.label}</button>
@@ -132,7 +134,7 @@
   {#if !view}
     <div class="quiet">…</div>
   {:else}
-    {#each shown as a (a.id)}
+    {#each bare ? [] : shown as a (a.id)}
       {@const five = bar(a.limits?.fiveHour)}
       {@const week = bar(a.limits?.sevenDay)}
       {@const busy = view.refreshing.includes(a.id)}
@@ -155,7 +157,7 @@
       </section>
     {/each}
 
-    {#each ["codex", "gemini", "deepseek"].flatMap((id) => app.quotas.filter((q) => q.id === id)) as q, i (q.id)}
+    {#each bare ? [] : ["codex", "gemini", "deepseek"].flatMap((id) => app.quotas.filter((q) => q.id === id)) as q, i (q.id)}
       <section class="limits" data-quota={q.id}>
         <div class="who">
           <span>{q.label}</span>

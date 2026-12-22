@@ -120,7 +120,7 @@ fn agy(args: &[String]) {
     step(json!({ "step_index": 1, "state": "ACTIVE", "step_type": "tool", "tool_name": "run_command", "tool_info": { "name": "run_command", "parameters": { "CommandLine": "echo one" } } }));
     step(json!({ "step_index": 1, "state": "DONE", "step_type": "tool", "tool_name": "run_command", "tool_info": { "name": "run_command", "parameters": { "CommandLine": "echo one" }, "output": "one" } }));
     let reply = if own.contains("dispatch block") {
-        "Here is the split.\n```dispatch\n{\"summary\":\"Two parts\",\"review\":false,\"workers\":[{\"title\":\"Lamp worker\",\"brief\":\"Mend the lamp, report done\",\"model\":\"haiku\"}]}\n```\nPress Run.".to_string()
+        "Here is the split.\n```dispatch\n{\"summary\":\"Two parts\",\"workers\":[{\"title\":\"Lamp worker\",\"brief\":\"Mend the lamp, report done\",\"model\":\"haiku\"}]}\n```\nPress Run.".to_string()
     } else {
         format!("Gemini echo: {own}")
     };
@@ -223,19 +223,14 @@ fn main() {
                     say(json!({ "type": "system", "subtype": "task_progress", "task_id": "bg1", "description": "Look around", "last_tool_name": "Grep", "summary": "Reading the parser", "usage": { "total_tokens": 1000, "tool_uses": 3, "duration_ms": 900 } }));
                 }
                 if text.contains("propose workers") {
-                    let input = json!({ "summary": "The parser first, then its docs.", "review": text.contains("review"), "workers": [
+                    let input = json!({ "summary": "The parser first, then its docs.", "workers": [
                         { "title": "Parser worker", "brief": "Write the parser, report done", "model": "sonnet", "effort": "high", "account": "sub", "files": ["parser.rs"] },
                         { "title": "Docs worker", "brief": "Write the docs, report done", "model": "gpt-6.2-sol", "wave": 2 },
                     ] });
                     let answer = call_tool(&args, "propose_workers", input.clone());
                     step(format!("card_{session}_{n}"), "mcp__tandem__propose_workers", input, json!([{ "type": "text", "text": answer }]));
                 }
-                if text.contains("Review Thread #") {
-                    let id: u64 = text.split("thread_id ").nth(1).and_then(|t| t.chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()).unwrap_or(0);
-                    let input = json!({ "thread_id": id, "verdict": "pass", "findings": "I ran it: it works." });
-                    let answer = call_tool(&args, "verdict", input.clone());
-                    step(format!("verdict_{session}_{n}"), "mcp__tandem__verdict", input, json!([{ "type": "text", "text": answer }]));
-                } else if text.contains("report done") {
+                if text.contains("report done") && !text.starts_with("Evaluate this") {
                     let input = json!({ "status": "done", "summary": "The work is done.\n\nChecked with the tests." });
                     let answer = call_tool(&args, "report_result", input.clone());
                     step(format!("report_{session}_{n}"), "mcp__tandem__report_result", input, json!([{ "type": "text", "text": answer }]));

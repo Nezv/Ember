@@ -4,6 +4,8 @@ import * as cat from "./catalog";
 import type { Catalog, Choices, Setup } from "./catalog";
 import type { Card } from "./dispatch";
 import { api, settings, type Opening, type Picture, type Project, type Quota, type SeatRole, type ThreadInfo, type Wake } from "./ipc";
+import * as evals from "./evals";
+import * as nav from "./nav";
 import * as rules from "./projects";
 import { shell, keep, saved, showError, showNote, toggle } from "@shell/shell.svelte";
 
@@ -17,6 +19,9 @@ export const app = $state({
   threads: [] as ThreadInfo[],
   cards: {} as Record<number, Card>,
   wakes: [] as Wake[],
+  evals: [] as evals.Batch[],
+  /** The Evaluate pop-up is open. */
+  evaluating: false,
   catalog: { providers: [] } as Catalog,
   /** What new chats start with, the same on every device. */
   choices: { provider: "claude", choices: {} } as Choices,
@@ -25,11 +30,10 @@ export const app = $state({
   filter: saved<string>("filter", "all"),
   /** The project this device looks at: each looks where it wants to. */
   dir: saved<string>("project", ""),
-  /** The current project's place and history; the other projects' wait in `views`. */
-  view: rules.emptyView(),
-  /** The project `view` belongs to (its folder, normalised); null before the first look. */
-  root: null as string | null,
-  views: saved<Record<string, rules.View>>("views", {}),
+  /** Where this device is: the page, the tab, what is open on top. */
+  nav: nav.start(),
+  /** The message box is being typed in on a phone: the rest makes room. */
+  writing: false,
   /** The thread whose name is being edited (in the page's header). */
   renaming: null as number | null,
   /** History: the list shows the ended threads too. */
@@ -52,7 +56,8 @@ export function takeThreads(n: { changed: ThreadInfo[]; gone: number[] }) {
     return news ?? t;
   });
   app.threads = [...list, ...by.values()];
-  fixSelection();
+  // One just opened may still be on its way here.
+  if (gone.size) nav.keepThreads(app.nav, (id) => !gone.has(id));
 }
 
 export function takeCards(cards: Card[]) {
@@ -136,10 +141,14 @@ export function projectName(dir: string): string {
   return projects().find((p) => rules.norm(p.path) === rules.norm(dir))?.name ?? baseName(dir);
 }
 
+/** Another project: its Orchestrator, as on Android. */
 export async function switchProject(dir: string) {
   app.dir = dir;
   keep("project", dir);
-  fixSelection();
+  app.filter = "all";
+  keep("filter", "all");
+  app.renaming = null;
+  nav.toTab(app.nav, "orchestrator");
   // What starts from outside starts in the project last looked at.
   await api.setProject(dir).catch(showError);
 }
@@ -156,92 +165,37 @@ export async function addProject(dir: string) {
 
 // --- The page -----------------------------------------------------------------------------------
 
-function keepViews() {
-  if (app.root !== null) keep("views", { ...app.views, [app.root]: app.view });
-}
-
-/** Keeps the view on the current project (putting the last one's away) and on threads it has. */
-export function fixSelection() {
-  if (!app.ready) return;
-  const key = rules.norm(root());
-  if (app.root === null) {
-    app.view = { ...rules.emptyView(), ...app.views[key] };
-  } else if (app.root !== key) {
-    // The other project's view is put away and this one's comes back landed on a new chat (D18).
-    app.view = rules.switchRoot(app.views, app.root, $state.snapshot(app.view), key);
-    app.renaming = null;
-    app.filter = "all";
-    keep("filter", "all");
-  }
-  app.root = key;
-  rules.fixView(app.view, mine());
-  keepViews();
-}
-
-/** On a phone the list lies over the page: picking something puts it away. */
-function leaveList() {
-  if (shell.narrow) shell.leftOpen = false;
-}
-
-/** The thread shown now: the one selected, or the open Orchestrator or Evaluator. */
-export function current(): ThreadInfo | undefined {
-  if (app.view.page) return undefined;
-  const seat = app.view.seat;
-  if (seat) return seatOf(seat);
-  return app.threads.find((t) => t.id === app.view.selected);
-}
+export const goPage = (p: nav.Page) => nav.toPage(app.nav, p);
+export const goTab = (t: nav.Tab) => nav.toTab(app.nav, t);
+export const open = (o: nav.Over) => nav.push(app.nav, o);
+export const goBack = () => nav.back(app.nav);
 
 /** The project's Orchestrator or Evaluator, when it has one open. */
 export function seatOf(role: SeatRole): ThreadInfo | undefined {
   return mine().filter((t) => t.role === role && !t.archived).sort((a, b) => b.id - a.id)[0];
 }
 
+/** The chat shown now: a thread on top, or the seat of the tab. */
+export function current(): ThreadInfo | undefined {
+  const o = nav.top(app.nav);
+  if (o) return o.kind === "thread" ? app.threads.find((t) => t.id === o.id) : undefined;
+  if (app.nav.page !== "chat" || app.nav.tab === "threads") return undefined;
+  return seatOf(app.nav.tab);
+}
+
 export function openThread(id: number) {
   const t = app.threads.find((t) => t.id === id);
-  if (!t) return;
-  if (rules.norm(t.project) !== rules.norm(root())) {
+  if (t && rules.norm(t.project) !== rules.norm(root())) {
     void switchProject(t.project).then(() => openThread(id));
     return;
   }
-  if (rules.isSeat(t) && !t.archived && seatOf(t.role as SeatRole)?.id === id) return openSeat(t.role as SeatRole);
-  rules.openIn(app.view, id);
-  keepViews();
-  leaveList();
+  if (t && rules.isSeat(t) && seatOf(t.role as SeatRole)?.id === id) return goTab(t.role as SeatRole);
+  open({ kind: "thread", id });
 }
 
-export function openSeat(role: SeatRole) {
-  rules.showSeatIn(app.view, role);
-  keepViews();
-  leaveList();
-}
-
-export function showPage(page: "map" | "reports") {
-  rules.showPageIn(app.view, page);
-  keepViews();
-  leaveList();
-}
-
-/** Lands on the new-chat page. */
-export function newThread() {
-  rules.newChatIn(app.view);
-  keepViews();
-  leaveList();
-}
-
-/** Takes a thread out of the page (archiving it): falls back to a new chat, never to a neighbour. */
+/** Takes a thread out of the page (archived, removed). */
 export function forgetThread(id: number) {
-  const was = app.view.selected === id;
-  rules.closeIn(app.view, id);
-  if (was) {
-    app.view.selected = null;
-    app.view.page = null;
-  }
-  keepViews();
-}
-
-export function go(dir: "back" | "forward") {
-  rules.goIn(app.view, dir, (id) => app.threads.some((t) => t.id === id));
-  keepViews();
+  nav.keepThreads(app.nav, (x) => x !== id);
 }
 
 // --- Chats --------------------------------------------------------------------------------------
@@ -254,6 +208,22 @@ export function setupOf(t: ThreadInfo): Setup {
 /** What a new chat starts with: the last choices, on any device. */
 export function newSetup(): Setup {
   return cat.setupFor(app.catalog, app.choices, app.choices.provider);
+}
+
+/** What a seat starts with, or would after "Start afresh". */
+export const seatSetup = (role: SeatRole): Setup => cat.seatSetup(app.catalog, app.choices, role);
+
+/** A seat's own choice, on every device; an open one changes with it. */
+export function chooseSeat(role: SeatRole, s: Setup) {
+  const t = seatOf(role);
+  (app.choices.seats ??= {})[role] = { provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access };
+  if (t) void change(t, s);
+  else api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }, role).catch(showError);
+}
+
+export function setConcise(on: boolean) {
+  app.choices.concise = on;
+  api.concise(on).catch(showError);
 }
 
 /** A choice made before a chat is open: kept for the next one, everywhere. */
@@ -281,13 +251,17 @@ export async function change(t: ThreadInfo, s: Setup) {
 export async function startChat(s: Setup, text: string, images: Picture[], role?: SeatRole): Promise<number> {
   const o: Opening = { role, provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access, cwd: root(), text, images };
   const id = await api.open(o);
-  if (role) openSeat(role);
-  else {
-    // The list's news of it may still be on its way.
-    rules.openIn(app.view, id);
-    keepViews();
-  }
+  if (role) goTab(role);
+  else nav.replace(app.nav, { kind: "thread", id });
   return id;
+}
+
+/** The project's evaluations. */
+export const evaluations = () => evals.shown(app.evals, (p) => rules.norm(p) === rules.norm(root()), (id) => app.threads.find((t) => t.id === id));
+
+/** Puts a thread up for evaluation, and shows what waits. */
+export function awaitEvaluation(id: number) {
+  api.evalAdd(id).then(() => (app.evaluating = true)).catch(showError);
 }
 
 let asked = 0;
