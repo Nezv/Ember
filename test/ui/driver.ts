@@ -289,7 +289,15 @@ export class App {
     if (this.far) return void (await this.e.cdp.send("Target.disposeBrowserContext", { browserContextId: this.contextId }).catch(() => {}));
     await this.quit().catch(() => {});
     await this.e.cdp.send("Target.disposeBrowserContext", { browserContextId: this.contextId }).catch(() => {});
-    fs.rmSync(this.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    // A program that is just ending holds its folder a moment longer; one that stays is a fault.
+    for (let i = 0; ; i++) {
+      try {
+        return fs.rmSync(this.dir, { recursive: true, force: true });
+      } catch (e) {
+        if (i === 40) throw new Error(`something the app started still holds its folder 8 s after it closed: ${e}`);
+        await sleep(200);
+      }
+    }
   }
 
   private async quit() {
@@ -557,12 +565,13 @@ export class App {
 
   /** Opens the thread's ⋮ menu from the header and picks an entry. */
   async menu(entry: string) {
-    await this.click('.head .tool[title="More"]');
+    await this.click('.head [title="More"]');
     await this.click(".menu button", entry);
   }
 
   /** Picks a project on the Projects page. */
   async switchTo(name: string) {
+    while (await this.count(".head .back")) await this.click(".head .back");
     await this.click('.bottom [data-page="projects"]');
     await this.click(".project", name);
     await this.until(`document.querySelector(".head .title").textContent === ${JSON.stringify(name)}`, `the project ${name}`);

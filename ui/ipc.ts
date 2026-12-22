@@ -254,7 +254,6 @@ export const api = {
   open: (o: Opening) => call<number>("open_chat", { ...o }),
   send: (id: number, text: string, images: Picture[] = []) => call("chat_send", { id, text, images }),
   interrupt: (id: number) => call("chat_interrupt", { id }),
-  detach: (id: number) => call("chat_detach", { id, viewer }),
   earlier: (id: number, before: number, count: number) => call<{ from: number; events: any[] }>("chat_earlier", { id, before, count }),
   answer: (id: number, ask: string, said: { allow: boolean; answers?: Record<string, string>; message?: string }) => call("chat_answer", { id, ask, said }),
   sent: (id: number) => call<Sent>("chat_sent", { id }),
@@ -307,9 +306,16 @@ export function on<T>(event: string, cb: (v: T) => void): Promise<UnlistenFn> {
 
 export const onUsage = (cb: (v: UsageView) => void) => on<UsageView>("usage", cb);
 
-/** Streams a thread's conversation (the end of what it has so far first), in batches. */
-export function attach(id: number, onEvents: (batch: any[]) => void): Promise<void> {
+let attached = 0;
+
+/**
+ * Streams a thread's conversation (the end of what it has so far first), in batches; `off` ends it.
+ * Each one has a name of its own: ending the last one never ends the next, whichever comes first.
+ */
+export function attach(id: number, onEvents: (batch: any[]) => void): { ready: Promise<void>; off: () => void } {
+  const args = { id, viewer: `${viewer}.${++attached}` };
   const ch = new Channel<any[]>();
   ch.onmessage = onEvents;
-  return invoke<void>("module_stream", { module: "ember", cmd: "chat", args: { id, viewer }, channel: ch });
+  const ready = invoke<void>("module_stream", { module: "ember", cmd: "chat", args, channel: ch });
+  return { ready, off: () => void ready.then(() => call("chat_detach", args)).catch(() => {}) };
 }

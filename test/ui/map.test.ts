@@ -31,7 +31,9 @@ function install(app: App, plan: string, map: object) {
 const rect = (app: App, sel: string) => app.js<{ x: number; y: number; w: number; h: number }>(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
 
 async function open(app: App) {
-  await app.click(".side .nav .map");
+  if (!(await app.count('.bottom [data-page="projects"]'))) await app.click(".head .back");
+  await app.click('.bottom [data-page="projects"]');
+  await app.click(".pill", "Map");
   await app.until(`document.querySelectorAll("div.map .box").length > 100`, "the boxes");
 }
 
@@ -84,6 +86,28 @@ flow("the 214-item map fits a smaller window too", async (app) => {
   assert.ok(text > 4, `box text is ${text}px on screen`);
   if (process.env.MAP_SHOTS) await app.shot(path.join(process.env.MAP_SHOTS, "map-synthetic-small.png"));
 }, { size: [1280, 800] });
+
+flow("a thread named after an item is on the map; its box opens the chat, Back returns to the map", async (app) => {
+  await app.newThread({ text: "Lamps" });
+  await app.menu("Rename");
+  await app.until(`document.activeElement?.matches(".head input.field")`, "the field");
+  await app.press("Ctrl+A");
+  await app.type("S002 Lamps");
+  await app.press("Enter");
+  await app.untilCore(() => app.threads(), (l) => l[0].item === "S002", "filed under S002");
+  await app.click(".head .back");
+  await app.click('.bottom [data-page="projects"]');
+  await app.click(".pill", "Map");
+  await app.until(`document.querySelectorAll("div.map .area").length === 2`, "two areas");
+  await app.click("div.map .legend button", "To do");
+  await app.until(`document.querySelectorAll("div.map .box.dim").length > 0`, "the rest dim");
+  await app.press("Escape");
+  await app.until(`!document.querySelector("div.map .box.dim")`, "Esc clears it");
+  await app.click("div.map .box", "002");
+  await app.until(`document.querySelector(".head .title")?.textContent === "S002 Lamps"`, "the chat");
+  await app.click(".head .back");
+  await app.until(`document.querySelector("div.map .area")`, "the map again");
+});
 
 // Make Alive's real plan and thread list, when this PC has them (pictures only).
 const HOME = process.env.USERPROFILE ?? "";

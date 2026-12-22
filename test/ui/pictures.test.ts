@@ -13,7 +13,8 @@ const viewer = '[role=dialog][aria-label="Picture"]';
 const drawn = (sel: string, n: number) => `(() => { const l = [...document.querySelectorAll(${JSON.stringify(sel)})]; return l.length === ${n} && l.every((i) => i.complete && i.naturalWidth > 0); })()`;
 
 async function thread(app: App) {
-  await app.newThread({ account: "main", item: "S002", name: "Lamps at dusk" });
+  await app.newThread({ account: "main", text: "Lamps at dusk" });
+  await app.when("Lamps at dusk", "idle");
   await app.until(`document.querySelector(".composer textarea")`, "the message box");
 }
 
@@ -33,10 +34,7 @@ async function paste(app: App, count = 1, size = 40) {
   })()`);
 }
 
-async function say(app: App, text: string) {
-  await app.fill(box, text);
-  await app.press("Enter");
-}
+const say = (app: App, text: string) => app.say(text);
 
 flow("a pasted picture goes with the message: the agent gets it and its file", async (app) => {
   await thread(app);
@@ -48,18 +46,18 @@ flow("a pasted picture goes with the message: the agent gets it and its file", a
   await app.until(`document.querySelector(".chat .column").textContent.includes("Echo: what is this (saw 1 pictures, 1 saved)")`, "the agent saw it");
   await app.until(drawn(".chat .user .thumbs img", 1), "the picture in what was sent");
   assert.equal(await app.count(".composer .attached img"), 0, "the box is empty again");
-  assert.equal(await app.text(".chat .user .bubble"), "what is this", "the file's line is for the agent only");
+  assert.equal((await app.texts(".chat .user .bubble")).at(-1), "what is this", "the file's line is for the agent only");
 });
 
 flow("a picture alone can be sent, and a very large one is made smaller", async (app) => {
   await thread(app);
-  assert.equal(await app.js(`document.querySelector('.composer [title="Send (Enter)"]').disabled`), true);
+  assert.equal(await app.js(`document.querySelector(".composer .send").disabled`), true);
   await paste(app, 1, 5000);
   await app.until(drawn(".composer .attached img", 1), "the picture");
   assert.equal(await app.js(`Math.max(document.querySelector(".composer .attached img").naturalWidth, document.querySelector(".composer .attached img").naturalHeight)`), 2000);
-  await app.click('.composer [title="Send (Enter)"]');
+  await app.click(".composer .send");
   await app.until(`document.querySelector(".chat .column").textContent.includes("(saw 1 pictures, 1 saved)")`, "sent with no words");
-  assert.equal(await app.count(".chat .user .bubble"), 0, "no empty bubble");
+  assert.equal(await app.count(".chat .user .bubble"), 1, "no empty bubble beside the first message's");
 });
 
 flow("pasted words are pasted as words", async (app) => {
@@ -72,9 +70,9 @@ flow("pasted words are pasted as words", async (app) => {
 flow("a picture the agent reads shows small under its step, and opens over the window", async (app) => {
   await thread(app);
   await say(app, "read a picture");
-  await app.until(drawn(".chat .tool-call .thumbs img", 1), "the thumbnail, with the step closed");
-  assert.ok((await app.js(`document.querySelector(".chat .tool-call .thumbs img").getBoundingClientRect().height`)) <= 96, "small");
-  await app.click(".chat .tool-call .thumbs button");
+  await app.until(drawn(".chat .steps .thumbs img", 1), "the thumbnail, with the step closed");
+  assert.ok((await app.js(`document.querySelector(".chat .steps .thumbs img").getBoundingClientRect().height`)) <= 96, "small");
+  await app.click(".chat .steps .thumbs button");
   await app.until(drawn(`${viewer} img`, 1), "over the window");
   await app.press("Escape");
   await app.until(`!document.querySelector('${viewer}')`, "Esc closes it");
@@ -87,7 +85,7 @@ flow("shown pictures: large and centred, < and > between them, over the window o
   assert.match(await app.text(".chat .gallery"), /The lamp.*Before the change.*1 \/ 2/);
   const off = await app.js(`(() => { const g = document.querySelector(".chat .gallery img").getBoundingClientRect(); const c = document.querySelector(".chat .column").getBoundingClientRect(); return { width: g.width, off: Math.abs((g.left + g.right) / 2 - (c.left + c.right) / 2) }; })()`);
   assert.ok(off.width > 400 && off.off < 3, `large and centred: ${JSON.stringify(off)}`);
-  assert.equal(await app.count(".chat .tool-call"), 0, "the gallery stands for the step");
+  assert.equal(await app.count(".chat .steps"), 0, "the gallery stands for the step");
   await app.click('.chat .gallery [title="Next picture"]');
   await app.until(`document.querySelector(".chat .gallery").textContent.includes("After it")`, "the second");
   await app.click('.chat .gallery [title="Next picture"]');
@@ -116,12 +114,10 @@ flow("pictures are still there after the app is closed and opened again", async 
   // The files the agent showed go; the chat keeps its own copies.
   for (const f of ["before.svg", "after.svg"]) fs.rmSync(`${app.project("Alpha")}/${f}`);
   await app.reopen();
-  await app.click(".backdrop .card .btn.primary").catch(() => {});
-  await app.until(`!document.querySelector(".backdrop .card")`, "the question answered");
-  // Nothing was working, so the thread is back as an ended one: listed with History on.
-  await app.click(".side .nav .history");
-  await app.click(".side .list .row");
+  // The thread is back as an ended one: listed with History on.
+  await app.click(".side .history");
+  await app.click(".side .row");
   await app.until(drawn(".chat .gallery img", 1), "the gallery again");
   await app.until(drawn(".chat .user .thumbs img", 1), "the pasted picture again");
-  await app.until(drawn(".chat .tool-call .thumbs img", 1), "the read one again");
+  await app.until(drawn(".chat .steps .thumbs img", 1), "the read one again");
 });

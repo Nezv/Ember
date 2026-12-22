@@ -1626,7 +1626,9 @@ impl Core {
                 if start.contains(&info.id) {
                     ids.push(info.id);
                 }
-                reg.threads.insert(info.id, Entry { info, token: new_token(), proc: None, last: None, generation: 0 });
+                // Counted on from the last one: the window tells a new launch by its number.
+                let generation = info.launch;
+                reg.threads.insert(info.id, Entry { info, token: new_token(), proc: None, last: None, generation });
             }
         }
         // The window shows the list as it is back, and the list is saved again: with no thread to
@@ -2803,7 +2805,9 @@ mod tests {
         assert_eq!((s["status"].as_str(), s["state"].as_str(), s["running"].as_bool(), s["resumable"].as_bool()), (Some("exited"), Some("done"), Some(false), Some(true)));
         core.send(done, "follow-up").unwrap();
         assert_eq!(spawner.last().1.sent.lock().unwrap().as_slice(), ["follow-up"]);
+        let before = core.get(open).unwrap().launch;
         core.send(open, "and you").unwrap();
+        assert_ne!(core.get(open).unwrap().launch, before, "a launch of its own: the window opens the chat again");
         assert_eq!(spawner.of(open).sent.lock().unwrap().as_slice(), ["and you"], "an unfinished one too");
     }
 

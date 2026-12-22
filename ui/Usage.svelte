@@ -148,5 +148,6 @@
   }
   .tokens {
     margin-top: 10px;
+    max-width: 420px;
   }
 </style>

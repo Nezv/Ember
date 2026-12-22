@@ -82,15 +82,16 @@
       loaded = true;
       void follow();
     };
-    attach(id, (batch) => {
+    const view = attach(id, (batch) => {
       if (gone) return;
       queue.push(...batch);
       if (!frame) frame = requestAnimationFrame(flush);
-    }).catch((e) => !gone && showError(e));
+    });
+    view.ready.catch((e) => !gone && showError(e));
     return () => {
       gone = true;
       if (frame) cancelAnimationFrame(frame);
-      api.detach(id).catch(() => {});
+      view.off();
     };
   });
 

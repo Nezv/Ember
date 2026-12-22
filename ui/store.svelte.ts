@@ -213,24 +213,42 @@ export function newSetup(): Setup {
 /** What a seat starts with, or would after "Start afresh". */
 export const seatSetup = (role: SeatRole): Setup => cat.seatSetup(app.catalog, app.choices, role);
 
+let saving = 0;
+let latest: cat.Choices | null = null;
+
+/** The choices as the core has them. While this window's own are on their way, an answer to an
+ * earlier one must not undo a later one: the last to come is taken when all have arrived. */
+export function takeChoices(c: cat.Choices) {
+  if (saving) latest = c;
+  else app.choices = c;
+}
+function saveChoice(p: Promise<unknown>) {
+  saving++;
+  p.catch(showError).finally(() => {
+    if (--saving || !latest) return;
+    app.choices = latest;
+    latest = null;
+  });
+}
+
 /** A seat's own choice, on every device; an open one changes with it. */
 export function chooseSeat(role: SeatRole, s: Setup) {
   const t = seatOf(role);
   (app.choices.seats ??= {})[role] = { provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access };
   if (t) void change(t, s);
-  else api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }, role).catch(showError);
+  else saveChoice(api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }, role));
 }
 
 export function setConcise(on: boolean) {
   app.choices.concise = on;
-  api.concise(on).catch(showError);
+  saveChoice(api.concise(on));
 }
 
 /** A choice made before a chat is open: kept for the next one, everywhere. */
 export function choose(s: Setup) {
   app.choices.provider = s.provider;
   app.choices.choices[s.provider] = { model: s.model, effort: s.effort, account: s.account, access: s.access };
-  api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }).catch(showError);
+  saveChoice(api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }));
 }
 
 /** Changes what an open chat runs on, from its next step (another account moves it there). */
