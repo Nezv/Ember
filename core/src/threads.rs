@@ -1167,7 +1167,7 @@ impl Core {
     }
 
     /// Where a Codex or Gemini conversation is written.
-    fn record_of(&self, session: &str) -> PathBuf {
+    pub(crate) fn record_of(&self, session: &str) -> PathBuf {
         self.data_dir.join("chats").join(format!("{session}.jsonl"))
     }
 
@@ -1604,7 +1604,8 @@ impl Core {
     /// conversation readable), and the ones in `start` running again on their conversation.
     pub fn restore_saved(&self, start: &[u32]) -> anyhow::Result<()> {
         self.sort_saved();
-        let saved = std::mem::take(&mut *self.saved.lock().unwrap());
+        let mut saved = std::mem::take(&mut *self.saved.lock().unwrap());
+        self.take_imports(&mut saved);
         let settings = self.settings();
         let mut ids = vec![];
         {

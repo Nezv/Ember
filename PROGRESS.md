@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** S014 done (one map for every project: STANDARD.md, Make Alive's 214-item plan in Ember's map, fit to the pane, areas fold; waits for the new install). S013 done (a new chat is a composer: account, kind/item, short name, model/effort and the first message at the bottom, the symbol in the middle; sending with none starts an empty waiting thread). Breeze's S006 done in Breeze's plan (modes with no lock, on the page; Shell's tray and start-with-Windows are Shell's). S011+S012 done (black/white/grey Light and Dark, icons excepted; project selection on top with the tool row below, no tabs/search/keys/report pane; the map is Make Alive's project_map.html design in Ember). S010 done (no questions at a restart: saved threads back ended under History, none relaunched; switching project shows its own list and lands on a new chat; waits for the new install). S009 done (pictures in the chat: pasted, read, shown; merged 2026-12-05, waits for the new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S015 done but for the phone over Tailscale and the install (VERIFY ws-*). S014 done (one map for every project: STANDARD.md, Make Alive's 214-item plan in Ember's map, fit to the pane, areas fold; waits for the new install). S013 done (a new chat is a composer: account, kind/item, short name, model/effort and the first message at the bottom, the symbol in the middle; sending with none starts an empty waiting thread). Breeze's S006 done in Breeze's plan (modes with no lock, on the page; Shell's tray and start-with-Windows are Shell's). S011+S012 done (black/white/grey Light and Dark, icons excepted; project selection on top with the tool row below, no tabs/search/keys/report pane; the map is Make Alive's project_map.html design in Ember). S010 done (no questions at a restart: saved threads back ended under History, none relaunched; switching project shows its own list and lands on a new chat; waits for the new install). S009 done (pictures in the chat: pasted, read, shown; merged 2026-12-05, waits for the new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format
 
@@ -129,3 +129,20 @@ What the Master chat and the workers do over and over by hand becomes one comman
   - `tandem.py usage`, `start --account auto`, `wait`, `result --report`; `ws fix`, `ws worktree`, `ws merge-check`, `ws eol`. Workstation branch `s008-automation` (47feb16, 6c82b29; 104 tests pass); Make Alive branch `s008-automation` (efe60f4: `[worktree] copy` in project.toml). Not merged: the Master's.
 - [x] 4.1.1.3 · CLAUDE.md, the README and the skills tell the Master and the workers to use them; the rest proposed in the report
   - The README, the `tandem` skill (before a start, threads, merging) and `/ws:close` (`ws eol` before a commit). The root CLAUDE.md wording is proposed in the report (that file is outside the repos). Proposals A to G in the reference file.
+
+# 5 · Workstation, desktop and phone
+One app on both: the same chats, settings and work (D23).
+
+## 5.1 · The redesign
+> tags: #ember
+
+### [~] 5.1.1 · Every chat a real session; Android's design on both devices
+> id: S015 | needs: S013 | size: L | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D23, D24, D25, D26, D27, D28, D29 | see: test/ui/work.test.ts, test/ui/app.test.ts, core/src/evals.rs
+- [x] 5.1.1.1 · What the old bridge did (Orchestrator, Evaluator, Codex, Gemini, cards, wakes, quotas, reports) in Ember's core
+- [x] 5.1.1.2 · What a chat is doing is always seen: its step, its task list, its subagents; its questions are answered in the chat
+- [x] 5.1.1.3 · Android's design on the desktop too, with the side panes there only; New Thread without items and fixes
+- [x] 5.1.1.4 · Controls follow the provider; the list is newest first, what works or asks on top
+- [x] 5.1.1.5 · The theme's button beside the gear
+- [x] 5.1.1.6 · Run opens Evaluate; batches split, appended, sent; the Evaluator sees one line, the instructions and the report
+- Tried once with the real Claude (Haiku on Sub): card, worker, evaluation, 25 s.
+- [ ] 5.1.1.7 · Seen on the phone over Tailscale, after the install

@@ -5,11 +5,11 @@
 format = 1
 id = "ember"
 name = "Ember"
-version = "0.5.0"
+version = "0.6.0"
 icon = "icon.svg"
 about = """
-Claude Code worker threads on two accounts in one chat window: their status, the front door a Master
-chat uses to start and steer them, and the accounts' usage."""
+The Workstation's chats: Orchestrator, Evaluator and threads on Claude, Codex and Gemini, the same on
+the desktop and the phone; the front door outside chats use; every provider's usage."""
 
 # Where its parts are.
 
@@ -27,19 +27,20 @@ module = "emberModule"
 [shell]
 contract = "1"        # the line between its core and Shell
 panel = "1"           # what its screens get from Shell (Shell's PANEL.md)
-panes = ["page", "left", "right", "status", "settings", "overlay"]
+panes = ["page", "left", "right", "settings", "overlay"]
 imports = ["@shell/Icon.svelte", "@shell/WindowControls.svelte", "@shell/shell.svelte", "@shell/types"]
 libraries = ["svelte", "marked", "@tauri-apps/api", "@tauri-apps/plugin-dialog", "@tauri-apps/plugin-opener"]
 gets = [
   "the data folder",
   "the shared settings file",
-  "something that starts claude.exe",
+  "something that starts claude, codex and agy",
 ]
-events = ["threads", "usage"]
+events = ["threads", "cards", "wakes", "evals", "catalog", "choices", "quotas", "projects", "usage"]
 streams = ["chat"]
-settings = ["accounts", "claudePath", "skipPermissions", "extraArgs", "projectDir", "defaultModel", "defaultEffort", "projects"]
+settings = ["accounts", "claudePath", "skipPermissions", "extraArgs", "projectDir", "defaultModel", "defaultEffort", "projects",
+  "codexPath", "agyPath", "choices", "seats", "concise", "resumeAfterLimit", "moveWhenLimited"]
 data = [
-  '%APPDATA%\Tandem (threads.json, usage.json, external.json, run\, images\)',
+  '%APPDATA%\Tandem (threads.json, usage.json, external.json, cards.json, wakes.json, evals.json, chats\, import\, run\, images\)',
   "reads each account's saved conversations (<config folder>/projects)",
   "core/data/inheritance.json: the threads from before the Tandem split, compiled in",
 ]

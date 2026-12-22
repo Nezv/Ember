@@ -146,3 +146,16 @@ These need the branch `s009-images` merged and a new install.
 - [ ] **pictures-show** · Work shown (S009) — ask a thread to show you two pictures: one is large and centred in the chat, `<` `>` go round them; a click opens it over the window, arrow keys and Esc work. Also say whether it should open over the window by itself (SPECS Q1).
   - see: ../Shell/.probe/shot/pictures-chat-light.png, ../Shell/.probe/shot/pictures-viewer-light.png, ../Shell/.probe/shot/pictures-viewer-dark.png
   - make: & "C:\Users\Nez\Desktop\GitHub\Shell\src-tauri\target\release\bundle\nsis\Shell_0.5.0_x64-setup.exe"
+
+## Workstation, desktop and phone (S015)
+
+These need a new install: `& "C:\Users\Nez\Desktop\GitHub\Shell\installer.ps1"`, then the setup file it names.
+
+- [ ] **ws-look** · Android's design on the desktop — header, tabs, bottom bar and colours as on the phone, side panes beside them, the theme's button next to the gear.
+  - make: node test/ui/_look.ts .probe/shot dark desk
+- [ ] **ws-phone** · The phone — Settings → Workstation Remote on the PC, then the phone: the same chats as the desktop, a message sent on one shows on the other, no side panel.
+  - make: node test/ui/_look.ts .probe/shot dark phone
+- [ ] **ws-evaluate** · Run, then Evaluate — the pop-up opens on Run; Show text has the one line, the instructions and the report; split, append and Evaluate all do what they say.
+  - make: node --test test/ui/work.test.ts
+- [ ] **ws-old-chats** · The phone's old chats — each project's Orchestrator holds the old conversation; the Evaluators' are under History.
+  - make: python -I tools/import_bridge.py --data .probe/import
