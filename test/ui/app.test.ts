@@ -117,6 +117,7 @@ flow("a project whose folder went into another one's is that one, with its threa
   await app.click(".side .project");
   const names = await app.texts(".menu.projects .name");
   assert.ok(names.includes("Work") && names.includes("Alpha") && !names.includes("Beta"), names.join());
+  assert.ok(names.includes("Loose"), "every folder beside the projects is one, saved or not");
   await app.press("Escape");
   if (!(await app.count(".side .history.on"))) await app.click(".side .history");
   await app.click(".side .row", "Paint the sign");

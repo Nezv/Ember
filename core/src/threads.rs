@@ -715,17 +715,14 @@ impl Core {
         let settings = self.settings();
         let inherited = self.inherited.lock().unwrap();
         let saved = settings.extra.get("projects").and_then(|p| p.as_array());
-        let known: Vec<String> = saved
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p["path"].as_str().map(String::from))
-            .chain(inherited.threads.iter().map(|t| t.project.clone()))
-            .collect();
+        let saved: Vec<String> = saved.into_iter().flatten().filter_map(|p| p["path"].as_str().map(String::from)).collect();
+        let home = crate::places::home(&saved);
+        let known: Vec<String> = saved.into_iter().chain(inherited.threads.iter().map(|t| t.project.clone())).collect();
         let new: Vec<String> = known.iter().filter_map(|k| self.places.moved(k)).collect();
         let known: Vec<String> = known.into_iter().chain(new).collect();
         for t in &mut list {
             let project = inherited.project_of(t.id, &t.cwd).unwrap_or_else(|| items::project_for(&known, &t.cwd));
-            t.project = Some(self.places.moved(&project).unwrap_or(project));
+            t.project = Some(self.places.project(home.as_deref(), &project));
         }
         list
     }
@@ -1060,10 +1057,12 @@ impl Core {
             .unwrap_or_else(|| accounts::home().to_string_lossy().into_owned())
     }
 
-    /// A thread whose folder went into another project goes on there, with its conversation.
+    /// A thread whose folder is gone, or went into another project, goes on in its project's, with its
+    /// conversation.
     fn follow_folder(&self, id: u32) -> anyhow::Result<()> {
         let Some(info) = self.get(id) else { return Ok(()) };
-        let Some(to) = self.places.moved(&info.cwd) else { return Ok(()) };
+        let gone = || info.project.clone().filter(|p| !Path::new(&info.cwd).is_dir() && Path::new(p).is_dir());
+        let Some(to) = self.places.moved(&info.cwd).or_else(gone) else { return Ok(()) };
         if let Some(a) = self.settings().account(&info.account).filter(|_| info.provider.is_claude()) {
             accounts::transcript_to(&a.config_path(), &info.session_id, Path::new(&to))?;
         }

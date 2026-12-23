@@ -308,8 +308,7 @@ impl Module for Ember {
             // A picture named in a report or a reply.
             "file_picture" => {
                 let folder = PathBuf::from(a["folder"].as_str().unwrap_or_default());
-                let known = core.settings().extra.get("projects").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p["path"].as_str().map(PathBuf::from)).collect::<Vec<_>>();
-                let mut allowed = known;
+                let mut allowed: Vec<PathBuf> = places(core)["list"].as_array().into_iter().flatten().filter_map(|p| p["path"].as_str().map(PathBuf::from)).collect();
                 allowed.extend(core.settings().project_dir.map(PathBuf::from));
                 allowed.push(core.images_dir());
                 allowed.extend(core.list().into_iter().filter(|t| Path::new(&t.cwd) == folder).map(|t| PathBuf::from(t.cwd)));

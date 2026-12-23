@@ -251,9 +251,11 @@ export function takeChoices(c: cat.Choices) {
   if (saving) latest = c;
   else app.choices = c;
 }
-function saveChoice(p: Promise<unknown>) {
+let line: Promise<unknown> = Promise.resolve();
+/** One after the other: two at once could be kept in the wrong order, and the earlier choice would win. */
+function saveChoice(save: () => Promise<unknown>) {
   saving++;
-  p.catch(showError).finally(() => {
+  line = line.then(save).catch(showError).finally(() => {
     if (--saving || !latest) return;
     app.choices = latest;
     latest = null;
@@ -265,19 +267,19 @@ export function chooseSeat(role: SeatRole, s: Setup) {
   const t = seatOf(role);
   (app.choices.seats ??= {})[role] = { provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access };
   if (t) void change(t, s);
-  else saveChoice(api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }, role));
+  else saveChoice(() => api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }, role));
 }
 
 export function setContext(tokens: number) {
   app.choices.context = tokens;
-  saveChoice(api.context(tokens));
+  saveChoice(() => api.context(tokens));
 }
 
 /** A choice made before a chat is open: kept for the next one, everywhere. */
 export function choose(s: Setup) {
   app.choices.provider = s.provider;
   app.choices.choices[s.provider] = { model: s.model, effort: s.effort, account: s.account, access: s.access };
-  saveChoice(api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }));
+  saveChoice(() => api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }));
 }
 
 /** Changes what an open chat runs on, from its next step (another account moves it there). */
