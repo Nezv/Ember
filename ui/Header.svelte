@@ -11,8 +11,8 @@
   import { api } from "./ipc";
   import { top } from "./nav";
   import ProjectButton from "./ProjectButton.svelte";
-  import { isSeat } from "./projects";
-  import { app, current, goBack, shell, showError, showSide, STATUS_TEXT, type Side } from "./store.svelte";
+  import { idsOf, isSeat, nameOf } from "./projects";
+  import { app, current, goBack, shell, showError, showSide, STATUS_TEXT, unreadReports, type Side } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   const PAGE = { chats: "Orchestrator", evaluator: "Evaluator", reports: "Reports", usage: "Quotas" };
@@ -21,24 +21,27 @@
   let thread = $derived(current());
   let title = $derived(
     !over ? PAGE[app.nav.page]
-    : over.kind === "thread" ? (thread?.title ?? "Thread")
+    : over.kind === "thread" ? (thread ? nameOf(thread) : "Thread")
     : over.kind === "report" ? over.title
+    : over.kind === "division" ? (app.reports.divisions.find((d) => d.tag === over.id)?.name ?? "Report")
     : { new: "New Thread", map: "Map", orchestrator: "Orchestrator" }[over.kind],
   );
   /** Only what isn't plain to see in the chat itself. */
   let stands = $derived(thread && ["blocked", "failed", "limited"].includes(thread.status) ? STATUS_TEXT[thread.status] : "");
   let width = $state(1000);
+  let news = $derived(unreadReports());
   let menu = $state<{ x: number; y: number } | null>(null);
   let text = $state("");
   let editing = $derived(!!thread && app.renaming === thread.id);
   // Once, as the field opens: the thread is a new object at every step it takes, and what is typed stays.
   $effect(() => {
-    if (editing) text = untrack(() => thread?.title ?? "");
+    if (editing) text = untrack(() => (thread ? nameOf(thread) : ""));
   });
   function finish(save: boolean) {
     // Esc closes the field, and closing it blurs it: that blur must not save.
     if (!editing) return;
-    if (save && thread && text.trim() && text !== thread.title) api.rename(thread.id, text).catch(showError);
+    // The plan's ids it was started under stay in front, unseen, unless others are typed.
+    if (save && thread && text.trim() && text !== nameOf(thread)) api.rename(thread.id, (idsOf(text) ? "" : idsOf(thread.title)) + text).catch(showError);
     app.renaming = null;
   }
   const focus = (el: HTMLInputElement) => (el.focus(), el.select());
@@ -65,7 +68,7 @@
     <span class="grow" data-tauri-drag-region></span>
     {#each SIDES as s (s.id)}
       {@const on = shell.rightOpen && app.side === s.id}
-      <button class="side" class:on data-side={s.id} aria-pressed={on} title={on ? `Hide ${s.label}` : s.label} onclick={() => showSide(s.id)}><Glyph name={s.id} size={18} />{#if width > 560}{s.label}{/if}</button>
+      <button class="side" class:on data-side={s.id} aria-pressed={on} title={on ? `Hide ${s.label}` : s.label} onclick={() => showSide(s.id)}><Glyph name={s.id} size={18} />{#if width > 560}{s.label}{/if}{#if s.id === "reports" && news}<i class="news" title="Something unread"></i>{/if}</button>
     {/each}
     {#if !shell.rightOpen && !shell.remote}<WindowControls />{/if}
   {:else if !over}
@@ -175,6 +178,12 @@
   .side.on {
     background: var(--sunken);
     color: var(--ink);
+  }
+  .news {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--ink);
   }
   .wide :global(.controls) {
     margin-right: -8px;

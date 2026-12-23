@@ -224,7 +224,7 @@ fn main() {
                 }
                 if text.contains("propose workers") {
                     let input = json!({ "summary": "The parser first, then its docs.", "workers": [
-                        { "title": "Parser worker", "brief": "Write the parser, report done", "model": "sonnet", "effort": "high", "account": "sub", "files": ["parser.rs"] },
+                        { "title": "Parser worker", "section": "D01 S01", "brief": "Write the parser, report done", "model": "sonnet", "effort": "high", "account": "sub", "files": ["parser.rs"] },
                         { "title": "Docs worker", "brief": "Write the docs, report done", "model": "gpt-6.2-sol", "wave": 2 },
                     ] });
                     let answer = call_tool(&args, "propose_workers", input.clone());

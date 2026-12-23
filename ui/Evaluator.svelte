@@ -5,7 +5,7 @@
   import Composer from "./Composer.svelte";
   import Evaluations from "./Evaluations.svelte";
   import { api } from "./ipc";
-  import { isWorking } from "./projects";
+  import { isWorking, nameOf } from "./projects";
   import { chooseSeat, evaluations, openThread, root, seatOf, seatSetup, setupOf, showError, startChat } from "./store.svelte";
 
   const STARTERS: [string, string][] = [["Audit latest changes", "Audit the latest changes in this project and report findings in a compact table."], ["Verify test coverage", "Check what tests exist and flag any unverified behavior."]];
@@ -29,7 +29,7 @@
       <Evaluations />
       {#if own}
         <div class="section">Chat</div>
-        <button class="card chat-row" onclick={() => openThread(own!.id)}><b>{own.title}</b><small>{own.doing || (isWorking(own) ? "Working" : "Ready")}</small><Icon name="chevron-right" size={17} /></button>
+        <button class="card chat-row" onclick={() => openThread(own!.id)}><b>{nameOf(own)}</b><small>{own.doing || (isWorking(own) ? "Working" : "Ready")}</small><Icon name="chevron-right" size={17} /></button>
       {/if}
       {#if !shown.waiting.length && !seat}
         <div class="starters">{#each STARTERS as [label, words] (label)}<button class="pill" onclick={() => send(words).catch(showError)}>{label}</button>{/each}</div>

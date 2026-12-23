@@ -11,7 +11,7 @@ import EmberRight from "./EmberRight.svelte";
 import EmberSettings from "./EmberSettings.svelte";
 import { api, on, settings, type InitData, type Project, type Quota, type ThreadInfo, type Wake } from "./ipc";
 import Sidebar from "./Sidebar.svelte";
-import { app, ember, goBack, showError, takeCards, takeThreads, takeChoices } from "./store.svelte";
+import { app, ember, goBack, loadReports, showError, takeCards, takeThreads, takeChoices } from "./store.svelte";
 
 export const emberModule: ShellModule = {
   id: "ember",
@@ -41,6 +41,7 @@ export const emberModule: ShellModule = {
       on<Catalog>("catalog", (c) => (app.catalog = c)),
       on<Choices>("choices", takeChoices),
       on<{ items: Quota[] }>("quotas", (q) => (app.quotas = q.items)),
+      on("reports", loadReports),
       on<Project[]>("projects", (p) => {
         const s = settings();
         if (s) s.projects = p;

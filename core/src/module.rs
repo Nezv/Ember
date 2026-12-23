@@ -282,7 +282,20 @@ impl Module for Ember {
                 });
                 Ok(core.quotas.view())
             }
-            "reports" => Ok(crate::reports::list(Path::new(a["dir"].as_str().unwrap_or_default()), &project_threads(core, a))),
+            // The project's divisions; one that has none shows its report files.
+            "reports" => {
+                let root = Path::new(a["dir"].as_str().unwrap_or_default());
+                let divisions = crate::divisions::view(root, &core.read_marks(), None);
+                let files = if divisions.as_array().is_some_and(|l| l.is_empty()) { crate::reports::list(root) } else { json!([]) };
+                Ok(json!({ "divisions": divisions, "files": files }))
+            }
+            "division" => crate::divisions::view(Path::new(a["dir"].as_str().unwrap_or_default()), &core.read_marks(), Some(a["tag"].as_str().unwrap_or_default())).get(0).cloned().ok_or_else(|| "this report is not there any more".to_string()),
+            "division_read" => {
+                let sections: Vec<String> = a["sections"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
+                crate::divisions::read(Path::new(a["dir"].as_str().unwrap_or_default()), &core.read_marks(), a["tag"].as_str().unwrap_or_default(), &sections).map_err(err)?;
+                core.emit("reports", json!({}));
+                done
+            }
             "report" => crate::reports::read(Path::new(a["dir"].as_str().unwrap_or_default()), a["report"].as_str().unwrap_or_default(), &project_threads(core, a)).map_err(err),
             // A picture named in a report or a reply.
             "file_picture" => {

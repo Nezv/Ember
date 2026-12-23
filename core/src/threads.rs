@@ -115,6 +115,9 @@ pub struct ThreadInfo {
     /// The item of its project's plan it works under (`S023`); none = Unsorted, or no plan.
     #[serde(default)]
     pub item: Option<String>,
+    /// The section of the project's reports it works on (`D01 S01`, `divisions.rs`); several may share one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
     /// The title it had before it was sorted into an item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_title: Option<String>,
@@ -391,6 +394,8 @@ pub struct SpawnReq {
     pub title: Option<String>,
     /// The item of the folder's plan; checked by the caller (`item_title`).
     pub item: Option<String>,
+    /// The section of the reports it works on; none: the one its title starts with.
+    pub section: Option<String>,
     pub task: Option<String>,
     pub cwd: Option<String>,
     /// None: the defaults (the last model and effort chosen in the window).
@@ -840,6 +845,12 @@ impl Core {
                 Some(t) => short_title(t),
                 None => "New thread".into(),
             });
+        // The section is kept apart: a chat's name is plain words.
+        let (named, title) = match crate::divisions::tag_of(&title) {
+            Some((tag, rest)) if !rest.is_empty() => (Some(tag), rest.to_string()),
+            _ => (None, title),
+        };
+        let section = req.section.as_deref().and_then(|s| crate::divisions::tag_of(s).map(|(t, _)| t)).or(named);
         let id = {
             let mut reg = self.reg.lock().unwrap();
             let id = reg.next_id;
@@ -856,6 +867,7 @@ impl Core {
                 parent: req.parent,
                 title,
                 item: req.item.clone(),
+                section,
                 old_title: None,
                 sorted: true,
                 refiled: false,
@@ -1233,6 +1245,11 @@ impl Core {
 
     /// What Workstation tells a chat about its place, and nothing else: empty for a plain chat.
     /// The window shows it whole ("What was sent").
+    /// Which sections of the reports were read (`divisions.rs`).
+    pub fn read_marks(&self) -> std::path::PathBuf {
+        self.data_dir.join("reports_read.json")
+    }
+
     pub fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
         let project = info.project.clone().unwrap_or_else(|| self.get(info.id).and_then(|t| t.project).unwrap_or(info.cwd.clone()));
         let project = project.split(['/', '\\']).filter(|p| !p.is_empty()).next_back().unwrap_or("this project").to_string();
@@ -1248,7 +1265,7 @@ impl Core {
                 "- When you are finished, end with your report: what you changed and how you checked it, or what stopped you."
             }),
             Role::Orchestrator => ORCHESTRATOR_PROMPT.replace("{{PROPOSE}}", if tools { " with `propose_workers` (MCP server `tandem`)" } else {
-                " by writing a block that starts with ```dispatch and holds one JSON object: {\"summary\": \"…\", \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"wave\": 1}]}"
+                " by writing a block that starts with ```dispatch and holds one JSON object: {\"summary\": \"…\", \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"section\": \"D01 S01\", \"wave\": 1}]}"
             }),
         };
         let more = match (info.role, tools) {
@@ -1257,7 +1274,9 @@ impl Core {
         };
         // The person's own choice of style, not a limit: long answers stay possible when they ask.
         let more = if settings.concise && info.role == Role::Orchestrator { format!("{more}\n- Keep replies short and easy to scan on a phone, unless the person asks for more.") } else { more };
+        let reports = if info.role == Role::Worker { crate::divisions::told(Path::new(info.project.as_deref().unwrap_or(&info.cwd)), info.section.as_deref(), info.number) } else { String::new() };
         let mut text = text
+            .replace("{{SECTION}}", &reports)
             .replace("{{TOOLS}}", &more)
             .replace("{{APP}}", &self.settings_file.app_name())
             .replace("{{THREAD}}", &info.label())

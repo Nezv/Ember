@@ -3,7 +3,7 @@
 // phone it is the list, and the Orchestrator opens on top. Pure: test/nav.test.ts.
 
 export type Page = "chats" | "evaluator" | "reports" | "usage";
-export type Over = { kind: "thread"; id: number } | { kind: "orchestrator" } | { kind: "new" } | { kind: "report"; id: string; title: string } | { kind: "map" };
+export type Over = { kind: "thread"; id: number } | { kind: "orchestrator" } | { kind: "new" } | { kind: "report"; id: string; title: string } | { kind: "division"; id: string; at?: string } | { kind: "map" };
 
 export interface Nav {
   page: Page;

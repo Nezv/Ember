@@ -37,6 +37,9 @@ pub struct Plan {
     pub access: Access,
     /// The files it owns, from the project's folder.
     pub files: Vec<String>,
+    /// The section of the project's reports it works on (`D01 S01`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub section: Option<String>,
     /// Waves start one after another; the workers of one run side by side.
     pub wave: u32,
     /// The thread it became.
@@ -120,6 +123,11 @@ pub fn plan(v: &Value) -> anyhow::Result<Plan> {
         None => model.as_deref().and_then(Provider::of_model).unwrap_or_default(),
     };
     let model = model.or_else(|| provider.is_claude().then(|| crate::catalog::WORKER_MODEL.to_string()));
+    let title = text(v, "title").unwrap_or_else(|| brief.lines().next().unwrap_or("Worker").to_string());
+    let (named, title) = match crate::divisions::tag_of(&title) {
+        Some((tag, rest)) if !rest.is_empty() => (Some(tag), rest.to_string()),
+        _ => (None, title),
+    };
     let access = text(v, "access").or_else(|| text(v, "sandbox"));
     let access = match access {
         Some(a) => Access::parse(&a).ok_or_else(|| anyhow::anyhow!("access is full, write or read, not '{a}'"))?,
@@ -127,7 +135,8 @@ pub fn plan(v: &Value) -> anyhow::Result<Plan> {
         None => Access::Write,
     };
     Ok(Plan {
-        title: truncate(&text(v, "title").unwrap_or_else(|| brief.lines().next().unwrap_or("Worker").to_string()), 60),
+        title: truncate(&title, 60),
+        section: text(v, "section").and_then(|s| crate::divisions::tag_of(&s).map(|(t, _)| t)).or(named),
         brief,
         provider,
         model,
@@ -288,6 +297,7 @@ impl Core {
             parent: Some(card.thread),
             card: Some(card.id),
             title: Some(w.title.clone()),
+            section: w.section.clone(),
             task: Some(task),
             cwd: Some(card.project.clone()),
             config: Config { model: w.model.clone(), effort: w.effort.clone(), access: Some(w.access) },
@@ -520,7 +530,7 @@ mod tests {
 
     fn two_waves() -> Value {
         json!({ "summary": "Split it", "workers": [
-            { "title": "Parser", "brief": "Write the parser", "model": "sonnet", "effort": "high", "account": "sub", "files": ["a.rs"] },
+            { "title": "D01-S02 Parser", "brief": "Write the parser", "model": "sonnet", "effort": "high", "account": "sub", "files": ["a.rs"] },
             { "title": "Docs", "brief": "Write the docs", "model": "gpt-6.2-sol", "account": "main", "wave": 2 },
         ] })
     }
@@ -552,6 +562,7 @@ mod tests {
         let first = core.card(card.id).unwrap().workers[0].thread.unwrap();
         let t = core.get(first).unwrap();
         assert_eq!((t.account.as_str(), t.parent, t.card, t.model.as_deref()), ("sub", Some(o), Some(card.id), Some("sonnet")));
+        assert_eq!((t.title.as_str(), t.section.as_deref()), ("Parser", Some("D01 S02")), "the tag is kept apart from the name");
         let (_, p) = spawner.last();
         assert!(p.sent.lock().unwrap()[0].contains("Your files: a.rs"));
         core.report(first, "done", "Parsed.", None).unwrap();

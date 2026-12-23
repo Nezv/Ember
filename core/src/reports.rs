@@ -1,5 +1,6 @@
-//! A project's reports: what its threads reported, and the Markdown reports its folders hold
-//! (`reports/`, `docs/reports/`, and `*report*.md` beside the plan), newest first.
+//! Reports as single files. A project's reports are its divisions (`divisions.rs`); one that has none
+//! shows the Markdown its folders hold (`reports/`, `docs/reports/`, `*report*.md` beside the plan),
+//! newest first. What a thread reported is read from its chat (`thread:<id>`).
 
 use std::path::{Path, PathBuf};
 
@@ -58,21 +59,14 @@ fn when(p: &Path) -> u64 {
     p.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64)
 }
 
-pub fn list(root: &Path, threads: &[ThreadInfo]) -> Value {
-    let mut out: Vec<(u64, Value)> = threads
-        .iter()
-        .filter_map(|t| {
-            let r = t.report.as_ref()?;
-            Some((r.at, json!({ "id": format!("thread:{}", t.id), "thread": t.id, "number": t.number, "title": t.title, "status": r.status, "about": preview(&r.summary), "at": r.at })))
-        })
-        .collect();
-    out.extend(files(root).into_iter().map(|p| {
+pub fn list(root: &Path) -> Value {
+    let mut out: Vec<(u64, Value)> = files(root).into_iter().map(|p| {
         let head: String = std::fs::read(&p).map(|b| String::from_utf8_lossy(&b[..b.len().min(4096)]).into_owned()).unwrap_or_default();
         let title = head.lines().find_map(|l| l.strip_prefix("# ")).map(|t| t.trim().to_string()).unwrap_or_else(|| p.file_stem().unwrap_or_default().to_string_lossy().into_owned());
         let rel = p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\', "/");
         let at = when(&p);
-        (at, json!({ "id": format!("file:{rel}"), "title": title, "status": "file", "file": rel, "about": preview(&head), "at": at }))
-    }));
+        (at, json!({ "id": format!("file:{rel}"), "title": title, "file": rel, "about": preview(&head), "at": at }))
+    }).collect();
     out.sort_by(|a, b| b.0.cmp(&a.0));
     out.truncate(MOST);
     Value::Array(out.into_iter().map(|(_, v)| v).collect())
@@ -135,7 +129,7 @@ mod tests {
         std::fs::create_dir_all(d.path().join("reports/deep")).unwrap();
         std::fs::write(d.path().join("reports/deep/a.md"), "# The lamp\n\nIt works.\n").unwrap();
         std::fs::write(d.path().join("secret.md"), "no").unwrap();
-        let l = list(d.path(), &[]);
+        let l = list(d.path());
         assert_eq!(l.as_array().map(Vec::len), Some(1));
         assert_eq!((l[0]["title"].as_str(), l[0]["about"].as_str(), l[0]["file"].as_str()), (Some("The lamp"), Some("It works."), Some("reports/deep/a.md")));
         assert!(read(d.path(), l[0]["id"].as_str().unwrap(), &[]).unwrap()["text"].as_str().unwrap().contains("It works."));

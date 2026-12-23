@@ -177,6 +177,7 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
               "task": { "type": "string", "description": "The whole brief: goal, files, constraints, how to check it. The worker knows nothing else." },
               "item": { "type": "string", "description": "Optional: the item of the folder's PROGRESS.md (e.g. S023) or a fix of FIXES.md (e.g. F002) it works under; the project's map shows it there." },
               "title": { "type": "string", "description": "A short name, at most 4 words when paired with an item; default: from the task." },
+              "section": { "type": "string", "description": "Optional: the section of the project's reports it works on, like 'D01 S01' (reports/D01_*.md); it rewrites that section when it is done." },
               "account": { "type": "string", "enum": accounts, "description": "Which account runs it ('main', 'sub', or 'auto')." },
               "cwd": { "type": "string", "description": "Folder to work in; default: the app's project folder." },
               "model": model,
@@ -255,7 +256,8 @@ fn seat_tools(core: &Core) -> Vec<Value> {
         "inputSchema": { "type": "object", "properties": {
             "summary": { "type": "string", "description": "The split in a line or two, for the top of the card." },
             "workers": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
-                "title": { "type": "string", "description": "A short name." },
+                "title": { "type": "string", "description": "A short name in plain words, no ids." },
+                "section": { "type": "string", "description": "The section of the project's reports it works on, like 'D01 S01' (reports/D01_*.md); it rewrites that section when it is done. Several may share one." },
                 "brief": { "type": "string", "description": "The whole task, to stand alone: goal, files, limits, how to check it. The worker sees nothing else." },
                 "provider": { "type": "string", "enum": ["claude", "codex", "gemini"], "description": "Default: the one the model belongs to, else claude." },
                 "model": { "type": "string", "description": format!("One of: {}. Default: sonnet.", models_line(core)) },
@@ -441,6 +443,7 @@ async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Re
                 account,
                 title,
                 item,
+                section: args["section"].as_str().map(String::from),
                 task: Some(task.to_string()),
                 cwd: Some(cwd),
                 config: config_of(args),

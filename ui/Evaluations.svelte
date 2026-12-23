@@ -6,6 +6,7 @@
   import * as evals from "./evals";
   import { api } from "./ipc";
   import Logo from "./Logo.svelte";
+  import { nameOf } from "./projects";
   import { app, clock, evaluations, openThread, root, showError } from "./store.svelte";
 
   let { leave = () => {} }: { /** Before another page shows. */ leave?: () => void } = $props();
@@ -15,7 +16,7 @@
   let peek = $state<Record<number, string>>({});
   let menu = $state<{ x: number; y: number; b: evals.Batch; id: number } | null>(null);
   const thread = (id: number) => app.threads.find((t) => t.id === id);
-  const name = (id: number) => thread(id)?.title ?? `Thread ${id}`;
+  const name = (id: number) => { const t = thread(id); return t ? nameOf(t) : `Thread ${id}`; };
   /** The first words of a report or a verdict, without its marks. */
   const words = (s?: string | null) => (s ?? "").replace(/^[#>\s*-]+/gm, "").replace(/[*`|]/g, "").trim();
 

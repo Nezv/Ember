@@ -5,6 +5,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Access, Catalog, Choices } from "./catalog";
 import type { Card } from "./dispatch";
+import type { Division } from "./divisions";
 import type { Batch } from "./evals";
 import type { MapData } from "./map";
 import { moduleCall, saveSettings, shell, type Settings } from "@shell/shell.svelte";
@@ -43,6 +44,8 @@ export interface ThreadInfo {
   sessionId: string;
   status: Status;
   busy: boolean;
+  /** The section of the project's reports it works on: `D01 S01`. */
+  section?: string;
   /** Cut short in the lists. */
   report: Report | null;
   startedAt: number;
@@ -194,16 +197,18 @@ export interface Quota {
   seenAt: number;
 }
 
+/** A report file of a project that has no divisions. */
 export interface ReportRow {
   id: string;
   title: string;
-  /** done, blocked, failed, or "file". */
-  status: string;
   about: string;
   at: number;
-  thread?: number;
-  number?: number;
-  file?: string;
+  file: string;
+}
+
+export interface Reports {
+  divisions: Division[];
+  files: ReportRow[];
 }
 
 export interface Folder {
@@ -285,7 +290,11 @@ export const api = {
   setWake: (id: number, at: number, prompt = "") => call("wake_set", { id, at, prompt }),
   cancelWake: (id: number) => call("wake_cancel", { id }),
   quotas: (refresh = false) => call<{ items: Quota[]; refreshing: boolean }>("quotas", { refresh }),
-  reports: (dir: string) => call<ReportRow[]>("reports", { dir }),
+  reports: (dir: string) => call<Reports>("reports", { dir }),
+  /** One division, with its sections' text. */
+  division: (dir: string, tag: string) => call<Division>("division", { dir, tag }),
+  /** Marks sections as read, on every device; none named = all of the division. */
+  divisionRead: (dir: string, tag: string, sections: string[]) => call("division_read", { dir, tag, sections }),
   report: (dir: string, report: string) => call<{ title: string; text: string; folder: string }>("report", { dir, report }),
   /** A picture named in a report or a reply, as a `data:` address. */
   filePicture: (folder: string, name: string) => call<string>("file_picture", { folder, name }),

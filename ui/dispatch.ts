@@ -11,6 +11,8 @@ export interface Worker {
   account: string | null;
   access: Access;
   files: string[];
+  /** The section of the reports it works on: `D01 S01`. */
+  section?: string;
   wave: number;
   thread: number | null;
   /** done, blocked, failed or stopped. */

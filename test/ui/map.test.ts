@@ -102,7 +102,7 @@ flow("a thread named after an item is on the map; its box opens the chat, Back r
   await app.press("Escape");
   await app.until(`!document.querySelector("div.map .box.dim")`, "Esc clears it");
   await app.click("div.map .box", "002");
-  await app.until(`document.querySelector(".head .title")?.textContent === "S002 Lamps"`, "the chat");
+  await app.until(`document.querySelector(".head .title")?.textContent === "Lamps"`, "the chat, by its words");
   await app.click(".head .back");
   await app.until(`document.querySelector("div.map .area")`, "the map again");
 });

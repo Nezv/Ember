@@ -2,6 +2,7 @@
 // thread list with its filter and History, the panes, the quotas, closing and opening the app again.
 // Real core, fake claude, headless Edge (driver.ts).
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { workflows, type App } from "./driver.ts";
 
@@ -217,17 +218,97 @@ flow("the phone's Quotas: every name, when each window resets, and the whole hei
   }
 });
 
-flow("Reports: a card each with the mark of the model that wrote it; a press opens it in the page", async (app) => {
+const ZOMBIES = `# D01 · Zombies & Enemy Groups
+
+## S01 · Zombie Models
+> 2026-12-19 · #2
+
+Every zombie is the same mesh.
+
+![A group at 4 m](pictures/g.svg)
+
+### Details
+
+| Thing | Value |
+|---|---|
+| Triangles | 29,590 |
+
+### Open
+
+- Six classes share it.
+
+## S02 · Zombie Animations
+> 2026-12-21
+
+Five clips move the body.
+`;
+function reports(app: App) {
+  const dir = path.join(app.project("Alpha"), "reports");
+  fs.mkdirSync(path.join(dir, "pictures"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "D01_zombies.md"), ZOMBIES);
+  fs.writeFileSync(path.join(dir, "D02_city.md"), "# D02 · City & Points of Interest\n");
+  fs.writeFileSync(path.join(dir, "pictures", "g.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100"/></svg>');
+  return path.join(dir, "D01_zombies.md");
+}
+
+flow("Reports: the project's divisions by name; sections open, are read once, and are unread again when an agent rewrites them", async (app) => {
+  const file = reports(app);
+  await app.click('.head [data-side="reports"]');
+  await app.until(`document.querySelectorAll("aside.right [data-division]").length === 2`, "two divisions", 12000);
+  assert.deepEqual(await app.texts("aside.right [data-division] b"), ["Zombies & Enemy Groups", "City & Points of Interest"], "exactly their names");
+  assert.equal(await app.text('[data-division="D01"] .top i'), "2");
+  await app.click('[data-division="D01"]');
+  assert.equal(await app.shown(), "Zombies & Enemy Groups");
+  await app.until(`document.querySelectorAll("[data-section]").length === 2`, "its sections");
+  assert.equal(await app.count("[data-section] .text"), 0, "closed at first");
+  await app.click('[data-section="S01"] .head');
+  await app.until(`document.querySelector('[data-section="S01"] img')?.naturalWidth === 300`, "its picture");
+  const off = await app.js<number>(`(() => { const i = document.querySelector('[data-section="S01"] img').getBoundingClientRect(), t = document.querySelector('[data-section="S01"] .text').getBoundingClientRect(); return Math.abs((i.left + i.right) / 2 - (t.left + t.right) / 2); })()`);
+  assert.ok(off < 2, `in the middle: ${off} px off`);
+  assert.deepEqual(await app.texts('[data-section="S01"] .fold'), ["Details", "Open1"]);
+  assert.equal(await app.count('[data-section="S01"] table'), 0, "the numbers open on a press");
+  await app.click('[data-section="S01"] .fold', "Details");
+  assert.equal(await app.count('[data-section="S01"] table'), 1);
+  await app.until(`document.querySelector('[data-division="D01"] .top i')?.textContent === "1" && !document.querySelector('[data-section="S01"].unread')`, "read");
+  await app.click('[data-section="S01"] img');
+  await app.until(`document.querySelector('[aria-label="Picture"]')`, "large");
+  await app.press("Escape");
+  await app.until(`!document.querySelector('[aria-label="Picture"]')`, "closed");
+  await app.click(".pill", "Mark all read");
+  await app.until(`!document.querySelector('[data-division="D01"] .top i') && !document.querySelector(".head .news")`, "nothing unread");
+  // An agent rewrites a section: unread again, with the new words, on the phone too.
+  fs.writeFileSync(file, ZOMBIES.replace("Five clips", "Nine clips"));
+  await app.until(`document.querySelector('[data-section="S02"].unread')?.textContent.includes("Nine clips")`, "unread again", 12000);
+  assert.equal(await app.count('[data-section="S01"].unread'), 0);
+  const phone = await app.phone();
+  try {
+    await phone.until(`document.querySelector('.bottom [data-page="reports"] .news')`, "a dot on the phone's bar", 12000);
+    await phone.click('.bottom [data-page="reports"]');
+    await phone.click('[data-division="D01"]');
+    await phone.click('[data-section="S02"] .head');
+    await app.until(`!document.querySelector('[data-section="S02"].unread')`, "read on the phone is read here");
+    assert.equal(await phone.js(`document.documentElement.scrollWidth <= innerWidth`), true);
+    assert.deepEqual(phone.problems, []);
+  } finally {
+    await phone.close();
+  }
+});
+
+flow("a worker's section: on its card by name, told to it, kept out of its chat's name, and reached from its menu", async (app) => {
+  reports(app);
+  await app.until(`document.querySelector(".head .news")`, "the reports", 12000);
   await app.say("Please propose workers for the parser");
+  await app.until(`document.querySelector(".card .runs")?.textContent.includes("Zombie Models")`, "the section on the card");
   await app.click(".card .run");
   await app.until(`document.querySelectorAll('.item[data-ended="true"]').length === 2`, "both workers ended", 20000);
   await app.press("Escape");
-  await app.click('.head [data-side="reports"]');
-  await app.until(`document.querySelectorAll('aside.right [data-report^="thread:"]').length >= 1`, "a worker's report");
-  assert.equal(await app.count('aside.right [data-report^="thread:"] .logo'), await app.count('aside.right [data-report^="thread:"]'), "a mark on every one");
-  const title = await app.text('aside.right [data-report^="thread:"] b');
-  await app.click('aside.right [data-report^="thread:"]');
-  assert.equal(await app.shown(), title);
+  const l = (await app.launches()).find((x) => x.args.includes("--append-system-prompt-file") && app.read(x.args[x.args.indexOf("--append-system-prompt-file") + 1]).includes("You are a worker"))!;
+  assert.match(app.read(l.args[l.args.indexOf("--append-system-prompt-file") + 1]), /Yours is section `S01` · Zombie Models of `reports\/D01_zombies\.md`/);
+  await app.click(".side .row", "Parser worker");
+  assert.equal(await app.shown(), "Parser worker");
+  await app.menu("Report: Zombie Models");
+  await app.until(`document.querySelector('[data-section="S01"] .text')`, "its section, open");
+  assert.equal(await app.count('[data-section="S01"] .logo'), 1, "whose model wrote it: thread #2 did");
 });
 
 flow("each seat has its own model, chosen in its message box; Concise is in Reports", async (app) => {

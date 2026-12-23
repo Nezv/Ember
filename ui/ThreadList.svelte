@@ -66,7 +66,7 @@
         oncontextmenu={(e) => (e.preventDefault(), release(), (menu = { x: e.clientX, y: e.clientY, t }))}
       >
         <span class="text">
-          <span class="name">{#if rules.isWorking(t) || rules.needsYou(t)}<span class="live" class:asks={rules.needsYou(t)}></span>{/if}{t.title}</span>
+          <span class="name">{#if rules.isWorking(t) || rules.needsYou(t)}<span class="live" class:asks={rules.needsYou(t)}></span>{/if}{rules.nameOf(t)}</span>
           {#if does}<span class="does">{does}</span>{/if}
         </span>
         <span class="when">{t.tasks && rules.isWorking(t) ? `${t.tasks[0]}/${t.tasks[1]}` : when(t)}</span>

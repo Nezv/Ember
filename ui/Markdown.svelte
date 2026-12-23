@@ -6,7 +6,9 @@
 
   import { api } from "./ipc";
 
-  let { text, folder = "" }: { text: string; /** Where the pictures it names are looked for. */ folder?: string } = $props();
+  let { text, folder = "", report = false }: { text: string; /** Where the pictures it names are looked for. */ folder?: string; /** Pictures in the middle with their captions, wide tables scroll. */ report?: boolean } = $props();
+  /** The picture open over the window. */
+  let big = $state<{ src: string; alt: string } | null>(null);
 
   const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -21,7 +23,8 @@
       image({ href, text }) {
         const web = /^(https?|data):/i.test(href);
         const alt = escape(text || href).replace(/"/g, "&quot;");
-        return web ? `<a href="${escape(href).replace(/"/g, "&quot;")}">${alt}</a>` : `<img data-file="${escape(href).replace(/"/g, "&quot;")}" alt="${alt}">`;
+        const img = `<img data-file="${escape(href).replace(/"/g, "&quot;")}" alt="${alt}">`;
+        return web ? `<a href="${escape(href).replace(/"/g, "&quot;")}">${alt}</a>` : report ? `<span class="figure">${img}<span class="caption">${escape(text)}</span></span>` : img;
       },
     },
   });
@@ -37,18 +40,65 @@
   });
 
   function click(e: MouseEvent) {
+    if (report && e.target instanceof HTMLImageElement && e.target.src) return void (big = { src: e.target.src, alt: e.target.alt });
     const a = (e.target as HTMLElement).closest("a");
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
     if (/^https?:\/\//i.test(href)) openUrl(href).catch(() => {});
   }
+  function esc(e: KeyboardEvent) {
+    if (!big || e.key !== "Escape") return;
+    e.stopPropagation();
+    big = null;
+  }
 </script>
 
+<svelte:window onkeydowncapture={esc} />
+
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="md selectable" bind:this={box} onclick={click}>{@html html}</div>
+<div class="md selectable" class:report bind:this={box} onclick={click}>{@html html}</div>
+{#if big}<!-- svelte-ignore a11y_click_events_have_key_events --><div class="big" role="dialog" aria-label="Picture" tabindex="-1" onclick={() => (big = null)}><img src={big.src} alt={big.alt} /></div>{/if}
 
 <style>
+  .report :global(.figure) {
+    display: block;
+    margin: 6px 0 10px;
+    text-align: center;
+  }
+  .report :global(.figure img) {
+    display: block;
+    margin: 0 auto;
+    cursor: zoom-in;
+  }
+  .report :global(.caption) {
+    display: block;
+    margin-top: 5px;
+    font-size: 12.5px;
+    line-height: 1.4;
+    color: var(--muted);
+  }
+  .report :global(table) {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  .big {
+    position: fixed;
+    inset: 0;
+    z-index: 65;
+    display: grid;
+    place-items: center;
+    padding: 12px;
+    background: rgba(0, 0, 0, 0.88);
+    cursor: zoom-out;
+  }
+  .big img {
+    max-width: 100%;
+    max-height: calc(100dvh - 24px);
+    object-fit: contain;
+  }
   .md :global(img) {
     max-width: 100%;
     max-height: 60vh;

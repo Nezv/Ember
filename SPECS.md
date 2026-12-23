@@ -54,6 +54,11 @@ These entries came from Tandem's SPECS when it was split (2026-12-03), with thei
   - supersedes: D33's "No need for explicit "Main" or "Codex"" (the names are back), D27's and D30's tabs on the phone (B has the bottom bar alone)
   - note (agent): B = the chat's choices inside its message box, New thread as the list's first row, one way around on the phone (Chats, Evaluator, Reports, Quotas). The right pane's toggle: one button for Quotas and one for Reports, each opens the pane on its page and closes it when pressed again.
 
+- **D37** · 2026-12-23 · "Tags in chats, these P333 style tags, I need changes on them, it's weird and we might drop them, the idea that reports should have tags is best, in an ideal world, agents with defined tasks would create/edit a specific section in an already existing markdown. [...] they should be very few, per theme and display exactly these names, Zombies & Enemy Groups, City & Points of Interest, Survivors & Wardrobe, Buildings & Looting, Sound & Visual Effects, Quality & Performance, so on, displayed as these names, they may have read or unread statuses, for their sub sections that the agents edit or create, which are collapsible, sections should be concise since it works as a preview. The HTML if still exists should be dropped and ingested. Images in them are all centralized. [...] 4 agents could be working on D01 S01 [...] D as in Division and S as in Section." · chat 2026-12-23
+  - supersedes: the ids in front of chat names of D8 and D11 (the plan and the map keep theirs)
+  - note (agent): a chat's name shows without `P370`, `S012`, `F002`; what it works on is kept apart as its section. D07 Weapons & Combat and D08 Play & Controls in Make Alive are the agent's, for what fits none of the six.
+- **D38** · 2026-12-23 · "ensure that the latest version lives in Workstation, then we'd git the repos inside Workstation, not GitHub, we'd have Workstation's organization and still have individual git. Once this is done, we're deleting the duplicate projects in GitHub" · chat 2026-12-23
+
 ## References
 
 - **R1** · `library/reference/ref_project_map.png` · the project map's look: a central box with the system, coloured boxes around it, orthogonal connector lines with short labels (D10)

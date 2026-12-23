@@ -2,16 +2,17 @@
   // The phone's one way around: Chats, Evaluator (with how many wait), Reports, Quotas.
   import Glyph from "./Glyph.svelte";
   import type { Page } from "./nav";
-  import { app, goPage, waitingCount } from "./store.svelte";
+  import { app, goPage, unreadReports, waitingCount } from "./store.svelte";
 
   const PAGES: { id: Page; label: string }[] = [{ id: "chats", label: "Chats" }, { id: "evaluator", label: "Evaluator" }, { id: "reports", label: "Reports" }, { id: "usage", label: "Quotas" }];
   let waiting = $derived(waitingCount());
+  let news = $derived(unreadReports());
 </script>
 
 <nav class="bottom" aria-label="Pages">
   {#each PAGES as p (p.id)}
     <button data-page={p.id} title={p.label} aria-current={app.nav.page === p.id} class:on={app.nav.page === p.id} onclick={() => goPage(p.id)}>
-      <span class="shape"><Glyph name={p.id} />{#if p.id === "evaluator" && waiting}<i>{waiting}</i>{/if}</span>
+      <span class="shape"><Glyph name={p.id} />{#if p.id === "evaluator" && waiting}<i>{waiting}</i>{:else if p.id === "reports" && news}<i class="news" title="Something unread"></i>{/if}</span>
       <span class="label">{p.label}</span>
     </button>
   {/each}
@@ -64,5 +65,13 @@
     color: var(--paper);
     font: 700 11.5px/20px var(--sans);
     text-align: center;
+  }
+  .news {
+    top: 3px;
+    left: 38px;
+    min-width: 0;
+    width: 8px;
+    height: 8px;
+    padding: 0;
   }
 </style>

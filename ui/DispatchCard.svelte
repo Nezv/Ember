@@ -58,6 +58,8 @@
     const p = cat.provider(app.catalog, w.provider);
     return [modelLabel(s.model), cat.EFFORT_LABEL[s.effort ?? ""], p?.accounts.length ? (w.account ? accountLabel(w.account) : "Auto") : p?.label, w.access === "full" ? "" : cat.ACCESS_LABEL[w.access]].filter(Boolean).join(" · ");
   }
+  /** The section of the reports it works on, by its name. */
+  const sectionName = (tag: string) => app.reports.divisions.flatMap((d) => d.sections.filter((s) => `${d.tag} ${s.tag}` === tag).map((s) => s.name))[0] ?? tag;
   const thread = (w: Worker) => (w.thread === null ? undefined : app.threads.find((t) => t.id === w.thread));
 </script>
 
@@ -94,7 +96,7 @@
             {#if pending}<button class="btn small" onclick={() => edit(at)}>Edit</button>
             {:else if w.thread !== null}<button class="btn small" onclick={() => openThread(w.thread!)}>#{t?.number ?? w.thread}</button>{/if}
           </div>
-          <div class="runs">{runs(w)}{#if w.files.length}{" · "}{w.files.length} file{w.files.length === 1 ? "" : "s"}{/if}</div>
+          <div class="runs">{runs(w)}{#if w.section}{" · "}{sectionName(w.section)}{/if}{#if w.files.length}{" · "}{w.files.length} file{w.files.length === 1 ? "" : "s"}{/if}</div>
           {#if t?.doing}<div class="doing">{t.doing}{#if t.tasks}{" · "}{t.tasks[0]}/{t.tasks[1]}{/if}</div>{/if}
           {#if w.error}<div class="error">{w.error}</div>{/if}
           {#if open[at]}

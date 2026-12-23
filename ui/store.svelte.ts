@@ -3,7 +3,8 @@
 import * as cat from "./catalog";
 import type { Catalog, Choices, Setup } from "./catalog";
 import type { Card } from "./dispatch";
-import { api, settings, type Opening, type Picture, type Project, type Quota, type SeatRole, type ThreadInfo, type Wake } from "./ipc";
+import { api, settings, type Opening, type Picture, type Project, type Quota, type Reports, type SeatRole, type ThreadInfo, type Wake } from "./ipc";
+import { unread } from "./divisions";
 import * as evals from "./evals";
 import * as nav from "./nav";
 import * as rules from "./projects";
@@ -29,6 +30,8 @@ export const app = $state({
   /** What new chats start with, the same on every device. */
   choices: { provider: "claude", choices: {} } as Choices,
   quotas: [] as Quota[],
+  /** The project's reports: its divisions, with what is unread in them. */
+  reports: { divisions: [], files: [] } as Reports,
   /** Which threads the list shows: "all", one account's, or one provider's. */
   filter: saved<string>("filter", "all"),
   /** The project this device looks at: each looks where it wants to. */
@@ -314,6 +317,15 @@ export function awaitEvaluation(id: number) {
 
 /** How many threads wait to be evaluated in the project. */
 export const waitingCount = () => evaluations().waiting.reduce((n, w) => n + w.batch.threads.length, 0);
+
+/** The project's reports as they are now. They are files, and agents write in them at any time. */
+export function loadReports() {
+  const dir = root();
+  api.reports(dir).then((r) => {
+    if (dir === root() && JSON.stringify(r) !== JSON.stringify(app.reports)) app.reports = r;
+  }).catch(() => {});
+}
+export const unreadReports = () => app.reports.divisions.some((d) => unread(d));
 
 let asked = 0;
 /** The other providers' limits: asked for when something shows them, at most every few minutes. */

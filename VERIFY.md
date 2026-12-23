@@ -166,3 +166,12 @@ In use after Workstation is closed (Quit in the tray menu) and opened again.
   - make: node test/ui/_look.ts .probe/shot dark phone
 - [ ] **blend-evaluator** · The Evaluator's page — what waits, Evaluate for each and for all, the last verdict; the ⋮ of a thread splits it off, joins it to another or takes it off.
   - make: node --test test/ui/work.test.ts
+
+## Reports (S018)
+
+In use after Workstation is closed (Quit in the tray menu) and opened again.
+
+- [ ] **reports-divisions** · Make Alive's reports — eight cards by name; a section opens on a press and is read from then on; its pictures stand in the middle and open large.
+  - make: node --test --test-name-pattern "Reports" test/ui/app.test.ts
+- [ ] **reports-worker** · A real worker rewrites its section — run a card whose worker has a section, then see that section unread with what it did and its company's mark.
+  - make: node --test --test-name-pattern "worker's section" test/ui/app.test.ts

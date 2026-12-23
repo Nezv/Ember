@@ -14,6 +14,7 @@
   import { api, attach, type ThreadInfo } from "./ipc";
   import Markdown from "./Markdown.svelte";
   import type { Shot } from "./pictures";
+  import { nameOf } from "./projects";
   import Steps from "./Steps.svelte";
   import { app, awaitEvaluation, change, chooseSeat, clock, open, openThread, seatOf, setupOf, showError } from "./store.svelte";
   import Thumbs from "./Thumbs.svelte";
@@ -188,7 +189,7 @@
           </details>
           {#if t}
             <div class="quick">
-              {#if t.report}<button class="pill strong" onclick={() => open({ kind: "report", id: `thread:${t.id}`, title: t.title })}>View Report ↗</button>{/if}
+              {#if t.report}<button class="pill strong" onclick={() => open({ kind: "report", id: `thread:${t.id}`, title: nameOf(t) })}>View Report ↗</button>{/if}
               <button class="pill" onclick={() => openThread(t.id)}>Open Thread ↗</button>
               <button class="pill" onclick={() => awaitEvaluation(t.id)}>Evaluate…</button>
             </div>

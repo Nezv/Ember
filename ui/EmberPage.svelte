@@ -4,6 +4,7 @@
   import BottomBar from "./BottomBar.svelte";
   import ChatView from "./ChatView.svelte";
   import EvaluateSheet from "./EvaluateSheet.svelte";
+  import Division from "./Division.svelte";
   import Evaluator from "./Evaluator.svelte";
   import Header from "./Header.svelte";
   import MapView from "./MapView.svelte";
@@ -14,7 +15,7 @@
   import Reports from "./Reports.svelte";
   import SeatEmpty from "./SeatEmpty.svelte";
   import Sent from "./Sent.svelte";
-  import { app, current, keep, root, shell } from "./store.svelte";
+  import { app, current, keep, loadReports, root, shell } from "./store.svelte";
   import ThreadList from "./ThreadList.svelte";
 
   let over = $derived(top(app.nav));
@@ -25,6 +26,13 @@
     const side = widen(app.nav);
     if (side) (app.side = side), keep("side", side);
   });
+  // The reports are files: looked at again while the window is in sight, and at once in another project.
+  $effect(() => {
+    void root();
+    loadReports();
+    const again = setInterval(() => document.hidden || loadReports(), 5000);
+    return () => clearInterval(again);
+  });
 </script>
 
 <div class="ember page" class:wide={!shell.narrow}>
@@ -32,6 +40,7 @@
   {#if app.ready}
     {#if over?.kind === "new"}<NewThread />
     {:else if over?.kind === "map"}<MapView />
+    {:else if over?.kind === "division"}{#key over.id}<Division tag={over.id} at={over.at} />{/key}
     {:else if over?.kind === "report"}{#key over.id}<Report id={over.id} />{/key}
     {:else if thread}<ChatView {thread} />
     {:else if over?.kind === "thread"}<p class="gone">This thread is not in the list any more.</p>

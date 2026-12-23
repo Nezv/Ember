@@ -37,6 +37,15 @@ export function isEnded(t: ThreadInfo): boolean {
   return t.status === "exited" || !!t.archived;
 }
 
+/** The plan's ids a title starts with (`P370 `, `S012-S014 `), which say nothing to a person. */
+export function idsOf(title: string): string {
+  const m = /^(?:[A-Z]\d{3}[a-z]?(?![A-Za-z0-9])[\s:·,–-]*)+/.exec(title)?.[0] ?? "";
+  return m.length < title.length ? m : "";
+}
+
+/** What a chat is called: its title's words. */
+export const nameOf = (t: { title: string }): string => t.title.slice(idsOf(t.title).length);
+
 /** The Orchestrator and the Evaluator: they have their own place at the top. */
 export function isSeat(t: ThreadInfo): boolean {
   return t.role === "orchestrator" || t.role === "evaluator";
