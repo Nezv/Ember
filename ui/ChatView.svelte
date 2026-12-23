@@ -257,7 +257,7 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    font-size: 15px;
+    font-size: var(--f15);
   }
   .down {
     position: sticky;
@@ -314,7 +314,7 @@
   }
   .note {
     align-self: center;
-    font-size: 12px;
+    font-size: var(--f12);
     color: var(--muted);
     background: var(--panel);
     border: 1px solid var(--line);
@@ -332,7 +332,7 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    font-size: 12px;
+    font-size: var(--f12);
     color: var(--muted);
     margin: 8px 0;
   }
@@ -347,7 +347,7 @@
     border-radius: 12px;
     background: var(--panel);
     padding: 8px 12px;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
   }
   .notice summary {
     display: flex;
@@ -374,13 +374,13 @@
   }
   .wake {
     width: calc(100% - 28px);
-    max-width: 756px;
+    max-width: calc(var(--col, 784px) - 28px);
     margin: 0 auto 6px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--ink-2);
     border: 1px solid var(--line);
     border-radius: 14px;
@@ -394,6 +394,6 @@
     border-radius: 10px;
     padding: 5px 14px;
     cursor: pointer;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
   }
 </style>

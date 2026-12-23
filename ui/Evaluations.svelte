@@ -96,19 +96,19 @@
 
 <style>
   .evaluations {
-    font: 14px/1.4 var(--sans);
+    font: var(--f14)/1.4 var(--sans);
   }
   .bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
     padding: 2px 2px 12px;
-    font-size: 15px;
+    font-size: var(--f15);
   }
   .all {
     padding: 9px 15px;
     border-radius: 18px;
-    font-size: 13px;
+    font-size: var(--f13);
   }
   .card {
     border-radius: 18px;
@@ -151,7 +151,7 @@
     text-overflow: ellipsis;
   }
   small {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--muted);
   }
   .more {
@@ -161,7 +161,7 @@
     border-color: var(--rule);
     border-radius: 17px;
     padding: 8px 14px;
-    font-size: 13px;
+    font-size: var(--f13);
   }
   .go:hover:not(:disabled) {
     background: var(--panel);
@@ -173,7 +173,7 @@
     overflow: auto;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font: 11.5px/1.5 var(--mono);
+    font: var(--f11-5)/1.5 var(--mono);
     background: var(--panel);
     border-radius: 10px;
     padding: 10px;
@@ -206,7 +206,7 @@
     line-clamp: 1;
     overflow: hidden;
     margin-top: 4px;
-    font-size: 13px;
+    font-size: var(--f13);
     color: var(--muted);
   }
   .first .said {

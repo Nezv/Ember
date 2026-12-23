@@ -44,7 +44,7 @@
   }
   p {
     margin: 9px 0 17px;
-    font-size: 13.5px;
+    font-size: var(--f13-5);
     color: var(--muted);
   }
   .starters {

@@ -74,13 +74,13 @@
     flex-direction: column;
     justify-content: center;
     width: 100%;
-    min-height: 36px;
+    min-height: 32px;
     border: none;
     background: none;
-    border-radius: 12px;
-    padding: 7px 10px;
+    border-radius: 9px;
+    padding: 5px 10px;
     text-align: left;
-    font: 700 13.5px/1.3 var(--sans);
+    font: 700 var(--f13-5)/1.3 var(--sans);
     cursor: pointer;
   }
   .new {
@@ -95,7 +95,7 @@
     margin-left: -2px;
   }
   .does {
-    font: 400 12px/1.35 var(--sans);
+    font: 400 var(--f12)/1.35 var(--sans);
     color: var(--ink-2);
     white-space: nowrap;
     overflow: hidden;
@@ -120,7 +120,7 @@
     border-radius: 10px;
     background: var(--ink);
     color: var(--paper);
-    font: 700 11.5px/20px var(--sans);
+    font: 700 var(--f11-5)/20px var(--sans);
     text-align: center;
   }
   .go:hover,

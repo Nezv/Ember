@@ -55,7 +55,7 @@
   }
   header {
     padding: 12px 12px 6px 20px;
-    font-size: 16px;
+    font-size: var(--f16);
   }
   footer {
     padding: 8px 14px 14px 12px;

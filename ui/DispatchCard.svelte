@@ -125,7 +125,7 @@
     border-radius: 18px;
     padding: 12px 14px;
     background: var(--surface);
-    font-size: 13px;
+    font-size: var(--f13);
   }
   .card.live {
     border-color: var(--ink);
@@ -139,7 +139,7 @@
   .state {
     margin-left: auto;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .summary {
     margin: 4px 0 0;
@@ -148,7 +148,7 @@
   .wave {
     margin: 10px 2px 0;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--f11-5);
   }
   .head b {
     font-size: 11px;
@@ -171,13 +171,13 @@
     padding: 0;
     text-align: left;
     font-weight: 600;
-    font-size: 13.5px;
+    font-size: var(--f13-5);
     cursor: pointer;
     overflow-wrap: anywhere;
   }
   .how {
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--f11-5);
     white-space: nowrap;
   }
   .how.good {
@@ -188,7 +188,7 @@
   .doing,
   .held {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .doing {
     white-space: nowrap;
@@ -202,7 +202,7 @@
   .error {
     border-left: 2px solid var(--ink);
     padding-left: 8px;
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .brief {
     white-space: pre-wrap;
@@ -210,13 +210,13 @@
     margin-top: 6px;
     padding-top: 6px;
     border-top: 1px solid var(--line);
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     max-height: 40vh;
     overflow-y: auto;
   }
   .files {
     font-family: var(--mono);
-    font-size: 11.5px;
+    font-size: var(--f11-5);
     color: var(--muted);
   }
   .foot {
@@ -227,7 +227,7 @@
   }
   .small {
     padding: 3px 9px;
-    font-size: 12px;
+    font-size: var(--f12);
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -240,7 +240,7 @@
     flex-direction: column;
     gap: 3px;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--f11-5);
   }
   label.inline {
     flex-direction: row;
@@ -252,6 +252,6 @@
   }
   textarea {
     resize: vertical;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
   }
 </style>

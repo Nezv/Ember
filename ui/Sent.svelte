@@ -78,17 +78,17 @@
   }
   h2 {
     font-family: var(--display);
-    font-size: 18px;
+    font-size: var(--f18);
     margin: 0;
   }
   h3 {
-    font-size: 13px;
+    font-size: var(--f13);
     margin: 16px 0 4px;
   }
   .body {
     overflow-y: auto;
     padding: 0 18px 18px;
-    font-size: 13px;
+    font-size: var(--f13);
   }
   p {
     margin: 0;
@@ -101,7 +101,7 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: var(--f12);
     line-height: 1.5;
     background: var(--panel);
     border: 1px solid var(--line);
@@ -135,7 +135,7 @@
     justify-content: space-between;
     gap: 12px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
     overflow-wrap: anywhere;
   }
   details {

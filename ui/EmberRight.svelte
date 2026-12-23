@@ -24,7 +24,7 @@
     height: var(--header);
     padding: 0 16px;
     flex: none;
-    font: 700 14px/var(--header) var(--sans);
+    font: 700 var(--f14)/var(--header) var(--sans);
     /* The row under it still drags the window. */
     pointer-events: none;
   }

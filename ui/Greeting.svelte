@@ -9,7 +9,7 @@
 <style>
   h1 {
     margin: 0 0 22px;
-    font: 400 32px/1.2 var(--display);
+    font: 400 var(--f32)/1.2 var(--display);
     letter-spacing: -0.01em;
     text-align: center;
   }

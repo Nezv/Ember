@@ -34,6 +34,6 @@
   }
   .gone {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
   }
 </style>

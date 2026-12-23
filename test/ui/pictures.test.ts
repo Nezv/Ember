@@ -86,6 +86,9 @@ flow("shown pictures: large and centred, < and > between them, over the window o
   const off = await app.js(`(() => { const g = document.querySelector(".chat .gallery img").getBoundingClientRect(); const c = document.querySelector(".chat .column").getBoundingClientRect(); return { width: g.width, off: Math.abs((g.left + g.right) / 2 - (c.left + c.right) / 2) }; })()`);
   assert.ok(off.width > 400 && off.off < 3, `large and centred: ${JSON.stringify(off)}`);
   assert.equal(await app.count(".chat .steps"), 0, "the gallery stands for the step");
+  const size = await app.js(`(() => { const of = (s) => document.querySelector(s); const g = of(".chat .gallery img").getBoundingClientRect(); return { spare: of(".chat .gallery .frame").getBoundingClientRect().width - g.width, tall: g.height, col: of(".chat .column").getBoundingClientRect().width, text: getComputedStyle(of(".chat .column")).fontSize }; })()`);
+  assert.ok(size.spare <= 3 && size.tall <= 381, `the frame is no bigger than the picture: ${JSON.stringify(size)}`);
+  assert.deepEqual([size.col, size.text], [680, "13.5px"], "the desktop's column and text (D39)");
   await app.click('.chat .gallery [title="Next picture"]');
   await app.until(`document.querySelector(".chat .gallery").textContent.includes("After it")`, "the second");
   await app.click('.chat .gallery [title="Next picture"]');

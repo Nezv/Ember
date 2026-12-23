@@ -46,7 +46,7 @@
     flex-direction: column;
     gap: 4px;
     color: var(--ink-2);
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     margin-top: 6px;
   }
   .check {
@@ -54,11 +54,11 @@
     align-items: flex-start;
     gap: 8px;
     color: var(--ink);
-    font-size: 13px;
+    font-size: var(--f13);
   }
   h4 {
     margin: 16px 0 4px;
-    font-size: 13px;
+    font-size: var(--f13);
   }
   .acc {
     display: grid;
@@ -72,7 +72,7 @@
   }
   .note {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
   }
   @media (max-width: 760px) {
     .acc {

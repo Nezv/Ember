@@ -87,7 +87,7 @@
     align-items: center;
     gap: 8px;
     padding: 0 2px 12px 4px;
-    font: 13px var(--sans);
+    font: var(--f13) var(--sans);
     color: var(--muted);
   }
   .bar span {
@@ -96,7 +96,7 @@
   .card {
     border-radius: 18px;
     margin-bottom: 10px;
-    font: 14.5px/1.5 var(--sans);
+    font: var(--f14-5)/1.5 var(--sans);
     scroll-margin-top: 6px;
   }
   .head {
@@ -131,7 +131,7 @@
   }
   small,
   .tag {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--muted);
     white-space: nowrap;
   }
@@ -151,7 +151,7 @@
     line-clamp: 2;
     overflow: hidden;
     margin-top: 5px;
-    font-size: 13.5px;
+    font-size: var(--f13-5);
     color: var(--muted);
   }
   .at {
@@ -180,7 +180,7 @@
     margin-top: 12px;
     background: none;
     padding: 11px 0 0;
-    font: 600 13.5px/1.3 var(--sans);
+    font: 600 var(--f13-5)/1.3 var(--sans);
     color: var(--ink-2);
     cursor: pointer;
   }

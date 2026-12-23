@@ -35,7 +35,7 @@
     justify-items: center;
     gap: 3px;
     color: var(--muted);
-    font: 500 12px/1.3 var(--sans);
+    font: 500 var(--f12)/1.3 var(--sans);
     cursor: pointer;
   }
   .shape {
@@ -63,7 +63,7 @@
     border-radius: 10px;
     background: var(--ink);
     color: var(--paper);
-    font: 700 11.5px/20px var(--sans);
+    font: 700 var(--f11-5)/20px var(--sans);
     text-align: center;
   }
   .news {

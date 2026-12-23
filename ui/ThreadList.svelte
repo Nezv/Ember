@@ -119,7 +119,7 @@
     z-index: 1;
   }
   .group {
-    font-size: 13px;
+    font-size: var(--f13);
     font-weight: 700;
     color: var(--muted);
     padding: 16px 4px 4px;
@@ -140,7 +140,7 @@
     text-overflow: ellipsis;
   }
   .name {
-    font-size: 15.5px;
+    font-size: var(--f15-5);
     font-weight: 700;
   }
   .live {
@@ -158,11 +158,11 @@
     animation: none;
   }
   .does {
-    font-size: 13px;
+    font-size: var(--f13);
     color: var(--ink-2);
   }
   .when {
-    font-size: 13px;
+    font-size: var(--f13);
     color: var(--muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
@@ -172,7 +172,7 @@
   }
   p {
     color: var(--muted);
-    font-size: 14px;
+    font-size: var(--f14);
     padding: 34px 4px 10px;
     margin: 0;
   }
@@ -189,7 +189,7 @@
     padding: 14px 20px 14px 16px;
     background: var(--ink);
     color: var(--paper);
-    font: 700 15px/1.2 var(--sans);
+    font: 700 var(--f15)/1.2 var(--sans);
     box-shadow: var(--shadow);
     cursor: pointer;
     z-index: 3;
@@ -198,23 +198,23 @@
     padding-bottom: 76px;
   }
   .dense .group {
-    font-size: 12px;
+    font-size: var(--f12);
     padding: 14px 10px 4px;
   }
   .dense .row {
-    padding: 7px 10px;
-    min-height: 36px;
-    border-radius: 12px;
+    padding: 5px 10px;
+    min-height: 32px;
+    border-radius: 9px;
   }
   .dense .name {
-    font-size: 13.5px;
+    font-size: var(--f13-5);
   }
   .dense .does,
   .dense .when {
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .dense p {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     padding: 16px 10px;
   }
 </style>

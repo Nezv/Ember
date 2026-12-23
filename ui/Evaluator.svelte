@@ -41,7 +41,7 @@
 
 <style>
   .evaluator {
-    --col: 748px;
+    --col: 680px;
     flex: 1;
     min-height: 0;
     display: flex;
@@ -58,7 +58,7 @@
     border-radius: 18px;
     padding: 12px 14px;
     text-align: left;
-    font: 14px/1.4 var(--sans);
+    font: var(--f14)/1.4 var(--sans);
     cursor: pointer;
   }
   .chat-row:hover {
@@ -72,7 +72,7 @@
     text-overflow: ellipsis;
   }
   small {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--muted);
   }
   .starters {

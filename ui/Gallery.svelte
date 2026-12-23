@@ -40,22 +40,26 @@
     color: var(--ink);
   }
   .frame {
-    height: min(60vh, 520px);
-    display: grid;
-    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-    padding: 6px;
+    /* As big as the picture, up to a limit: never the whole column with a small picture in it. */
+    align-self: center;
+    max-width: 100%;
+    min-height: 60px;
+    padding: 0;
     border: 1px solid var(--line);
     border-radius: 12px;
     background: var(--panel);
     overflow: hidden;
     cursor: zoom-in;
   }
+  .frame :global(img) {
+    max-height: min(46vh, 380px);
+  }
   figcaption {
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 10px;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--ink-2);
   }
   .caption {

@@ -274,7 +274,7 @@
     outline: none;
     background: transparent;
     color: var(--ink);
-    font: 15.5px/1.4 var(--sans);
+    font: var(--f15-5)/1.4 var(--sans);
     padding: 6px 8px;
   }
   textarea::placeholder {
@@ -325,7 +325,7 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    font: 12.5px var(--sans);
+    font: var(--f12-5) var(--sans);
   }
   .commands .on,
   .commands button:hover {
@@ -356,7 +356,7 @@
   @media (max-width: 760px) {
     /* Smaller, and the page zooms in on the box. */
     textarea {
-      font-size: 16px;
+      font-size: var(--f16);
     }
   }
 </style>

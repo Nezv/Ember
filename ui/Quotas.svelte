@@ -93,7 +93,7 @@
     width: 100%;
     max-width: 480px;
     margin: 0 auto;
-    font: 13px/1.35 var(--sans);
+    font: var(--f13)/1.35 var(--sans);
     font-variant-numeric: tabular-nums;
   }
   .heads,
@@ -107,7 +107,7 @@
     margin-bottom: -6px;
   }
   small {
-    font-size: 12px;
+    font-size: var(--f12);
     color: var(--muted);
   }
   .tool {
@@ -151,7 +151,7 @@
     min-width: 0;
   }
   .meter b {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     min-width: 30px;
     text-align: right;
   }
@@ -199,13 +199,13 @@
   .fill {
     flex: 1;
     justify-content: space-between;
-    font-size: 15px;
+    font-size: var(--f15);
   }
   .fill .track {
     height: 8px;
     border-radius: 4px;
   }
   .fill .meter b {
-    font-size: 14px;
+    font-size: var(--f14);
   }
 </style>

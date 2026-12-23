@@ -74,7 +74,7 @@
     align-items: center;
     gap: 12px;
     min-height: 30px;
-    font-size: 13px;
+    font-size: var(--f13);
   }
   .count {
     opacity: 0.7;

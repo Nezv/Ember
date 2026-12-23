@@ -159,7 +159,7 @@
     display: flex;
     align-items: center;
     overflow: hidden;
-    font: 13px/1.2 var(--sans);
+    font: var(--f13)/1.2 var(--sans);
     color: var(--ink-2);
   }
   .chip {
@@ -190,7 +190,7 @@
     font-variant-numeric: tabular-nums;
   }
   .menu {
-    font: 13.5px/1.35 var(--sans);
+    font: var(--f13-5)/1.35 var(--sans);
     color: var(--ink);
     white-space: normal;
     overflow-y: auto;
@@ -226,7 +226,7 @@
   }
   .note {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .under {
     padding: 8px 2px 0;
@@ -239,7 +239,7 @@
   .small {
     padding-top: 14px;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: var(--f12-5);
   }
   .track {
     height: 6px;
@@ -258,7 +258,7 @@
     padding: 8px 14px;
     border: 1px solid var(--line);
     border-radius: 17px;
-    font: 700 12.5px/1.2 var(--sans);
+    font: 700 var(--f12-5)/1.2 var(--sans);
   }
   .dim {
     position: fixed;

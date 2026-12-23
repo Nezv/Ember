@@ -43,7 +43,7 @@
   }
   h5,
   small {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     font-weight: 500;
     color: var(--muted);
     margin: 0;
@@ -66,7 +66,7 @@
     border: none;
     background: none;
     border-radius: 12px;
-    font: 700 15px/1.2 var(--sans);
+    font: 700 var(--f15)/1.2 var(--sans);
     text-align: left;
   }
   .name {

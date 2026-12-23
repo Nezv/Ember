@@ -51,7 +51,7 @@
     background: none;
     border-radius: 8px;
     padding: 6px 8px;
-    font: 700 14.5px/1.2 var(--sans);
+    font: 700 var(--f14-5)/1.2 var(--sans);
     text-align: left;
     cursor: pointer;
   }
@@ -60,7 +60,7 @@
   }
   .big {
     padding: 6px 4px;
-    font: 700 23px/1.2 "Noto Serif", var(--display);
+    font: 700 var(--f23)/1.2 "Noto Serif", var(--display);
     letter-spacing: -0.02em;
   }
   .big:hover {

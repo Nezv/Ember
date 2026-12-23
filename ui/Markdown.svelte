@@ -74,7 +74,7 @@
   .report :global(.caption) {
     display: block;
     margin-top: 5px;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     line-height: 1.4;
     color: var(--muted);
   }
@@ -101,7 +101,7 @@
   }
   .md :global(img) {
     max-width: 100%;
-    max-height: 60vh;
+    max-height: min(46vh, 380px);
     border-radius: 8px;
   }
   .md {
@@ -159,7 +159,7 @@
   .md :global(pre code) {
     background: none;
     padding: 0;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     line-height: 1.5;
   }
   .md :global(a) {

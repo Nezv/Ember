@@ -56,6 +56,42 @@
 {#if app.sent !== null}<Sent id={app.sent} close={() => (app.sent = null)} />{/if}
 
 <style>
+  /* The text sizes, named by what they are on a phone. On the desktop they are smaller, so that the page
+     does not look zoomed in (D39). */
+  :global(:root) {
+    --f11-5: 11px;
+    --f12: 11.5px;
+    --f12-5: 11.5px;
+    --f13: 12px;
+    --f13-5: 12.5px;
+    --f14: 12.5px;
+    --f14-5: 13px;
+    --f15: 13.5px;
+    --f15-5: 13.5px;
+    --f16: 14px;
+    --f17: 14.5px;
+    --f18: 15.5px;
+    --f23: 19px;
+    --f32: 26px;
+  }
+  @media (max-width: 760px) {
+    :global(:root) {
+      --f11-5: 11.5px;
+      --f12: 12px;
+      --f12-5: 12.5px;
+      --f13: 13px;
+      --f13-5: 13.5px;
+      --f14: 14px;
+      --f14-5: 14.5px;
+      --f15: 15px;
+      --f15-5: 15.5px;
+      --f16: 16px;
+      --f17: 17px;
+      --f18: 18px;
+      --f23: 23px;
+      --f32: 32px;
+    }
+  }
   .page {
     flex: 1;
     min-height: 0;
@@ -66,7 +102,7 @@
     font-family: var(--sans);
   }
   .wide {
-    --col: 780px;
+    --col: 680px;
   }
   .gone {
     flex: 1;
@@ -76,7 +112,7 @@
   }
   /* An empty chat on the desktop: its message box in the middle. */
   .page :global(.centre) {
-    --col: 720px;
+    --col: 640px;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -104,7 +140,7 @@
     display: flex;
   }
   :global(.ember .section) {
-    font-size: 13px;
+    font-size: var(--f13);
     font-weight: 700;
     color: var(--muted);
   }
@@ -114,7 +150,7 @@
     color: var(--ink);
     border-radius: 16px;
     padding: 6px 13px;
-    font: 700 12px/1.2 var(--sans);
+    font: 700 var(--f12)/1.2 var(--sans);
     cursor: pointer;
     white-space: nowrap;
   }

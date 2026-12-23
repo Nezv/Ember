@@ -78,7 +78,7 @@
     min-width: 0;
     border-radius: 14px;
     background: var(--panel);
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     overflow: hidden;
   }
   .line {

@@ -28,7 +28,7 @@
     background: none;
     border-radius: 20px;
     color: var(--muted);
-    font: 700 13px/1.2 var(--sans);
+    font: 700 var(--f13)/1.2 var(--sans);
     cursor: pointer;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -39,7 +39,7 @@
   .segments.small button {
     min-height: 28px;
     padding: 4px 6px;
-    font-size: 12.5px;
+    font-size: var(--f12-5);
   }
   .segments .on {
     background: var(--surface);

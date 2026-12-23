@@ -83,7 +83,7 @@
 
 <style>
   .steps {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--ink-2);
     background: var(--panel);
     border-radius: 12px;
@@ -108,7 +108,7 @@
   .sum {
     color: var(--muted);
     font-weight: 700;
-    font-size: 11.5px;
+    font-size: var(--f11-5);
   }
   .bad {
     color: var(--ink);
@@ -145,7 +145,7 @@
   }
   .n {
     flex: none;
-    font-size: 11.5px;
+    font-size: var(--f11-5);
   }
   .mark {
     width: 6px;
@@ -169,7 +169,7 @@
     margin: 0 0 4px 15px;
     padding-left: 10px;
     border-left: 2px solid var(--line);
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .sub div {
     white-space: nowrap;
@@ -191,7 +191,7 @@
   pre {
     margin: 0;
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: var(--f12);
     line-height: 1.45;
     background: var(--panel);
     border: 1px solid var(--line);

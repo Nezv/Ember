@@ -107,7 +107,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    font-size: 13px;
+    font-size: var(--f13);
   }
   .ask.waits {
     border-color: var(--ink);
@@ -127,7 +127,7 @@
   }
   .text {
     font-weight: 600;
-    font-size: 14px;
+    font-size: var(--f14);
   }
   .option {
     display: flex;
@@ -177,7 +177,7 @@
   small,
   .over {
     color: var(--muted);
-    font-size: 12px;
+    font-size: var(--f12);
   }
   .plan {
     max-height: 50vh;
@@ -186,7 +186,7 @@
   pre {
     margin: 0;
     font-family: var(--mono);
-    font-size: 12px;
+    font-size: var(--f12);
     background: var(--paper);
     border: 1px solid var(--line);
     border-radius: 8px;

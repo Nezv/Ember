@@ -59,7 +59,7 @@
   .bar {
     justify-content: space-between;
     padding: 0 2px 10px 4px;
-    font-size: 13px;
+    font-size: var(--f13);
     color: var(--muted);
   }
   .report {
@@ -69,7 +69,7 @@
     border-radius: 18px;
     padding: 13px 14px;
     margin-bottom: 10px;
-    font: 14px/1.4 var(--sans);
+    font: var(--f14)/1.4 var(--sans);
     cursor: pointer;
   }
   .report:hover {
@@ -83,7 +83,7 @@
   b {
     flex: 1;
     min-width: 0;
-    font-size: 14.5px;
+    font-size: var(--f14-5);
     font-weight: 600;
   }
   .unread b {
@@ -95,11 +95,11 @@
     border-radius: 10px;
     background: var(--ink);
     color: var(--paper);
-    font: 700 11.5px/20px var(--sans);
+    font: 700 var(--f11-5)/20px var(--sans);
     text-align: center;
   }
   small {
-    font-size: 12.5px;
+    font-size: var(--f12-5);
     color: var(--muted);
     white-space: nowrap;
   }
@@ -110,7 +110,7 @@
     line-clamp: 2;
     overflow: hidden;
     margin-top: 5px;
-    font-size: 13.5px;
+    font-size: var(--f13-5);
     line-height: 1.45;
     color: var(--muted);
   }
@@ -123,6 +123,6 @@
     padding: 14px 4px;
   }
   code {
-    font: 12.5px var(--mono);
+    font: var(--f12-5) var(--mono);
   }
 </style>

@@ -104,7 +104,7 @@
     padding: 0 4px;
   }
   .title {
-    font: 700 23px/1.2 "Noto Serif", var(--display);
+    font: 700 var(--f23)/1.2 "Noto Serif", var(--display);
     letter-spacing: -0.02em;
     white-space: nowrap;
     overflow: hidden;
@@ -112,12 +112,12 @@
     outline: none;
   }
   .over .title {
-    font: 700 17px/1.3 var(--sans);
+    font: 700 var(--f17)/1.3 var(--sans);
     letter-spacing: 0;
   }
   .stands {
     flex: none;
-    font-size: 12px;
+    font-size: var(--f12);
     color: var(--muted);
   }
   .round {
@@ -148,7 +148,7 @@
     flex: 0 1 auto;
   }
   .wide .title {
-    font: 700 14px/1.3 var(--sans);
+    font: 700 var(--f14)/1.3 var(--sans);
     letter-spacing: 0;
   }
   .wide .round {
@@ -171,7 +171,7 @@
     border-radius: 14px;
     background: none;
     color: var(--ink-2);
-    font: 500 13px/1 var(--sans);
+    font: 500 var(--f13)/1 var(--sans);
     cursor: pointer;
   }
   .side:hover,
