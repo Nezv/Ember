@@ -100,6 +100,30 @@ flow("Ctrl and the wheel zoom the window; it is kept; Ctrl+0 goes back", async (
   assert.equal(await zoom(), "1");
 }, { size: [1536, 864] });
 
+flow("a project whose folder went into another one's is that one, with its threads", async (app) => {
+  await app.switchTo("Beta");
+  await app.newThread({ text: "Paint the sign" });
+  await app.when("Paint the sign", "idle");
+  await app.rightClick(".side .row", "Paint the sign");
+  await app.click(".menu button", "End session");
+  await app.until(`!document.querySelector(".side .row")`, "ended");
+  const work = path.join(path.dirname(app.project("Beta")), "Work");
+  fs.mkdirSync(path.join(work, "Desktop"), { recursive: true });
+  fs.cpSync(app.project("Beta"), path.join(work, "Desktop", "Beta"), { recursive: true });
+  fs.mkdirSync(path.join(work, "Desktop", "Beta", ".git"), { recursive: true });
+  fs.rmSync(app.project("Beta"), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await app.reopen();
+  assert.equal(await app.text(".side .project .name"), "Work", "this window looked at Beta");
+  await app.click(".side .project");
+  const names = await app.texts(".menu.projects .name");
+  assert.ok(names.includes("Work") && names.includes("Alpha") && !names.includes("Beta"), names.join());
+  await app.press("Escape");
+  if (!(await app.count(".side .history.on"))) await app.click(".side .history");
+  await app.click(".side .row", "Paint the sign");
+  await app.say("And the door");
+  await app.until(`document.querySelector(".chat")?.textContent.includes("Echo: And the door")`, "it goes on there");
+});
+
 flow("switching projects: each has its own threads and lands on its Orchestrator", async (app) => {
   await app.newThread({ text: "Light the lamps" });
   await app.switchTo("Beta");
@@ -320,7 +344,7 @@ flow("a worker's section: on its card by name, told to it, kept out of its chat'
   await app.say("Please propose workers for the parser");
   await app.until(`document.querySelector(".card .runs")?.textContent.includes("Zombie Models")`, "the section on the card");
   await app.click(".card .run");
-  await app.until(`document.querySelectorAll('.item[data-ended="true"]').length === 2`, "both workers ended", 20000);
+  await app.until(`document.querySelector('.side [data-seat-row="evaluator"] .count')?.textContent === "2"`, "both workers ended", 20000);
   await app.press("Escape");
   const l = (await app.launches()).find((x) => x.args.includes("--append-system-prompt-file") && app.read(x.args[x.args.indexOf("--append-system-prompt-file") + 1]).includes("You are a worker"))!;
   assert.match(app.read(l.args[l.args.indexOf("--append-system-prompt-file") + 1]), /Yours is section `S01` · Zombie Models of `reports\/D01_zombies\.md`/);

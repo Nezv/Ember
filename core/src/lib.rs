@@ -20,6 +20,7 @@ pub mod map;
 pub mod mcp;
 pub mod module;
 pub mod persist;
+pub mod places;
 pub mod plan;
 pub mod quotas;
 pub mod reports;

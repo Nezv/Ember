@@ -112,7 +112,7 @@
     <div class="row foot">
       <span class="grow"></span>
       <button class="btn" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Cancel</button>
-      <button class="btn primary run" disabled={busy} onclick={() => act(async () => { await api.runCard(card.id); app.evaluating = true; })}>{card.held ? "Start anyway" : `Run ${n}`}</button>
+      <button class="btn primary run" disabled={busy} onclick={() => act(() => api.runCard(card.id))}>{card.held ? "Start anyway" : `Run ${n}`}</button>
     </div>
   {:else if card.status === "running"}
     <div class="row foot"><button class="btn small" onclick={() => (app.evaluating = true)}>Evaluate…</button><span class="grow"></span><button class="btn small" disabled={busy} onclick={() => act(() => api.cancelCard(card.id))}>Stop all</button></div>

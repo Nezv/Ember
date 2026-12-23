@@ -232,6 +232,8 @@ export class Chat {
           this.add({ kind: b.type, key: this.key(), text, live: false });
         }
       } else if (b.type === "tool_use") {
+        // Claude Code looking up its own tools: nothing was done.
+        if (b.name === "ToolSearch") continue;
         const item = this.add({ kind: "tool", key: this.key(), id: b.id, name: b.name, input: b.input ?? {}, steps: [], at: Date.now() } as Tool);
         this.tools.set(b.id, item);
         const line = toolLine(b.name, b.input);
@@ -333,8 +335,6 @@ export function toolLine(name: string, input: any): { verb: string; what: string
       return { verb: i.status === "completed" ? "Finish a task" : i.status === "in_progress" ? "Start a task" : "Change a task", what: s("subject") };
     case "TodoWrite":
       return { verb: "Plan", what: `${(i.todos ?? []).length} steps` };
-    case "ToolSearch":
-      return { verb: "Get tools", what: s("query").replace(/^select:/, "") };
   }
   const short = name.split("__").pop() ?? name;
   const words = short.replace(/[_-]+/g, " ");
@@ -350,7 +350,7 @@ export function stepsLine(tools: Tool[]): string {
     if (["Edit", "Write", "NotebookEdit"].includes(n)) return "edited|file";
     if (["Grep", "Glob", "WebSearch", "WebFetch"].includes(n)) return "searched|time";
     if (["Task", "Agent"].includes(n)) return "used|subagent";
-    if (/^(Task|Todo|ToolSearch)/.test(n)) return "";
+    if (/^(Task|Todo)/.test(n)) return "";
     return "used|tool";
   };
   for (const t of tools) {

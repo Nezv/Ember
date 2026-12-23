@@ -1,8 +1,7 @@
 <script lang="ts">
-  // What waits to be evaluated, and what the Evaluator said: on its page, and in the pop-up Run opens. A
-  // batch is what one Evaluator sees together: one Evaluate for the threads beside it. A thread's ⋮ shows
-  // the very text that is sent, splits it off, puts it with another, or takes it off.
-  import Icon from "@shell/Icon.svelte";
+  // What waits to be evaluated, and what the Evaluator said: on its page, and in its pop-up. A batch
+  // is what one Evaluator sees together. What is done can be accepted as it is or evaluated; what still works
+  // only waits (D44).
   import * as evals from "./evals";
   import { api } from "./ipc";
   import Logo from "./Logo.svelte";
@@ -14,7 +13,6 @@
   let count = $derived(shown.waiting.reduce((n, w) => n + w.batch.threads.length, 0));
   let busy = $state(false);
   let peek = $state<Record<number, string>>({});
-  let menu = $state<{ x: number; y: number; b: evals.Batch; id: number } | null>(null);
   const thread = (id: number) => app.threads.find((t) => t.id === id);
   const name = (id: number) => { const t = thread(id); return t ? nameOf(t) : `Thread ${id}`; };
   /** The first words of a report or a verdict, without its marks. */
@@ -23,14 +21,10 @@
   async function act(f: () => Promise<unknown>) {
     if (busy) return;
     busy = true;
-    // Asked for before the menu goes: what it is about goes with it.
-    const done = f();
-    menu = null;
-    await done.catch(showError);
+    await f().catch(showError);
     busy = false;
   }
   function see(b: evals.Batch) {
-    menu = null;
     if (peek[b.id]) delete peek[b.id];
     else void api.evalText(b.threads).then((t) => (peek[b.id] = t)).catch(showError);
   }
@@ -38,20 +32,13 @@
     leave();
     openThread(id);
   }
-  function more(e: MouseEvent, b: evals.Batch, id: number) {
-    e.stopPropagation();
-    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    menu = menu?.id === id ? null : { x: Math.max(6, r.right - 240), y: Math.min(r.bottom + 4, innerHeight - 230), b, id };
-  }
 </script>
-
-<svelte:window onclick={() => (menu = null)} onkeydown={(e) => e.key === "Escape" && (menu = null)} />
 
 <div class="evaluations">
   {#if count}
     <div class="bar"><b>{count} waiting</b><button class="pill solid all" disabled={busy || !shown.ready} onclick={() => act(() => api.evaluateAll(root()))}>Evaluate all</button></div>
     <div class="card list">
-      {#each shown.waiting as { batch: b, ready } (b.id)}
+      {#each shown.waiting as { batch: b, ready }, i (b.id)}
         <section class="batch" data-batch={b.id}>
           <div class="items">
             {#each b.threads as id (id)}
@@ -60,11 +47,21 @@
               <div class="item" data-thread={id} data-ended={over}>
                 <Logo provider={t?.provider ?? ""} account={t?.account} size={17} />
                 <button class="open" title="Open the thread" onclick={() => visit(id)}><b>{name(id)}</b><small>{over ? words(t?.report?.summary).split("\n")[0] || "Finished" : t?.doing || "Working"}</small></button>
-                <button class="tool more" title="More" onclick={(e) => more(e, b, id)}><Icon name="dots" size={16} /></button>
+                {#if over && b.threads.length > 1}
+                  <button class="pill split" title="Evaluate it on its own" disabled={busy} onclick={() => act(() => api.evalSplit(b.id, id))}>Split</button>
+                  <button class="pill accept" title="Good as it is: it is not evaluated" disabled={busy} onclick={() => act(() => api.evalDrop(b.id, id))}>Accept</button>
+                {/if}
               </div>
             {/each}
           </div>
-          <button class="pill go" disabled={busy || !ready} onclick={() => act(() => api.evaluate(b.id))}>{b.threads.length === 1 ? "Evaluate" : ready && ready < b.threads.length ? `Evaluate ${ready} of ${b.threads.length}` : `Evaluate ${b.threads.length}`}</button>
+          {#if ready}
+            <div class="actions">
+              {#if i}<button class="pill join" title="One Evaluator for both" disabled={busy} onclick={() => act(() => api.evalAppend(b.id, shown.waiting[i - 1].batch.id))}>Join above</button>{/if}
+              {#if b.threads.length === 1}<button class="pill accept" title="Good as it is: it is not evaluated" disabled={busy} onclick={() => act(() => api.evalDrop(b.id, b.threads[0]))}>Accept</button>{/if}
+              <button class="pill see" onclick={() => see(b)}>{peek[b.id] ? "Hide text" : "Show text"}</button>
+              <button class="pill go" disabled={busy} onclick={() => act(() => api.evaluate(b.id))}>{b.threads.length === 1 ? "Evaluate" : ready < b.threads.length ? `Evaluate ${ready} of ${b.threads.length}` : `Evaluate ${b.threads.length}`}</button>
+            </div>
+          {/if}
           {#if peek[b.id]}<pre class="selectable">{peek[b.id]}</pre>{/if}
         </section>
       {/each}
@@ -80,19 +77,6 @@
     </button>
   {/each}
 </div>
-
-{#if menu}
-  {@const m = menu}
-  <div class="menu" style="left:{m.x}px; top:{m.y}px" role="menu" tabindex="-1">
-    <button disabled={!evals.ended(thread(m.id))} onclick={() => see(m.b)}>{peek[m.b.id] ? "Hide what is sent" : "Show what is sent"}</button>
-    {#if m.b.threads.length > 1}<button onclick={() => act(() => api.evalSplit(m.b.id, m.id))}>Evaluate on its own</button>{/if}
-    {#each shown.waiting.filter((w) => w.batch.id !== m.b.id) as w (w.batch.id)}
-      <button data-with={w.batch.id} onclick={() => act(() => api.evalAppend(m.b.id, w.batch.id))}><span class="cut">Together with {name(w.batch.threads[0])}</span></button>
-    {/each}
-    <hr />
-    <button onclick={() => act(() => api.evalDrop(m.b.id, m.id))}>Don't evaluate it</button>
-  </div>
-{/if}
 
 <style>
   .evaluations {
@@ -117,15 +101,17 @@
     padding: 4px 12px 4px 14px;
   }
   .batch {
-    display: grid;
-    grid-template-columns: 1fr auto;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     column-gap: 6px;
   }
   .batch + .batch {
     border-top: 1px solid var(--line);
   }
   .items {
+    flex: 1 1 260px;
     min-width: 0;
   }
   .item {
@@ -154,20 +140,23 @@
     font-size: var(--f12-5);
     color: var(--muted);
   }
-  .more {
-    color: var(--muted);
+  .actions {
+    display: flex;
+    gap: 6px;
+    padding: 6px 0;
   }
-  .go {
+  .batch .pill {
+    flex: none;
     border-color: var(--rule);
     border-radius: 17px;
     padding: 8px 14px;
     font-size: var(--f13);
   }
-  .go:hover:not(:disabled) {
+  .batch .pill:hover:not(:disabled) {
     background: var(--panel);
   }
   pre {
-    grid-column: 1 / -1;
+    flex: 1 0 100%;
     margin: 0 0 10px;
     max-height: 34vh;
     overflow: auto;
@@ -217,15 +206,5 @@
     color: var(--muted);
     margin: 0;
     padding: 10px 4px;
-  }
-  .menu {
-    width: 240px;
-    font-family: var(--sans);
-    z-index: 61;
-  }
-  .cut {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 </style>

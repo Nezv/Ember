@@ -10,11 +10,14 @@ async function run(app: App) {
   await app.say("Please propose workers for the parser");
   await app.until(`document.querySelector('.card[data-status="pending"]')`, "the card");
   await app.click(".card .run");
-  await app.until(`document.querySelector('[aria-label="Evaluate"]')`, "Run opens the Evaluate pop-up");
+  await app.until(`document.querySelector('.card[data-status="running"]')`, "it runs");
+  assert.equal(await app.count('[aria-label="Evaluate"]'), 0, "nothing opens by itself");
+  await app.click(".card button", "Evaluate");
+  assert.equal(await app.count('.batch .item[data-ended="false"] .accept'), 0, "what works only waits");
 }
 const both = (app: App) => app.until(`document.querySelectorAll('.batch .item[data-ended="true"]').length === 2`, "both workers ended", 20000);
 
-flow("Run opens Evaluate; the Evaluator gets one line, the instructions and the report, nothing else", async (app) => {
+flow("Run opens nothing; the Evaluator gets one line, the instructions and the report, nothing else", async (app) => {
   await run(app);
   await both(app);
   await app.click('.sheet [data-control="model"]');
@@ -39,14 +42,11 @@ flow("batches: split, append, drop, and all sent at once", async (app) => {
   await both(app);
   assert.equal(await app.count(".batch"), 1, "one card, one batch");
   assert.equal(await app.text(".batch .go"), "Evaluate 2");
-  await app.click(".batch .more");
-  await app.click(".menu button", "on its own");
+  await app.click(".batch .split");
   await app.until(`document.querySelectorAll(".batch").length === 2`, "split in two");
-  await app.click(".batch .more");
-  await app.click(".menu [data-with]");
+  await app.click(".batch .join");
   await app.until(`document.querySelectorAll(".batch").length === 1 && document.querySelectorAll(".batch .item").length === 2`, "together again");
-  await app.click(".batch .more");
-  await app.click(".menu button", "on its own");
+  await app.click(".batch .split");
   await app.until(`document.querySelectorAll(".batch").length === 2`, "split again");
   const n = (await app.launches()).length;
   await app.click(".sheet .all");
@@ -59,10 +59,9 @@ flow("any thread that ended can be put up for evaluation, and taken off", async 
   await app.when(t.title, "idle");
   await app.menu("Evaluate");
   await app.until(`document.querySelector(".batch .item")?.textContent.includes("Light the lamps")`, "it waits");
-  await app.click(".batch .more");
-  await app.click(".menu button", "Show what is sent");
+  await app.click(".batch .see");
   await app.until(`document.querySelector(".batch pre")?.textContent.includes("# Report\\n\\nEcho: Light the lamps")`, "its last words are the report");
-  await app.click(".batch .more");
+  await app.click('.sheet [data-control="model"]');
   await app.press("Escape");
   await app.until(`!document.querySelector(".menu") && document.querySelector('[aria-label="Evaluate"]')`, "Esc closes the menu, not the pop-up");
   await app.press("Escape");
@@ -71,8 +70,7 @@ flow("any thread that ended can be put up for evaluation, and taken off", async 
   assert.equal(await app.text(".evaluator .bar b"), "1 waiting", "the same list on its page");
   assert.equal(await app.count(".evaluator .item .logo"), 1);
   assert.equal(await app.text('.side [data-seat-row="evaluator"] .count'), "1");
-  await app.click(".batch .more");
-  await app.click(".menu button", "Don't evaluate");
+  await app.click(".batch .accept");
   await app.until(`document.querySelectorAll(".batch").length === 0`, "taken off");
 });
 

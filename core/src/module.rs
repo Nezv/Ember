@@ -94,6 +94,12 @@ impl Told {
     }
 }
 
+/// The switcher's projects, where they are now (`places.rs`).
+fn places(core: &Core) -> Value {
+    let saved = core.settings().extra.get("projects").and_then(Value::as_array).cloned().unwrap_or_default();
+    core.places.view(&saved)
+}
+
 impl Module for Ember {
     fn id(&self) -> &'static str {
         "ember"
@@ -108,6 +114,7 @@ impl Module for Ember {
             "cards": core.cards.all(),
             "wakes": core.wakes.all(),
             "evals": core.evals.all(),
+            "places": places(core),
             "catalog": core.catalog.view(&core.settings()),
             "choices": core.choices(),
             "port": core.port(),
@@ -316,6 +323,7 @@ impl Module for Ember {
                     m.insert("projects".into(), Value::Array(list.clone()));
                 }).map_err(err)?;
                 core.emit("projects", Value::Array(list));
+                core.emit("places", places(core));
                 core.changed();
                 done
             }

@@ -101,6 +101,7 @@ flow("a compaction shows as Resume and nothing of its summary; the chosen contex
   assert.doesNotMatch(await app.text(".chat"), /being continued|summary below|compacted/i);
   const l = await app.launch(1);
   assert.equal(JSON.parse(fs.readFileSync(arg(l, "--settings"), "utf8")).autoCompactWindow, 480000);
+  assert.equal(JSON.parse(fs.readFileSync(arg(l, "--mcp-config"), "utf8")).mcpServers.tandem.alwaysLoad, true, "its tools are at hand, not looked up first");
 });
 
 flow("the context: a bar for each part, a size that is the limit at once, and Reset, asked once", async (app) => {

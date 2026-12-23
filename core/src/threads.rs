@@ -457,6 +457,8 @@ pub struct Core {
     pub settings_file: Arc<SettingsFile>,
     /// Threads that ran in an old folder, and the project each belongs to now (`inherit.rs`).
     inherited: Mutex<crate::inherit::Inheritance>,
+    /// Projects whose folder went into another one's.
+    pub places: crate::places::Places,
     /// Reads a project's plan (`ws progress --json`).
     plans: Mutex<Arc<dyn PlanReader>>,
     /// The project map's plans, kept until their file changes, and the parser that reads them.
@@ -513,6 +515,7 @@ impl Core {
         Arc::new_cyclic(|me| Core {
             settings_file,
             inherited: Mutex::new(Default::default()),
+            places: Default::default(),
             plans: Mutex::new(Arc::new(NativePlans)),
             maps: Default::default(),
             map_runner: Mutex::new(Arc::new(crate::map::native_runner())),
@@ -718,8 +721,11 @@ impl Core {
             .filter_map(|p| p["path"].as_str().map(String::from))
             .chain(inherited.threads.iter().map(|t| t.project.clone()))
             .collect();
+        let new: Vec<String> = known.iter().filter_map(|k| self.places.moved(k)).collect();
+        let known: Vec<String> = known.into_iter().chain(new).collect();
         for t in &mut list {
-            t.project = Some(inherited.project_of(t.id, &t.cwd).unwrap_or_else(|| items::project_for(&known, &t.cwd)));
+            let project = inherited.project_of(t.id, &t.cwd).unwrap_or_else(|| items::project_for(&known, &t.cwd));
+            t.project = Some(self.places.moved(&project).unwrap_or(project));
         }
         list
     }
@@ -1054,8 +1060,20 @@ impl Core {
             .unwrap_or_else(|| accounts::home().to_string_lossy().into_owned())
     }
 
+    /// A thread whose folder went into another project goes on there, with its conversation.
+    fn follow_folder(&self, id: u32) -> anyhow::Result<()> {
+        let Some(info) = self.get(id) else { return Ok(()) };
+        let Some(to) = self.places.moved(&info.cwd) else { return Ok(()) };
+        if let Some(a) = self.settings().account(&info.account).filter(|_| info.provider.is_claude()) {
+            accounts::transcript_to(&a.config_path(), &info.session_id, Path::new(&to))?;
+        }
+        self.update(id, |i| i.cwd = to);
+        Ok(())
+    }
+
     /// Writes the thread's run files and starts its process.
     fn launch(&self, id: u32, mode: Launch) -> anyhow::Result<()> {
+        self.follow_folder(id)?;
         let settings = self.settings();
         let (info, token, generation) = {
             let mut reg = self.reg.lock().unwrap();
@@ -1142,7 +1160,10 @@ impl Core {
         let mcp = serde_json::json!({ "mcpServers": { "tandem": {
             "type": "http",
             "url": format!("http://127.0.0.1:{port}/mcp"),
-            "headers": { "Authorization": format!("Bearer {token}") }
+            "headers": { "Authorization": format!("Bearer {token}") },
+            // At hand from the start: else Claude Code gives only their names, and the chat first has to look
+            // each one up before it can use it.
+            "alwaysLoad": true
         }}});
         std::fs::write(&mcp_file, mcp.to_string())?;
         if !prompt.is_empty() {
@@ -1274,7 +1295,7 @@ impl Core {
             }),
         };
         let more = match (info.role, tools) {
-            (Role::Orchestrator, true) => format!("- The `tandem` tools also show what the project's other chats are doing, talk to them, set a time for one to go on, and say how much of each account's limits is left: look at that before you plan big work.\n{show}"),
+            (Role::Orchestrator, true) => format!("- The `tandem` tools also show what the project's other chats are doing, talk to them, set a time for one to go on, and say how much of each account's limits is left: look at that only when you are about to propose large work. Most messages need none of these: answer them, or do the work, without.\n{show}"),
             _ => show.to_string(),
         };
         let reports = if info.role == Role::Worker { crate::divisions::told(Path::new(info.project.as_deref().unwrap_or(&info.cwd)), info.section.as_deref(), info.number) } else { String::new() };
@@ -3241,6 +3262,34 @@ mod tests {
         assert_eq!(of(a), dirs[0]);
         assert_eq!(of(b), dirs[1], "inherited");
         assert_eq!(of(c), dirs[3], "its own folder");
+    }
+
+    #[test]
+    fn a_thread_whose_folder_was_taken_in_by_another_project_goes_on_there() {
+        let (core, spawner, d) = core();
+        let at = |n: &str| d.path().join("G").join(n);
+        std::fs::create_dir_all(at("Shell")).unwrap();
+        std::fs::write(at("Shell").join("a.txt"), "a").unwrap();
+        let old = at("Shell").to_string_lossy().into_owned();
+        core.settings_file.update(|m| { m.insert("projects".into(), serde_json::json!([{ "name": "Shell", "path": old }])); }).unwrap();
+        let id = core.spawn(SpawnReq { account: "main".into(), cwd: Some(old.clone()), task: Some("x".into()), ..Default::default() }).unwrap();
+        assert_eq!(core.get(id).unwrap().project.as_deref(), Some(old.as_str()));
+        let sid = core.get(id).unwrap().session_id;
+        let proj = d.path().join("cfg-main").join("projects");
+        std::fs::create_dir_all(proj.join("C--old")).unwrap();
+        std::fs::write(proj.join("C--old").join(format!("{sid}.jsonl")), "{}\n").unwrap();
+        core.stop(id);
+        spawner.of(id).emit(ProcEvent::Exited(None));
+        std::fs::remove_dir_all(at("Shell")).unwrap();
+        std::fs::create_dir_all(at("Work").join("Desktop/Shell/.git")).unwrap();
+        let new = at("Work").to_string_lossy().into_owned();
+        assert_eq!(core.get(id).unwrap().project.as_deref(), Some(new.as_str()));
+        core.resume(id).unwrap();
+        let (spec, _) = spawner.last();
+        assert_eq!(spec.cwd, at("Work"));
+        assert!(spec.args.contains(&"--resume".to_string()));
+        let name: String = new.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        assert!(proj.join(name).join(format!("{sid}.jsonl")).is_file(), "where Claude Code looks for it");
     }
 
     #[test]

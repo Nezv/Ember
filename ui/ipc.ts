@@ -132,6 +132,7 @@ export interface InitData {
   cards: Card[];
   wakes: Wake[];
   evals: Batch[];
+  places: Places;
   catalog: Catalog;
   choices: Choices;
   port: number;
@@ -234,6 +235,13 @@ export interface Sent {
 export interface Picture {
   mediaType: string;
   data: string;
+}
+
+/** The projects as they are now: one whose folder went into another project's is that one. */
+export interface Places {
+  list: Project[];
+  /** By the old folder. */
+  moved: Record<string, string>;
 }
 
 /** A chat to open, with its first message. */

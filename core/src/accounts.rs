@@ -224,6 +224,24 @@ pub fn copy_transcript(from: &Path, to: &Path, session_id: &str) -> anyhow::Resu
     Ok(true)
 }
 
+/// Puts a session's transcript beside the others of `cwd`, where Claude Code looks for it when it is started
+/// there: for a thread whose folder moved. What was there stays.
+pub fn transcript_to(config: &Path, session_id: &str, cwd: &Path) -> anyhow::Result<()> {
+    let Some(file) = find_transcript(config, session_id) else { return Ok(()) };
+    let name: String = cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let target = config.join("projects").join(name);
+    if file.parent() == Some(target.as_path()) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(&target)?;
+    std::fs::copy(&file, target.join(file.file_name().unwrap()))?;
+    let extra = file.parent().unwrap().join(session_id);
+    if extra.is_dir() {
+        copy_dir(&extra, &target.join(session_id))?;
+    }
+    Ok(())
+}
+
 fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for e in std::fs::read_dir(from)?.flatten() {

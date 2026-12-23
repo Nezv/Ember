@@ -3,7 +3,7 @@
 import * as cat from "./catalog";
 import type { Catalog, Choices, Setup } from "./catalog";
 import type { Card } from "./dispatch";
-import { api, settings, type Opening, type Picture, type Project, type Quota, type Reports, type SeatRole, type ThreadInfo, type Wake } from "./ipc";
+import { api, settings, type Opening, type Picture, type Places, type Project, type Quota, type Reports, type SeatRole, type ThreadInfo, type Wake } from "./ipc";
 import { unread } from "./divisions";
 import * as evals from "./evals";
 import * as nav from "./nav";
@@ -24,6 +24,7 @@ export const app = $state({
   cards: {} as Record<number, Card>,
   wakes: [] as Wake[],
   evals: [] as evals.Batch[],
+  places: { list: [], moved: {} } as Places,
   /** The Evaluate pop-up is open. */
   evaluating: false,
   catalog: { providers: [] } as Catalog,
@@ -133,7 +134,8 @@ export const STATUS_TEXT: Record<string, string> = {
 
 /** The folder this device looks at: where new chats start, and whose threads show. */
 export function root(): string {
-  return app.dir || settings()?.projectDir || ember.home;
+  const dir = app.dir || settings()?.projectDir || ember.home;
+  return Object.entries(app.places.moved).find(([old]) => rules.norm(old) === rules.norm(dir))?.[1] ?? dir;
 }
 
 /** The current project's threads. */
@@ -150,7 +152,7 @@ export const baseName = rules.baseName;
 
 /** The projects the switcher offers. */
 export function projects(): Project[] {
-  return rules.projectList(settings()?.projects ?? [], root() || null, app.threads);
+  return rules.projectList(app.places.list, root() || null, app.threads);
 }
 
 export function projectName(dir: string): string {
@@ -310,8 +312,8 @@ export function awaitEvaluation(id: number) {
   api.evalAdd(id).then(() => (app.evaluating = app.nav.page !== "evaluator" || !!nav.top(app.nav))).catch(showError);
 }
 
-/** How many threads wait to be evaluated in the project. */
-export const waitingCount = () => evaluations().waiting.reduce((n, w) => n + w.batch.threads.length, 0);
+/** How many threads are done and wait for a look in the project. */
+export const waitingCount = () => evaluations().waiting.reduce((n, w) => n + w.ready, 0);
 
 /** The project's reports as they are now. They are files, and agents write in them at any time. */
 export function loadReports() {

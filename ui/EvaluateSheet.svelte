@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The Evaluate pop-up, which Run opens: the Evaluator page's list over what is open, with the model that
-  // judges under it.
+  // The Evaluate pop-up, only when it is asked for: the Evaluator page's list over what is open, with the
+  // model that judges under it.
   import Icon from "@shell/Icon.svelte";
   import Controls from "./Controls.svelte";
   import Evaluations from "./Evaluations.svelte";
