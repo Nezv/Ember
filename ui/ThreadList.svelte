@@ -1,6 +1,6 @@
 <script lang="ts">
-  // The project's threads: what needs you and what works first, then from the newest to the oldest, the
-  // ended ones with History on. The phone's first page, under the Orchestrator, and in the desktop's left
+  // The project's threads by the divisions of its reports (D40), their tags down the side; in each, what needs
+  // you and what works first, then from the newest to the oldest, the ended ones with History on. The phone's first page, under the Orchestrator, and in the desktop's left
   // pane (`dense`), where the pane has the tools and the Orchestrator.
   import Icon from "@shell/Icon.svelte";
   import * as cat from "./catalog";
@@ -12,7 +12,7 @@
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { dense = false }: { dense?: boolean } = $props();
-  let shown = $derived(rules.sections(listed(), app.history, app.now));
+  let shown = $derived(rules.byDivision(listed(), app.reports.divisions, app.history, app.now));
   let boss = $derived(seatOf("orchestrator"));
   let selected = $derived(current()?.id);
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
@@ -49,7 +49,10 @@
     <div class="bar"><ListTools /></div>
   {/if}
   {#each shown.sections as s (s.name)}
-    <div class="group" data-section={s.name}>{s.name}</div>
+    <section class="part" class:tagged={s.tag !== undefined} data-group={s.tag ?? s.name}>
+    <span class="tag">{s.tag ?? ""}</span>
+    <div class="in">
+    <div class="group">{s.name}</div>
     {#each s.threads as t (t.id)}
       {@const does = now(t)}
       <button
@@ -72,8 +75,9 @@
         <span class="when">{t.tasks && rules.isWorking(t) ? `${t.tasks[0]}/${t.tasks[1]}` : when(t)}</span>
         <Logo provider={t.provider} account={t.account} size={dense ? 14 : 16} />
       </button>
-      {#if !dense}<hr class="line" />{/if}
     {/each}
+    </div>
+    </section>
   {:else}
     <p>No threads open in {projectName(root())}.{#if shown.hidden}{" "}{shown.hidden} ended: History shows {shown.hidden === 1 ? "it" : "them"}.{/if}</p>
   {/each}
@@ -125,7 +129,34 @@
     padding: 16px 4px 4px;
   }
   .row {
-    padding: 12px 4px;
+    padding: 11px 4px;
+  }
+  /* A division: its tag at the side, a soft line over its name and threads only. */
+  .part {
+    display: flex;
+    --edge: color-mix(in srgb, var(--line) 60%, var(--rule));
+  }
+  .in {
+    flex: 1;
+    min-width: 0;
+    border-top: 1px solid var(--edge);
+    padding: 5px 0 9px;
+  }
+  .tag {
+    flex: none;
+    display: none;
+    width: 38px;
+    padding: 13px 0 0 4px;
+    font: 700 11px/1.5 var(--sans);
+    color: var(--muted);
+  }
+  .tagged .tag {
+    display: block;
+  }
+  .tagged .group {
+    font-size: var(--f15);
+    color: var(--ink);
+    padding: 7px 4px 3px;
   }
   .text {
     flex: 1;
@@ -141,7 +172,7 @@
   }
   .name {
     font-size: var(--f15-5);
-    font-weight: 700;
+    font-weight: 600;
   }
   .live {
     display: inline-block;
@@ -168,13 +199,21 @@
     white-space: nowrap;
   }
   .ended .name {
-    font-weight: 500;
+    font-weight: 400;
+    color: var(--ink-2);
   }
   p {
     color: var(--muted);
     font-size: var(--f14);
     padding: 34px 4px 10px;
     margin: 0;
+  }
+  .tagged .row:not(.ended) .name {
+    font-weight: 500;
+  }
+  /* Under the Orchestrator's card there is no line to draw. */
+  .threads:not(.dense) .part:first-of-type .in {
+    border-top: none;
   }
   /* Over the end of the list, above the bottom bar. */
   .fab {
@@ -197,9 +236,21 @@
   .threads:not(.dense) {
     padding-bottom: 76px;
   }
+  .dense .part {
+    padding-top: 4px;
+  }
   .dense .group {
     font-size: var(--f12);
-    padding: 14px 10px 4px;
+    padding: 6px 10px 4px;
+  }
+  .dense .tag {
+    display: block;
+    padding: 12px 0 0 10px;
+    font-size: 10.5px;
+  }
+  .dense .tagged .group {
+    font-size: var(--f13-5);
+    padding: 5px 10px 3px;
   }
   .dense .row {
     padding: 5px 10px;

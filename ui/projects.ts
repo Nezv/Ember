@@ -1,6 +1,7 @@
 // Projects are separate worlds. Pure rules, no window state (tested by test/projects.test.ts with
 // Node alone): which threads a project lists, the list's sections, the switcher's
 // counts. A thread's project comes from the core.
+import type { Division } from "./divisions";
 import type { Project, ThreadInfo } from "./ipc";
 
 export function norm(p: string): string {
@@ -67,6 +68,8 @@ export function lastAt(t: ThreadInfo): number {
 
 export interface Section {
   name: string;
+  /** The division it stands for (`D01`); "" for the threads of none. */
+  tag?: string;
   threads: ThreadInfo[];
 }
 
@@ -93,6 +96,33 @@ export function sections(list: ThreadInfo[], history: boolean, now: number): { s
     else out.push({ name, threads: [t] });
   }
   return { sections: out.filter((s) => s.threads.length), hidden: history ? 0 : ended.length };
+}
+
+/** The division a thread works on (`D02`): its own section's, else the one whose report it wrote most of. */
+export function divisionOf(t: ThreadInfo, divisions: Division[]): string {
+  const own = t.section?.slice(0, 3);
+  if (own && divisions.some((d) => d.tag === own)) return own;
+  let best = "";
+  let most = 0;
+  for (const d of divisions) {
+    const n = d.sections.filter((s) => s.by === t.number).length;
+    if (n > most) [best, most] = [d.tag, n];
+  }
+  return best;
+}
+
+/** The list by the project's divisions, in their order; in each, what needs the person, what works, the open
+ * and the ended. The threads of no division come last, but first while one of them is open: it is not to be
+ * looked for under everything that ended. A project without divisions has the list by state. */
+export function byDivision(list: ThreadInfo[], divisions: Division[], history: boolean, now: number): { sections: Section[]; hidden: number } {
+  const flat = sections(list, history, now);
+  if (!divisions.length) return flat;
+  const all = flat.sections.flatMap((s) => s.threads);
+  const none = { name: "No division", tag: "", threads: all.filter((t) => !divisionOf(t, divisions)) };
+  const out: Section[] = divisions.map((d) => ({ name: d.name, tag: d.tag, threads: all.filter((t) => divisionOf(t, divisions) === d.tag) }));
+  if (none.threads.some((t) => !isEnded(t))) out.unshift(none);
+  else out.push(none);
+  return { sections: out.filter((s) => s.threads.length), hidden: flat.hidden };
 }
 
 /** "Ended today", "Ended yesterday", then the date. */

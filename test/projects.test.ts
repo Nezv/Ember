@@ -43,6 +43,18 @@ test("the list: what needs you and what works on top, the rest newest to oldest"
   assert.match(p.dayName(NOW - 72 * HOUR, NOW), /^Ended 19 Dec$/);
 });
 
+test("by division: in their order, the thread's own section first, else the report it wrote; no division last unless open", () => {
+  const s = (by: number | null) => ({ tag: "S01", name: "x", date: "", by, about: "", unread: false });
+  const divs = [{ tag: "D01", name: "Zombies", folder: "", sections: [s(5)] }, { tag: "D02", name: "City", folder: "", sections: [s(5), s(5), s(3)] }];
+  const at = (id: number, status: string, extra = {}) => t(id, A, status, { activityAt: NOW - id * HOUR, promptAt: 0, background: 0, ...extra });
+  const list = [at(1, "idle", { section: "D01 S01" }), at(2, "exited", { section: "D02 S01" }), at(3, "attention"), at(5, "exited"), at(6, "exited")];
+  const ids = (l: any[], history: boolean) => p.byDivision(l, divs, history, NOW).sections.map((x) => [x.tag, x.threads.map((t) => t.id)]);
+  assert.deepEqual(ids(list, true), [["D01", [1]], ["D02", [3, 2, 5]], ["", [6]]]);
+  assert.deepEqual(ids(list, false), [["D01", [1]], ["D02", [3]]], "a division with nothing to show is not there");
+  assert.deepEqual(ids([...list, at(7, "idle", { section: "D09 S01" })], true)[0], ["", [7, 6]], "an open one is not under all that ended");
+  assert.deepEqual(p.byDivision(list, [], true, NOW), p.sections(list, true, NOW), "a project without divisions");
+});
+
 test("the switcher offers the saved projects, the current folder and every thread's", () => {
   const list = p.projectList([{ name: "MA", path: "C:/G/Make Alive" }], "C:\\G\\Vox", threads);
   assert.deepEqual(list.map((x) => x.name), ["Vox", "MA", "Ember"]);

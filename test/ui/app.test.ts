@@ -13,7 +13,7 @@ const accounts = '[role=dialog][aria-label="Settings"]';
 
 flow("the desktop: the project, New thread, its Orchestrator, Evaluator and threads at the left; no bottom bar", async (app) => {
   assert.equal(await app.text(".side .project .name"), "Alpha");
-  assert.deepEqual(await app.texts(".side .list > .go"), ["New thread", "Orchestrator", "Evaluator"]);
+  assert.deepEqual(await app.texts(".side .list > .go"), ["OrchestratorNo threads out", "EvaluatorNothing to check"]);
   assert.equal(await app.count(".bottom, .head .theme, .head .gear, .fab"), 0, "those are the phone's");
   assert.equal(await app.shown(), "Orchestrator");
   assert.match(await app.text(".page h1"), /^What's up next/);
@@ -250,6 +250,26 @@ function reports(app: App) {
   fs.writeFileSync(path.join(dir, "pictures", "g.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><rect width="300" height="100"/></svg>');
   return path.join(dir, "D01_zombies.md");
 }
+
+flow("the list by division: tags at the side, on the desktop and the phone", async (app) => {
+  reports(app);
+  await app.newThread({ text: "Plain talk", account: "main" });
+  await app.until(`document.querySelector('.side [data-group=""] .row')`, "a thread of no division", 12000);
+  await app.tab("orchestrator");
+  await app.say("Please propose workers for the parser");
+  await app.until(`document.querySelector(".card .runs")?.textContent.includes("Zombie Models")`, "the section on the card");
+  await app.click(".card .run");
+  await app.until(`document.querySelector('.side [data-group="D01"] .row')`, "the worker under its division", 20000);
+  assert.deepEqual(await app.texts(".side .part .tag"), ["", "D01"]);
+  assert.deepEqual(await app.texts(".side .part .group"), ["No division", "Zombies & Enemy Groups"]);
+  const phone = await app.phone();
+  try {
+    await phone.until(`document.querySelector('.threads [data-group="D01"] .row')`, "the same on the phone", 12000);
+    assert.equal(await phone.js(`document.documentElement.scrollWidth <= innerWidth`), true);
+  } finally {
+    await phone.close();
+  }
+});
 
 flow("Reports: the project's divisions by name; sections open, are read once, and are unread again when an agent rewrites them", async (app) => {
   const file = reports(app);

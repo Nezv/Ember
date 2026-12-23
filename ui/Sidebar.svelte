@@ -1,14 +1,15 @@
 <script lang="ts">
-  // The desktop's left pane: the project with the list's tools, New thread, the Orchestrator and the
-  // Evaluator, then the threads; the theme and the accounts' settings at the bottom.
+  // The desktop's left pane: the project with the list's tools and New thread, the Orchestrator and the
+  // Evaluator with what each is doing (their marks where the divisions have their tags), then the threads; the theme and the accounts' settings at the bottom.
   import Icon from "@shell/Icon.svelte";
+  import Glyph from "./Glyph.svelte";
   import { flipTheme } from "@shell/shell.svelte";
   import type { SeatRole, ThreadInfo } from "./ipc";
   import ListTools from "./ListTools.svelte";
   import { top } from "./nav";
   import ProjectButton from "./ProjectButton.svelte";
   import * as rules from "./projects";
-  import { app, goSeat, open, seatOf, shell, STATUS_TEXT, waitingCount } from "./store.svelte";
+  import { app, goSeat, mine, open, seatOf, shell, STATUS_TEXT, waitingCount } from "./store.svelte";
   import ThreadList from "./ThreadList.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
@@ -17,18 +18,21 @@
   let waiting = $derived(waitingCount());
   let over = $derived(top(app.nav));
   const does = (t?: ThreadInfo) => (!t ? "" : t.doing || (rules.isWorking(t) || rules.needsYou(t) ? STATUS_TEXT[t.status] : ""));
+  /** What it does itself, else what is out there for it. */
+  let out = $derived(mine().filter((t) => !rules.isSeat(t) && !t.archived && (rules.isWorking(t) || rules.needsYou(t))).length);
+  const says = (role: SeatRole) => does(seatOf(role)) || (role === "evaluator" ? (waiting ? `${waiting} to check` : "Nothing to check") : out ? `${out} thread${out === 1 ? "" : "s"} out` : "No threads out");
   const chosen = (role: SeatRole) => !over && app.nav.page === (role === "evaluator" ? "evaluator" : "chats");
 </script>
 
 <aside class="side">
-  <div class="top"><ProjectButton /><ListTools /></div>
+  <div class="top"><ProjectButton /><ListTools /><button class="tool new" class:on={over?.kind === "new"} title="New thread" onclick={() => open({ kind: "new" })}><Icon name="plus" size={18} stroke={1.9} /></button></div>
   <div class="list">
-    <button class="go new" class:active={over?.kind === "new"} onclick={() => open({ kind: "new" })}><span class="what"><Icon name="plus" size={17} stroke={1.9} />New thread</span></button>
     {#each SEATS as { role, name } (role)}
       {@const t = seatOf(role)}
       <button class="go" class:active={chosen(role)} data-seat-row={role} onclick={() => goSeat(role)} oncontextmenu={(e) => { e.preventDefault(); if (t) menu = { x: e.clientX, y: e.clientY, t }; }}>
-        <span class="what">{#if t && (rules.isWorking(t) || rules.needsYou(t))}<span class="live" class:asks={rules.needsYou(t)}></span>{/if}{name}{#if role === "evaluator" && waiting}<i class="count" title="{waiting} waiting to evaluate">{waiting}</i>{/if}</span>
-        {#if does(t)}<span class="does">{does(t)}</span>{/if}
+        <span class="mark"><Glyph name={role} size={17} /></span>
+        <span class="two"><span class="what">{#if t && (rules.isWorking(t) || rules.needsYou(t))}<span class="live" class:asks={rules.needsYou(t)}></span>{/if}{name}</span><span class="does">{says(role)}</span></span>
+        {#if role === "evaluator" && waiting}<i class="count" title="{waiting} waiting to evaluate">{waiting}</i>{/if}
       </button>
     {/each}
     <ThreadList dense />
@@ -71,28 +75,38 @@
   }
   .go {
     display: flex;
-    flex-direction: column;
-    justify-content: center;
+    align-items: center;
     width: 100%;
-    min-height: 32px;
+    min-height: 44px;
     border: none;
     background: none;
     border-radius: 9px;
-    padding: 5px 10px;
+    padding: 5px 10px 5px 0;
     text-align: left;
     font: 700 var(--f13-5)/1.3 var(--sans);
     cursor: pointer;
   }
-  .new {
-    margin-bottom: 6px;
+  .mark {
+    display: grid;
+    flex: none;
+    width: 38px;
+    padding-left: 9px;
+    justify-content: start;
+    color: var(--ink-2);
+  }
+  .two {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding-left: 10px;
+  }
+  .go:last-of-type {
+    margin-bottom: 8px;
   }
   .what {
     display: flex;
     align-items: center;
-  }
-  .new .what {
-    gap: 8px;
-    margin-left: -2px;
   }
   .does {
     font: 400 var(--f12)/1.35 var(--sans);
