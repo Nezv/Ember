@@ -64,7 +64,7 @@ Several full-size pictures go in a carousel. The fence is four backticks followe
 Antigravity shows this as a carousel. A standard Markdown renderer (CommonMark or GFM: VS Code, GitHub, marked, markdown-it, Ember's chat) cannot, because everything inside a fence is code: it shows the captions and paths as text, not as pictures. Two fallbacks keep the pictures visible there:
 
 1. The hero above the carousel is a contact sheet of its pictures, and it shows in every viewer. The check refuses a carousel with no picture above it, in its report (single) or in its `##` section (broad).
-2. `python -I C:\Users\Nez\Desktop\GitHub\Ember\library\agent-docs\reports\check.py --plain <report.md> [<out.md>]` writes a copy in which every carousel is plain pictures, each with its caption in italics under it, and every path is rewritten to work from the copy's folder. The default is `%TEMP%\reports_plain\<project>\<file>.md`. Open the copy in any viewer. It is a view: never keep it in `reports\`. (VS Code's preview may refuse pictures from outside its open folder. A browser does not.)
+2. `python -I C:\Users\Nez\Desktop\GitHub\Workstation\Desktop\Modules\Ember\library\agent-docs\reports\check.py --plain <report.md> [<out.md>]` writes a copy in which every carousel is plain pictures, each with its caption in italics under it, and every path is rewritten to work from the copy's folder. The default is `%TEMP%\reports_plain\<project>\<file>.md`. Open the copy in any viewer. It is a view: never keep it in `reports\`. (VS Code's preview may refuse pictures from outside its open folder. A browser does not.)
 
 ## Data
 
@@ -131,7 +131,7 @@ Lead, hero picture …
 
 ## Check
 
-`python -I C:\Users\Nez\Desktop\GitHub\Ember\library\agent-docs\reports\check.py <project>\reports` (or name one or more files). It checks:
+`python -I C:\Users\Nez\Desktop\GitHub\Workstation\Desktop\Modules\Ember\library\agent-docs\reports\check.py <project>\reports` (or name one or more files). It checks:
 
 - the title, the file name and the top date line; that every `##` has its own date line; that the top date is the newest;
 - one `#` heading, no `####`, no `###` before a `##`; `##` names are short names and never repeated;
@@ -140,7 +140,7 @@ Lead, hero picture …
 - the carousel blocks, and a hero picture above each;
 - given a folder: nothing but `.md`, `.json` and `images\`; each `.json` has its `.md`, is an object, and is keyed by the report's names; no picture that no report cites.
 
-It exits 1 if anything is wrong. `--plain` writes the view described under Carousel. Its tests: `python -I -m unittest discover -s C:\Users\Nez\Desktop\GitHub\Ember\library\agent-docs\reports -p test_check.py`.
+It exits 1 if anything is wrong. `--plain` writes the view described under Carousel. Its tests: `python -I -m unittest discover -s C:\Users\Nez\Desktop\GitHub\Workstation\Desktop\Modules\Ember\library\agent-docs\reports -p test_check.py`.
 
 ## Antigravity
 

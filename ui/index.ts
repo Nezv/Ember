@@ -1,5 +1,5 @@
 // Ember, the agentic-coding module: chats with Claude, Codex and Gemini in the project's folder, the
-// Orchestrator and the Evaluator, and the accounts' usage. Its core is GitHub\Ember\core
+// Orchestrator and the Evaluator, and the accounts' usage. Its core is GitHub\Workstation\Desktop\Modules\Ember\core
 // (`ember_core`), reached through Shell's module_call.
 import type { ShellModule } from "@shell/types";
 import BurstIcon from "./BurstIcon.svelte";

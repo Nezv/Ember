@@ -1,24 +1,21 @@
 <script lang="ts">
   // The project's threads: what needs you and what works first, then from the newest to the oldest, the
-  // ended ones with History on. Android's Threads tab, and the desktop's left pane (`dense`).
+  // ended ones with History on. The phone's first page, under the Orchestrator, and in the desktop's left
+  // pane (`dense`), where the pane has the tools and the Orchestrator.
   import Icon from "@shell/Icon.svelte";
   import * as cat from "./catalog";
   import type { ThreadInfo } from "./ipc";
+  import ListTools from "./ListTools.svelte";
+  import Logo from "./Logo.svelte";
   import * as rules from "./projects";
-  import { app, clock, current, elapsed, keep, listed, modelLabel, open, openThread, placeLabel, projectName, root, STATUS_TEXT } from "./store.svelte";
+  import { app, clock, current, elapsed, goSeat, listed, modelLabel, open, openThread, placeLabel, projectName, root, seatOf, STATUS_TEXT } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { dense = false }: { dense?: boolean } = $props();
   let shown = $derived(rules.sections(listed(), app.history, app.now));
-  let count = $derived(shown.sections.reduce((n, s) => n + s.threads.length, 0));
+  let boss = $derived(seatOf("orchestrator"));
   let selected = $derived(current()?.id);
   let menu = $state<{ x: number; y: number; t: ThreadInfo } | null>(null);
-  let pop = $state<{ x: number; y: number } | null>(null);
-  let filters = $derived([
-    { id: "all", label: "Everything" },
-    ...(cat.provider(app.catalog, "claude")?.accounts ?? []).map((a) => ({ id: a.id, label: a.label })),
-    ...app.catalog.providers.filter((p) => p.id !== "claude" && p.found).map((p) => ({ id: p.id, label: p.label })),
-  ]);
 
   /** What it does, asks or waits for. */
   function now(t: ThreadInfo): string {
@@ -43,15 +40,14 @@
   const release = () => clearTimeout(press);
 </script>
 
-<svelte:window onclick={() => (pop = null)} onkeydown={(e) => e.key === "Escape" && (pop = null)} />
-
 <div class="threads" class:dense>
-  <div class="bar">
-    <span class="section">{dense ? "Threads" : `Live Threads (${count})`}</span>
-    <button class="tool filter" class:on={app.filter !== "all"} title="Show: {filters.find((f) => f.id === app.filter)?.label ?? 'everything'}" onclick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); pop = pop ? null : { x: Math.min(r.left, innerWidth - 210), y: r.bottom + 4 }; }}><Icon name="filter" size={17} /></button>
-    <button class="tool history" class:on={app.history} aria-pressed={app.history} title={app.history ? "Hide the ended threads" : "History: show the ended threads"} onclick={() => ((app.history = !app.history), keep("history", app.history))}><Icon name="history" size={17} /></button>
-    <button class="pill solid new" title="New Thread" onclick={() => open({ kind: "new" })}>+ New</button>
-  </div>
+  {#if !dense}
+    <button class="boss" data-seat-row="orchestrator" onclick={() => goSeat("orchestrator")}>
+      <span class="text"><span class="name">{#if boss && (rules.isWorking(boss) || rules.needsYou(boss))}<span class="live" class:asks={rules.needsYou(boss)}></span>{/if}Orchestrator</span><span class="does">{(boss && now(boss)) || "Plan tasks, coordinate workers"}</span></span>
+      <Icon name="chevron-right" size={20} />
+    </button>
+    <div class="bar"><ListTools /></div>
+  {/if}
   {#each shown.sections as s (s.name)}
     <div class="group" data-section={s.name}>{s.name}</div>
     {#each s.threads as t (t.id)}
@@ -61,7 +57,7 @@
         class:active={selected === t.id}
         class:ended={rules.isEnded(t)}
         data-id={t.id}
-        title="#{t.number} {t.title}"
+        title="#{t.number} {t.title}\n{meta(t)}"
         onclick={() => !menu && openThread(t.id)}
         onpointerdown={(e) => hold(e, t)}
         onpointerup={release}
@@ -70,12 +66,11 @@
         oncontextmenu={(e) => (e.preventDefault(), release(), (menu = { x: e.clientX, y: e.clientY, t }))}
       >
         <span class="text">
-          <span class="name">{#if rules.isWorking(t) || rules.needsYou(t)}<span class="live" class:asks={rules.needsYou(t)}>●</span>{/if}{t.title}</span>
+          <span class="name">{#if rules.isWorking(t) || rules.needsYou(t)}<span class="live" class:asks={rules.needsYou(t)}></span>{/if}{t.title}</span>
           {#if does}<span class="does">{does}</span>{/if}
-          <span class="meta">{dense ? [placeLabel(t), when(t)].join(" · ") : meta(t)}</span>
         </span>
-        {#if t.tasks && rules.isWorking(t)}<span class="count">{t.tasks[0]}/{t.tasks[1]}</span>{/if}
-        {#if !dense}<span class="go">›</span>{/if}
+        <span class="when">{t.tasks && rules.isWorking(t) ? `${t.tasks[0]}/${t.tasks[1]}` : when(t)}</span>
+        <Logo provider={t.provider} account={t.account} size={dense ? 14 : 16} />
       </button>
       {#if !dense}<hr class="line" />{/if}
     {/each}
@@ -84,63 +79,53 @@
   {/each}
 </div>
 
+{#if !dense}<button class="fab new" title="New Thread" onclick={() => open({ kind: "new" })}><Icon name="plus" size={19} stroke={2.2} />New</button>{/if}
 {#if menu}<ThreadMenu thread={menu.t} x={menu.x} y={menu.y} onClose={() => (menu = null)} />{/if}
-{#if pop}
-  <div class="menu" style="left:{pop.x}px; top:{pop.y}px" role="menu" tabindex="-1">
-    {#each filters as f (f.id)}
-      <button onclick={() => ((app.filter = f.id), keep("filter", f.id), (pop = null))}><span class="check">{#if app.filter === f.id}<Icon name="check" size={14} />{/if}</span>{f.label}</button>
-    {/each}
-  </div>
-{/if}
 
 <style>
   .threads {
     font-family: var(--sans);
   }
-  .bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 2px 8px;
-  }
-  .bar .section {
-    flex: 1;
-    font-size: 13px;
-    font-weight: 700;
-    color: var(--muted);
-  }
-  .new {
-    border: 1px solid var(--ink);
-    background: var(--ink);
-    color: var(--paper);
-    border-radius: 16px;
-    padding: 8px 14px;
-    font: 700 13px/1.2 var(--sans);
-    cursor: pointer;
-  }
-  .group {
-    font-size: 11px;
-    font-weight: 700;
-    color: var(--muted);
-    padding: 12px 12px 2px;
-  }
+  .boss,
   .row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     width: 100%;
     border: none;
     background: none;
     text-align: left;
-    padding: 12px;
     cursor: pointer;
     font: inherit;
     user-select: none;
     -webkit-touch-callout: none;
   }
-  .row:hover,
-  .row.active {
+  .boss {
     background: var(--panel);
+    border-radius: 18px;
+    padding: 14px 14px 14px 16px;
+  }
+  .bar {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+    height: 0;
+  }
+  /* Beside the first group's name. */
+  .bar :global(.tool) {
+    width: 38px;
+    height: 38px;
+    margin-top: 4px;
+    z-index: 1;
+  }
+  .group {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+    padding: 16px 4px 4px;
+  }
+  .row {
+    padding: 12px 4px;
   }
   .text {
     flex: 1;
@@ -155,27 +140,32 @@
     text-overflow: ellipsis;
   }
   .name {
-    font-size: 15px;
+    font-size: 15.5px;
     font-weight: 700;
   }
   .live {
-    margin-right: 7px;
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--muted);
+    margin-right: 8px;
+    vertical-align: 1.5px;
     animation: pulse 1.4s ease-in-out infinite;
   }
   .live.asks {
+    background: var(--ink);
     animation: none;
   }
   .does {
-    font-size: 12.5px;
+    font-size: 13px;
+    color: var(--ink-2);
   }
-  .meta,
-  .count {
-    font-size: 11.5px;
+  .when {
+    font-size: 13px;
     color: var(--muted);
-  }
-  .go {
-    font-size: 20px;
-    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
   }
   .ended .name {
     font-weight: 500;
@@ -183,27 +173,48 @@
   p {
     color: var(--muted);
     font-size: 14px;
-    padding: 10px 4px;
+    padding: 34px 4px 10px;
+    margin: 0;
+  }
+  /* Over the end of the list, above the bottom bar. */
+  .fab {
+    position: fixed;
+    right: 18px;
+    bottom: calc(86px + env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    border: none;
+    border-radius: 26px;
+    padding: 14px 20px 14px 16px;
+    background: var(--ink);
+    color: var(--paper);
+    font: 700 15px/1.2 var(--sans);
+    box-shadow: var(--shadow);
+    cursor: pointer;
+    z-index: 3;
+  }
+  .threads:not(.dense) {
+    padding-bottom: 76px;
+  }
+  .dense .group {
+    font-size: 12px;
+    padding: 14px 10px 4px;
   }
   .dense .row {
     padding: 7px 10px;
+    min-height: 36px;
     border-radius: 12px;
   }
   .dense .name {
-    font-size: 13px;
+    font-size: 13.5px;
   }
-  .dense .does {
-    font-size: 11.5px;
-  }
-  .dense .meta,
-  .dense .count {
-    font-size: 11px;
-  }
-  .dense .new {
-    padding: 6px 11px;
+  .dense .does,
+  .dense .when {
     font-size: 12px;
   }
   .dense p {
     font-size: 12.5px;
+    padding: 16px 10px;
   }
 </style>

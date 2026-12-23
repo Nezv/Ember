@@ -1,20 +1,18 @@
 <script lang="ts">
-  // Android's bottom bar: Chat, Projects, Reports, Quotas, with the shapes it draws.
-  import { top, type Page } from "./nav";
-  import { app, goPage } from "./store.svelte";
+  // The phone's one way around: Chats, Evaluator (with how many wait), Reports, Quotas.
+  import Glyph from "./Glyph.svelte";
+  import type { Page } from "./nav";
+  import { app, goPage, waitingCount } from "./store.svelte";
 
-  const PAGES: { id: Page; label: string; d: string; w: number }[] = [
-    { id: "chat", label: "Chat", w: 1.8, d: "M-5,-8 H1 A5,5 0 0 1 6,-3 V-1 A5,5 0 0 1 1,4 H-2 L-8,7 L-7,3 A5,5 0 0 1 -10,-1 V-3 A5,5 0 0 1 -5,-8 Z M8.4,-2 A6,5.5 0 0 1 8.8,6 L9.5,9.5 L6,8 A6,5.5 0 0 1 0.5,7" },
-    { id: "projects", label: "Projects", w: 1.8, d: "M-10,5 V-8 H-3 L0,-5 H7 A3,3 0 0 1 10,-2 V5 A3,3 0 0 1 7,8 H-7 A3,3 0 0 1 -10,5 Z" },
-    { id: "reports", label: "Reports", w: 1.8, d: "M-5,-10 H5 A3,3 0 0 1 8,-7 V7 A3,3 0 0 1 5,10 H-5 A3,3 0 0 1 -8,7 V-7 A3,3 0 0 1 -5,-10 Z M-4,-4 H4 M-4,0 H4 M-4,4 H1" },
-    { id: "usage", label: "Quotas", w: 3.2, d: "M-7,7 V1 M0,7 V-8 M7,7 V-3" },
-  ];
+  const PAGES: { id: Page; label: string }[] = [{ id: "chats", label: "Chats" }, { id: "evaluator", label: "Evaluator" }, { id: "reports", label: "Reports" }, { id: "usage", label: "Quotas" }];
+  let waiting = $derived(waitingCount());
 </script>
 
 <nav class="bottom" aria-label="Pages">
   {#each PAGES as p (p.id)}
-    <button data-page={p.id} aria-label={p.label} title={p.label} aria-current={app.nav.page === p.id} class:on={app.nav.page === p.id && top(app.nav)?.kind !== "config"} onclick={() => goPage(p.id)}>
-      <span><svg viewBox="-13 -13 26 26" width="26" height="26" fill="none" stroke="currentColor" stroke-width={p.w} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={p.d} /></svg></span>
+    <button data-page={p.id} title={p.label} aria-current={app.nav.page === p.id} class:on={app.nav.page === p.id} onclick={() => goPage(p.id)}>
+      <span class="shape"><Glyph name={p.id} />{#if p.id === "evaluator" && waiting}<i>{waiting}</i>{/if}</span>
+      <span class="label">{p.label}</span>
     </button>
   {/each}
 </nav>
@@ -23,36 +21,48 @@
   .bottom {
     display: flex;
     width: 100%;
-    max-width: 760px;
-    margin: 0 auto;
-    padding: 2px 12px calc(2px + env(safe-area-inset-bottom));
+    padding: 7px 8px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
     flex: none;
   }
   button {
     flex: 1;
-    height: 46px;
     border: none;
     background: none;
+    padding: 0;
     display: grid;
-    place-items: center;
+    justify-items: center;
+    gap: 3px;
     color: var(--muted);
+    font: 500 12px/1.3 var(--sans);
     cursor: pointer;
   }
-  span {
+  .shape {
+    position: relative;
     width: 56px;
-    height: 36px;
-    border-radius: 18px;
+    height: 31px;
+    border-radius: 16px;
     display: grid;
     place-items: center;
   }
   .on {
     color: var(--ink);
+    font-weight: 700;
   }
-  .on span,
-  button:active span {
-    background: var(--panel);
+  .on .shape,
+  button:active .shape {
+    background: var(--sunken);
   }
-  button:hover {
-    color: var(--ink);
+  i {
+    position: absolute;
+    top: -3px;
+    left: 35px;
+    min-width: 20px;
+    padding: 0 6px;
+    border-radius: 10px;
+    background: var(--ink);
+    color: var(--paper);
+    font: 700 11.5px/20px var(--sans);
+    text-align: center;
   }
 </style>

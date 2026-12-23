@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 
 use crate::accounts::Settings;
 
+/// What a worker runs on when nobody names a model (D32).
+pub const WORKER_MODEL: &str = "sonnet";
+
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {

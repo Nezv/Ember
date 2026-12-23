@@ -12,7 +12,7 @@ async function run(app: App) {
   await app.click(".card .run");
   await app.until(`document.querySelector('[aria-label="Evaluate"]')`, "Run opens the Evaluate pop-up");
 }
-const both = (app: App) => app.until(`[...document.querySelectorAll(".batch .item")].filter((i) => i.textContent.includes("ended")).length === 2`, "both workers ended", 20000);
+const both = (app: App) => app.until(`document.querySelectorAll('.batch .item[data-ended="true"]').length === 2`, "both workers ended", 20000);
 
 flow("Run opens Evaluate; the Evaluator gets one line, the instructions and the report, nothing else", async (app) => {
   await run(app);
@@ -38,11 +38,15 @@ flow("batches: split, append, drop, and all sent at once", async (app) => {
   await run(app);
   await both(app);
   assert.equal(await app.count(".batch"), 1, "one card, one batch");
-  await app.click(".batch .split");
+  assert.equal(await app.text(".batch .go"), "Evaluate 2");
+  await app.click(".batch .more");
+  await app.click(".menu button", "on its own");
   await app.until(`document.querySelectorAll(".batch").length === 2`, "split in two");
-  await app.js(`(() => { const s = document.querySelectorAll(".batch select")[1]; s.value = s.options[1].value; s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
+  await app.click(".batch .more");
+  await app.click(".menu [data-with]");
   await app.until(`document.querySelectorAll(".batch").length === 1 && document.querySelectorAll(".batch .item").length === 2`, "together again");
-  await app.click(".batch .split");
+  await app.click(".batch .more");
+  await app.click(".menu button", "on its own");
   await app.until(`document.querySelectorAll(".batch").length === 2`, "split again");
   const n = (await app.launches()).length;
   await app.click(".sheet .all");
@@ -55,9 +59,20 @@ flow("any thread that ended can be put up for evaluation, and taken off", async 
   await app.when(t.title, "idle");
   await app.menu("Evaluate");
   await app.until(`document.querySelector(".batch .item")?.textContent.includes("Light the lamps")`, "it waits");
-  await app.click(".batch .link");
+  await app.click(".batch .more");
+  await app.click(".menu button", "Show what is sent");
   await app.until(`document.querySelector(".batch pre")?.textContent.includes("# Report\\n\\nEcho: Light the lamps")`, "its last words are the report");
-  await app.click(".batch .drop");
+  await app.click(".batch .more");
+  await app.press("Escape");
+  await app.until(`!document.querySelector(".menu") && document.querySelector('[aria-label="Evaluate"]')`, "Esc closes the menu, not the pop-up");
+  await app.press("Escape");
+  await app.until(`!document.querySelector('[aria-label="Evaluate"]')`, "then the pop-up");
+  await app.tab("evaluator");
+  assert.equal(await app.text(".evaluator .bar b"), "1 waiting", "the same list on its page");
+  assert.equal(await app.count(".evaluator .item .logo"), 1);
+  assert.equal(await app.text('.side [data-seat-row="evaluator"] .count'), "1");
+  await app.click(".batch .more");
+  await app.click(".menu button", "Don't evaluate");
   await app.until(`document.querySelectorAll(".batch").length === 0`, "taken off");
 });
 
@@ -68,7 +83,7 @@ flow("the phone: no side panes, the same chats both ways, Back", async (app) => 
     assert.equal(await phone.js(`document.documentElement.scrollWidth <= innerWidth`), true, "nothing sticks out");
     const t = await app.newThread({ text: "From the desktop" });
     await app.when(t.title, "idle");
-    await phone.tab("threads");
+    await phone.list();
     await phone.click(".threads .row", "From the desktop");
     await phone.say("From the phone");
     await app.until(`document.querySelector(".chat").textContent.includes("Echo: From the phone")`, "the desktop shows the phone's message and its answer");
@@ -76,12 +91,10 @@ flow("the phone: no side panes, the same chats both ways, Back", async (app) => 
     await phone.js(`window.__workstationBack()`);
     await phone.until(`document.querySelector(".threads .row")`, "Back goes to the threads");
     // A setting made on one is the other's.
-    await phone.click(".head .gear");
-    await phone.click('[data-style="concise"]');
-    await app.click('.bottom [data-page="chat"]').catch(() => app.click(".head .back"));
+    await phone.click('[data-seat-row="orchestrator"]');
+    await phone.choose("effort", "low");
     await app.tab("orchestrator");
-    await app.click('.bottom [data-page="reports"]');
-    await app.until(`document.querySelector(".pill.strong")?.textContent.includes("ON")`, "Concise on the desktop too");
+    await app.until(`document.querySelector('.composer [data-control="effort"]').textContent.includes("Low")`, "the effort on the desktop too");
     assert.deepEqual(phone.problems, []);
   } finally {
     await phone.close();

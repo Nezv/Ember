@@ -87,6 +87,15 @@ export const ACCESS_NOTE: Record<Access, string> = {
   read: "Reads and plans, changes nothing",
 };
 
+/** The models a chat is offered, in this order (D32): one row of buttons, no provider to pick first. */
+export const PICKS: { id: string; provider: string; label: string }[] = [
+  { id: "opus", provider: "claude", label: "Opus 5.6" },
+  { id: "sonnet", provider: "claude", label: "Sonnet 5.6" },
+  { id: "gpt-6.3-astra", provider: "codex", label: "Astra 6.3" },
+  { id: "gemini-4-neon", provider: "gemini", label: "Neon 4" },
+  { id: "gemini-4-carbon", provider: "gemini", label: "Carbon 4" },
+];
+
 const LADDER = Object.keys(EFFORT_LABEL);
 
 export function provider(cat: Catalog, id: string): Provider | undefined {
@@ -100,12 +109,17 @@ export function find(cat: Catalog, model: string | null): { provider: Provider; 
     const m = p.models.find((m) => m.id === model);
     if (m) return { provider: p, model: m };
   }
-  return null;
+  // One of the picks its program does not list (yet).
+  const pick = PICKS.find((x) => x.id === model);
+  const p = pick && provider(cat, pick.provider);
+  return p ? { provider: p, model: { id: pick.id, label: pick.label, efforts: ["low", "medium", "high"] } } : null;
 }
 
 /** "Opus 5.6"; a model the list doesn't know by its own name, made readable. */
 export function modelLabel(cat: Catalog, id: string | null | undefined): string {
   if (!id) return "Default model";
+  const pick = PICKS.find((p) => p.id === id);
+  if (pick) return pick.label;
   const known = find(cat, id);
   if (known) return known.model.label;
   const v = /^claude-([a-z]+)-(\d+)-(\d+)/.exec(id);
@@ -163,9 +177,11 @@ export function controls(cat: Catalog, s: Setup): { account: boolean; effort: bo
   return { account: (p?.accounts.length ?? 0) > 1, effort: efforts(cat, s.model).length > 0, access: p?.access ?? ["full"] };
 }
 
-/** The model menu: a group per provider whose program is here, newest models first. */
-export function groups(cat: Catalog): { provider: Provider; models: Model[]; older: Model[] }[] {
-  return cat.providers
-    .filter((p) => p.found)
-    .map((p) => ({ provider: p, models: p.models.filter((m) => !m.older), older: p.models.filter((m) => m.older) }));
+/** The models offered: the picks whose program is on this PC, and the one in use when it is another. */
+export function picks(cat: Catalog, now?: Setup): { id: string; provider: string; label: string; on: boolean }[] {
+  const list = PICKS.filter((p) => provider(cat, p.provider)?.found);
+  if (!now?.model) return list.map((p) => ({ ...p, on: false }));
+  const label = modelLabel(cat, now.model);
+  const out = list.map((p) => ({ ...p, on: p.id === now.model || (p.provider === now.provider && p.label === label) }));
+  return out.some((p) => p.on) ? out : [...out, { id: now.model, provider: now.provider, label, on: true }];
 }

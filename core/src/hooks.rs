@@ -46,7 +46,7 @@ pub fn command(port: u16, token: &str) -> String {
 }
 
 /// The context a thread may grow to before Claude Code compacts it (Nez, 2026-12-05), unless
-/// Configuration says otherwise (`contextWindow`).
+/// another size was chosen in a message box (`contextWindow`).
 pub const CONTEXT_WINDOW: u32 = 256_000;
 
 /// The `--settings` JSON with the hooks and the thread's context window.

@@ -5,12 +5,15 @@
 </script>
 
 <script lang="ts">
-  // Android's message box, the same for every chat: the words and the arrow, nothing else in it. Pictures
-  // are pasted, dropped or shared into it; "/" offers the session's own commands. While the chat
-  // works a message is taken in after the step it is on.
+  // The message box, the same for every chat: the words, and under them what the chat runs on, how full its
+  // context is, and the arrow. Pictures are pasted, dropped or shared into it; "/" offers the session's
+  // own commands. While the chat works the arrow is Stop; with something written it is the arrow again, and
+  // the message is taken in after the step it is on.
   import { tick } from "svelte";
   import Icon from "@shell/Icon.svelte";
+  import type { Setup } from "./catalog";
   import type { Command } from "./chat.svelte";
+  import Controls from "./Controls.svelte";
   import type { Picture } from "./ipc";
   import { prepare } from "./pictures";
   import { app, shell, showError } from "./store.svelte";
@@ -24,6 +27,10 @@
     working = false,
     commands = [],
     focus = false,
+    setup,
+    change,
+    open = false,
+    context = { used: 0, of: null },
   }: {
     /** Whose draft it is. */
     id: string;
@@ -33,6 +40,12 @@
     working?: boolean;
     commands?: Command[];
     focus?: boolean;
+    /** What the chat runs on, and what changes it. */
+    setup: Setup;
+    change: (s: Setup) => void;
+    /** The chat is open already. */
+    open?: boolean;
+    context?: { used: number; of: number | null; see?: () => void };
   } = $props();
 
   const touch = window.matchMedia("(pointer: coarse)").matches;
@@ -60,9 +73,10 @@
   }
   $effect(() => () => (app.writing = false));
 
-  // Another chat: its own draft.
+  // Another chat: its own draft, and the focus. Only then: `id` is read anew at every step a thread takes.
+  let whose = $derived(id);
   $effect(() => {
-    const mine = id;
+    const mine = whose;
     text = localStorage.getItem(draftKey(mine)) ?? "";
     attached = waiting[mine] ?? [];
     void tick().then(() => {
@@ -209,43 +223,59 @@
       </div>
     {/if}
     <textarea bind:this={box} bind:value={text} rows="1" {placeholder} onkeydown={onKey} onpaste={onPaste} oninput={(e) => (listed(e), typed())} onfocus={() => setTimeout(room, 350)} onblur={() => (app.writing = false)} enterkeyhint={touch ? "enter" : "send"}></textarea>
-    <!-- Pressed without taking the focus: the keyboard stays, and nothing moves under the finger. -->
-    <button class="send" title={working ? "Send: it takes it in after this step" : "Send"} disabled={!ready} onpointerdown={(e) => e.preventDefault()} onclick={go}><Icon name="send" size={19} stroke={2.2} /></button>
+    <div class="under">
+      <Controls {setup} {change} {open} {context} locked={working} />
+      {#if working && stop && !text.trim() && !attached.length}
+        <button class="send stop" title="Stop" onclick={stop}><i></i></button>
+      {:else}
+        <!-- Pressed without taking the focus: the keyboard stays, and nothing moves under the finger. -->
+        <button class="send" title={working ? "Send: it takes it in after this step" : "Send"} disabled={!ready} onpointerdown={(e) => e.preventDefault()} onclick={go}><Icon name="send" size={19} stroke={2.2} /></button>
+      {/if}
+    </div>
   </div>
 </div>
 
 <style>
   .composer {
     width: 100%;
-    max-width: 784px;
+    max-width: var(--col, 784px);
     margin: 0 auto;
-    padding: 3px 12px 5px;
+    padding: 3px 14px 12px;
     flex: none;
   }
   .box {
     position: relative;
-    display: flex;
-    align-items: flex-end;
-    gap: 8px;
     background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 24px;
-    padding: 6px 7px 6px 12px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.08);
+    border: 1px solid var(--rule);
+    border-radius: 22px;
+    padding: 8px 9px 8px 10px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
   }
   .box:focus-within {
-    border-color: var(--rule);
+    border-color: var(--muted);
+  }
+  .under {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .stop i {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+    background: currentColor;
   }
   textarea {
-    flex: 1;
-    min-width: 0;
+    display: block;
+    width: 100%;
     resize: none;
     border: none;
     outline: none;
     background: transparent;
     color: var(--ink);
     font: 15.5px/1.4 var(--sans);
-    padding: 8px 4px;
+    padding: 6px 8px;
   }
   textarea::placeholder {
     color: var(--muted);

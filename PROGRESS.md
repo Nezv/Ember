@@ -4,7 +4,7 @@ The plan, as a tree: phases, areas, items (one piece of work one agent finishes 
 
 This item came from Tandem's plan when Tandem was split into Shell and Ember (2026-12-03), with its id; the work before it (threads, chat, status, usage) was done before Tandem kept a plan. The split itself is an item of Shell's plan.
 
-**Now:** S016 done (Quotas: one panel, one heatmap of every provider; in use at Workstation's next start). S015 done but for the phone over Tailscale and the install (VERIFY ws-*). S014 done (one map for every project: STANDARD.md, Make Alive's 214-item plan in Ember's map, fit to the pane, areas fold; waits for the new install). S013 done (a new chat is a composer: account, kind/item, short name, model/effort and the first message at the bottom, the symbol in the middle; sending with none starts an empty waiting thread). Breeze's S006 done in Breeze's plan (modes with no lock, on the page; Shell's tray and start-with-Windows are Shell's). S011+S012 done (black/white/grey Light and Dark, icons excepted; project selection on top with the tool row below, no tabs/search/keys/report pane; the map is Make Alive's project_map.html design in Ember). S010 done (no questions at a restart: saved threads back ended under History, none relaunched; switching project shows its own list and lands on a new chat; waits for the new install). S009 done (pictures in the chat: pasted, read, shown; merged 2026-12-05, waits for the new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
+**Now:** S017 done (the design Nez chose: no settings page, choices in the message box, Evaluator page, named Quotas; in use at Workstation's next start). S016 done (Quotas: one panel, one heatmap of every provider; in use at Workstation's next start). S015 done but for the phone over Tailscale and the install (VERIFY ws-*). S014 done (one map for every project: STANDARD.md, Make Alive's 214-item plan in Ember's map, fit to the pane, areas fold; waits for the new install). S013 done (a new chat is a composer: account, kind/item, short name, model/effort and the first message at the bottom, the symbol in the middle; sending with none starts an empty waiting thread). Breeze's S006 done in Breeze's plan (modes with no lock, on the page; Shell's tray and start-with-Windows are Shell's). S011+S012 done (black/white/grey Light and Dark, icons excepted; project selection on top with the tool row below, no tabs/search/keys/report pane; the map is Make Alive's project_map.html design in Ember). S010 done (no questions at a restart: saved threads back ended under History, none relaunched; switching project shows its own list and lands on a new chat; waits for the new install). S009 done (pictures in the chat: pasted, read, shown; merged 2026-12-05, waits for the new install). S008 done (the Master's routine automated: tandem usage, wait, start --account auto, result --report; ws fix, worktree, merge-check, eol; Workstation's and Make Alive's branches s008-automation wait for the Master's merge). S007 done (workflow tests, the bugs they found, History; branch s007-workflows, Shell's s007-panes); Ember's checks wait on Nez (VERIFY.md).
 
 ## Format
 
@@ -22,7 +22,7 @@ The threads, the chat and the usage pane as one module (D2).
 > tags: #ember
 
 ### [x] 1.1.1 · Ember as a module, unchanged
-> id: S002 | needs: none | size: M | tags: #ember | test: cargo test --manifest-path core/Cargo.toml | see: ../Shell/.probe/shot/shell-ember-light.png, ../Shell/.probe/shot/shell-ember-dark.png
+> id: S002 | needs: none | size: M | tags: #ember | test: cargo test --manifest-path core/Cargo.toml | see: ../../Shell/.probe/shot/shell-ember-light.png, ../../Shell/.probe/shot/shell-ember-dark.png
 - [x] 1.1.1.1 · Everything thread-related in Ember's own views and core; every test passes; the screenshots look the same
 
 # 2 · Projects and their map
@@ -32,7 +32,7 @@ Every thread belongs to an item of its project; each project is its own world; t
 > tags: #ember
 
 ### [x] 2.1.1 · Every thread belongs to an item; projects apart
-> id: S003 | needs: S002 | size: L | tags: #ember | test: npm test in Shell; Workstation's unit tests | see: ../Shell/.probe/shot/projects.png, ../Shell/.probe/shot/new-thread.png
+> id: S003 | needs: S002 | size: L | tags: #ember | test: npm test in Shell; Workstation's unit tests | see: ../../Shell/.probe/shot/projects.png, ../../Shell/.probe/shot/new-thread.png
 - [x] 2.1.1.1 · A thread has an item (S### of its project) and a short title `S### Short name`; tandem.py and the front door require it
 - [x] 2.1.1.2 · New thread from the window picks the item and a short name
 - [x] 2.1.1.3 · Existing threads sorted once, deterministically, by S### in title or first prompt, else Unsorted; old titles kept
@@ -40,7 +40,7 @@ Every thread belongs to an item of its project; each project is its own world; t
 - [x] 2.1.1.5 · The switcher shows which projects have working threads, and one waiting for Nez
 
 ### [x] 2.1.2 · The project map
-> id: S004 | needs: S003 | size: L | tags: #ember | test: npm test in Shell | see: library/reference/ref_project_map.png, ../Shell/.probe/shot/map.png, ../Shell/.probe/shot/map-area.png, ../Shell/.probe/shot/map-report.png
+> id: S004 | needs: S003 | size: L | tags: #ember | test: npm test in Shell | see: library/reference/ref_project_map.png, ../../Shell/.probe/shot/map.png, ../../Shell/.probe/shot/map-area.png, ../../Shell/.probe/shot/map-report.png
 - [x] 2.1.2.1 · The project in the middle as a diagram from PROGRESS.md (`ws progress --json`), cached by the file's time
 - [x] 2.1.2.2 · Areas as boxes around the project, done/started/open bars, `needs` lines with short labels; same input, same picture
 - [x] 2.1.2.3 · Click an area: its items and their threads; click a thread: its final report in the left pane
@@ -53,7 +53,7 @@ Every thread belongs to an item of its project; each project is its own world; t
 - [x] 2.1.3.2 · The list can give a thread its name; applied once at the first start, like its item
 
 ### [x] 2.1.4 · Fix threads, outside the plan
-> id: S006 | needs: S004 | size: S | tags: #ember | test: npm test in Ember, then in Shell; Workstation's unit tests | from: D11 | see: ../Shell/.probe/shot/fix-threads.png, ../Shell/.probe/shot/fix-threads-area.png
+> id: S006 | needs: S004 | size: S | tags: #ember | test: npm test in Ember, then in Shell; Workstation's unit tests | from: D11 | see: ../../Shell/.probe/shot/fix-threads.png, ../../Shell/.probe/shot/fix-threads-area.png
 - [x] 2.1.4.1 · A thread may work under a fix `F###` of its project's FIXES.md instead of an item: tandem.py and the front door accept it, titled `F### Short name`; an F### not in FIXES.md is refused
 - [x] 2.1.4.2 · The project map leaves fix threads out entirely (not in an area, not in Unsorted); the thread list still shows them
 - [x] 2.1.4.3 · Old threads whose title starts with F### are sorted as fixes, not Unsorted
@@ -109,7 +109,7 @@ Everything a person does in Ember's window works, and a test does it the way a p
 > tags: #ember
 
 ### [x] 3.2.1 · Pictures in the chat
-> id: S009 | needs: S007 | size: M | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D14, D15, D16 | see: test/ui/pictures.test.ts, ../Shell/.probe/shot/pictures-chat-light.png
+> id: S009 | needs: S007 | size: M | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D14, D15, D16 | see: test/ui/pictures.test.ts, ../../Shell/.probe/shot/pictures-chat-light.png
 - [x] 3.2.1.1 · A picture pasted from the clipboard goes with the message: the agent sees it and gets the file's path
 - [x] 3.2.1.2 · A picture an agent reads shows small under its step in the chat
 - [x] 3.2.1.3 · An agent can show pictures: large and centred in the chat, `<` `>` between them; any picture opens over the window on click
@@ -148,6 +148,16 @@ One app on both: the same chats, settings and work (D23).
 - [ ] 5.1.1.7 · Seen on the phone over Tailscale, after the install
 
 ### [x] 5.1.2 · Quotas: one compact panel, one heatmap
-> id: S016 | needs: S015 | size: S | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D30 | see: ui/Quotas.svelte, core/src/usage.rs
+> id: S016 | needs: S015 | size: S | tags: #ember | test: npm test (with npm run test:ui) in Ember, then npm test in Shell | from: D33, D34 | see: ui/Quotas.svelte, core/src/usage.rs
 - [x] 5.1.2.1 · A mark and two bars per provider, no names, on the page and in the right pane
 - [x] 5.1.2.2 · Codex's and Gemini's tokens counted per day, in one heatmap with Claude's
+- [x] 5.1.2.3 · A compaction shows as Resume; the context size is chosen in Configuration
+- [x] 5.1.2.4 · Carried from the old Ember folder into the Workstation tree, on its newest design (package 0.6.3)
+
+### [x] 5.1.3 · The design Nez chose: the chat first
+> id: S017 | needs: S016 | size: L | tags: #ember | test: npm test (with npm run test:ui) in Ember | from: D35, D36 | see: test/ui/app.test.ts, test/ui/work.test.ts, VERIFY blend-*
+- [x] 5.1.3.1 · No settings page: model, effort, account, access and context size are in every message box; the arrow is Stop while it works; the gear has the accounts, programs and paired devices
+- [x] 5.1.3.2 · The phone: one bar (Chats, Evaluator, Reports, Quotas), the project's name opens the others, a chat has the whole screen
+- [x] 5.1.3.3 · The Evaluator is a page on both: what waits, the last verdicts, its message box; Run's pop-up shows the same list
+- [x] 5.1.3.4 · Quotas with names and reset times, filling the phone's height; on the desktop it shares the right pane with Reports, each with its own button
+- [x] 5.1.3.5 · Reports and the thread list carry the company's mark in its colour; the second Claude account's is paler

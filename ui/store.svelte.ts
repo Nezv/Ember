@@ -9,6 +9,9 @@ import * as nav from "./nav";
 import * as rules from "./projects";
 import { shell, keep, saved, showError, showNote, toggle } from "@shell/shell.svelte";
 
+/** What the desktop's right pane shows. */
+export type Side = "usage" | "reports";
+
 export { shell, keep, showError, showNote, toggle };
 
 /** What init brought. */
@@ -30,8 +33,9 @@ export const app = $state({
   filter: saved<string>("filter", "all"),
   /** The project this device looks at: each looks where it wants to. */
   dir: saved<string>("project", ""),
-  /** Where this device is: the page, the tab, what is open on top. */
+  /** Where this device is: the page, and what is open on top. */
   nav: nav.start(),
+  side: saved<Side>("side", "usage"),
   /** The message box is being typed in on a phone: the rest makes room. */
   writing: false,
   /** The thread whose name is being edited (in the page's header). */
@@ -83,6 +87,15 @@ export function accountLabel(id: string): string {
 export function placeLabel(t: ThreadInfo): string {
   return t.account ? accountLabel(t.account) : (cat.provider(app.catalog, t.provider)?.label ?? t.provider);
 }
+
+/** The same with its provider: "Claude · Main", "Codex". */
+export function placeName(provider: string, account?: string | null): string {
+  const name = cat.provider(app.catalog, provider)?.label ?? { claude: "Claude", codex: "Codex", gemini: "Gemini", deepseek: "DeepSeek" }[provider] ?? provider;
+  return provider === "claude" && account ? `${name} · ${accountLabel(account)}` : name;
+}
+
+/** Not the first of the Claude accounts: its mark is paler. */
+export const secondAccount = (id?: string | null) => (settings()?.accounts.findIndex((a) => a.id === id) ?? 0) > 0;
 
 export function elapsed(ms: number, now = app.now): string {
   const s = Math.max(0, Math.floor((now - ms) / 1000));
@@ -141,14 +154,14 @@ export function projectName(dir: string): string {
   return projects().find((p) => rules.norm(p.path) === rules.norm(dir))?.name ?? baseName(dir);
 }
 
-/** Another project: its Orchestrator, as on Android. */
+/** Another project: its chats. */
 export async function switchProject(dir: string) {
   app.dir = dir;
   keep("project", dir);
   app.filter = "all";
   keep("filter", "all");
   app.renaming = null;
-  nav.toTab(app.nav, "orchestrator");
+  nav.toPage(app.nav, "chats");
   // What starts from outside starts in the project last looked at.
   await api.setProject(dir).catch(showError);
 }
@@ -166,7 +179,18 @@ export async function addProject(dir: string) {
 // --- The page -----------------------------------------------------------------------------------
 
 export const goPage = (p: nav.Page) => nav.toPage(app.nav, p);
-export const goTab = (t: nav.Tab) => nav.toTab(app.nav, t);
+/** The Orchestrator's chat (on a phone on top of the list), or the Evaluator's page. */
+export function goSeat(role: SeatRole) {
+  nav.toPage(app.nav, role === "evaluator" ? "evaluator" : "chats");
+  if (role === "orchestrator" && shell.narrow) open({ kind: "orchestrator" });
+}
+/** The desktop's right pane: a page's button opens it there, and closes it when it shows already. */
+export function showSide(id: Side) {
+  const shows = shell.rightOpen && app.side === id;
+  app.side = id;
+  keep("side", id);
+  if (shows || !shell.rightOpen) toggle("rightOpen");
+}
 export const open = (o: nav.Over) => nav.push(app.nav, o);
 export const goBack = () => nav.back(app.nav);
 
@@ -175,12 +199,12 @@ export function seatOf(role: SeatRole): ThreadInfo | undefined {
   return mine().filter((t) => t.role === role && !t.archived).sort((a, b) => b.id - a.id)[0];
 }
 
-/** The chat shown now: a thread on top, or the seat of the tab. */
+/** The chat shown now: a thread on top, or the Orchestrator's. */
 export function current(): ThreadInfo | undefined {
   const o = nav.top(app.nav);
-  if (o) return o.kind === "thread" ? app.threads.find((t) => t.id === o.id) : undefined;
-  if (app.nav.page !== "chat" || app.nav.tab === "threads") return undefined;
-  return seatOf(app.nav.tab);
+  if (o?.kind === "thread") return app.threads.find((t) => t.id === o.id);
+  if (o ? o.kind === "orchestrator" : app.nav.page === "chats" && !shell.narrow) return seatOf("orchestrator");
+  return undefined;
 }
 
 export function openThread(id: number) {
@@ -189,7 +213,7 @@ export function openThread(id: number) {
     void switchProject(t.project).then(() => openThread(id));
     return;
   }
-  if (t && rules.isSeat(t) && seatOf(t.role as SeatRole)?.id === id) return goTab(t.role as SeatRole);
+  if (t?.role === "orchestrator" && seatOf("orchestrator")?.id === id) return goSeat("orchestrator");
   open({ kind: "thread", id });
 }
 
@@ -274,7 +298,8 @@ export async function change(t: ThreadInfo, s: Setup) {
 export async function startChat(s: Setup, text: string, images: Picture[], role?: SeatRole): Promise<number> {
   const o: Opening = { role, provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access, cwd: root(), text, images };
   const id = await api.open(o);
-  if (role) goTab(role);
+  if (role === "orchestrator") goSeat(role);
+  else if (role) open({ kind: "thread", id });
   else nav.replace(app.nav, { kind: "thread", id });
   return id;
 }
@@ -284,8 +309,11 @@ export const evaluations = () => evals.shown(app.evals, (p) => rules.norm(p) ===
 
 /** Puts a thread up for evaluation, and shows what waits. */
 export function awaitEvaluation(id: number) {
-  api.evalAdd(id).then(() => (app.evaluating = true)).catch(showError);
+  api.evalAdd(id).then(() => (app.evaluating = app.nav.page !== "evaluator" || !!nav.top(app.nav))).catch(showError);
 }
+
+/** How many threads wait to be evaluated in the project. */
+export const waitingCount = () => evaluations().waiting.reduce((n, w) => n + w.batch.threads.length, 0);
 
 let asked = 0;
 /** The other providers' limits: asked for when something shows them, at most every few minutes. */

@@ -1,6 +1,6 @@
 # Shared rules for every project
 
-This part is identical, byte for byte, at the top of every project's `AGENTS.md`, the single source of its instructions; `CLAUDE.md` and `GEMINI.md` only point to it (`Instructions unified under AGENTS.md.` and `@AGENTS.md`). Never edit it in one project: edit `Ember\library\agent-docs\preamble.lf` and run `python -I Ember\library\agent-docs\sync.py` (`--check` only compares). The project's own instructions and memories start at the second `#` heading.
+This part is identical, byte for byte, at the top of every project's `AGENTS.md`, the single source of its instructions; `CLAUDE.md` and `GEMINI.md` only point to it (`Instructions unified under AGENTS.md.` and `@AGENTS.md`). Never edit it in one project: edit `Workstation\Desktop\Modules\Ember\library\agent-docs\preamble.lf` and run `python -I Workstation\Desktop\Modules\Ember\library\agent-docs\sync.py` (`--check` only compares). The project's own instructions and memories start at the second `#` heading.
 
 ## Accounts and sessions
 

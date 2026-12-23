@@ -2,15 +2,15 @@
   "name": "ember-ui",
   "version": "0.5.0",
   "private": true,
-  "description": "Ember's views, a module of Shell: Shell's front end includes them as @ember (../Shell/vite.config.ts)",
+  "description": "Ember's views, a module of Shell: Shell's front end includes them as @ember (../../Shell/vite.config.ts)",
   "type": "module",
   "exports": {
     "./*": "./ui/*"
   },
   "scripts": {
     "test": "cargo test --manifest-path core/Cargo.toml && node --test test/*.test.ts && npm run test:ui",
-    "test:ui": "cargo build --examples --manifest-path core/Cargo.toml && npm --prefix ../Shell run build && npm run export -- --debug --out core/target/ui-package && node --test --test-concurrency=3 test/ui/*.test.ts",
-    "check": "npm --prefix ../Shell run check",
-    "export": "cargo run --quiet --manifest-path ../Shell/package/Cargo.toml --target-dir ../Shell/src-tauri/target -- export ."
+    "test:ui": "cargo build --examples --manifest-path core/Cargo.toml && npm --prefix ../../Shell run build && npm run export -- --debug --out core/target/ui-package && node --test --test-concurrency=3 test/ui/*.test.ts",
+    "check": "npm --prefix ../../Shell run check",
+    "export": "cargo run --quiet --manifest-path ../../Shell/package/Cargo.toml --target-dir ../../Shell/src-tauri/target -- export ."
   }
 }

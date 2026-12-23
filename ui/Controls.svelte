@@ -1,26 +1,49 @@
 <script lang="ts">
-  // What a chat runs on, in its status line: the model (of any provider), its effort, Claude's
-  // account, how far it may reach. Only what fits the provider is there. In an open chat a change
-  // counts from the next step; before one is open it is what the next starts with, on every device.
+  // What a chat runs on, in its message box: the model, its effort, Claude's account, how far it may reach,
+  // and how full its context is. Only what fits the provider is there. In an open chat a change counts from
+  // the next step; before one is open it is what the next starts with, on every device. With little room
+  // (a phone, a narrow page) the model and the effort show, and either opens all of it.
   import Icon from "@shell/Icon.svelte";
   import * as cat from "./catalog";
   import type { Setup } from "./catalog";
+  import Glyph from "./Glyph.svelte";
   import { onUsage, api, type UsageView } from "./ipc";
-  import { app, shell } from "./store.svelte";
+  import Logo from "./Logo.svelte";
+  import Pickers from "./Pickers.svelte";
+  import Segments from "./Segments.svelte";
+  import { app, setContext, shell, tokens } from "./store.svelte";
 
-  let { setup, change, locked = false, open = false }: { setup: Setup; change: (s: Setup) => void; /** Mid-turn: the provider stays. */ locked?: boolean; /** The chat is open already. */ open?: boolean } = $props();
+  let {
+    setup,
+    change,
+    locked = false,
+    open = false,
+    context,
+  }: {
+    setup: Setup;
+    change: (s: Setup) => void;
+    /** Mid-turn: the provider stays. */
+    locked?: boolean;
+    /** The chat is open already. */
+    open?: boolean;
+    /** Its context, when this is a chat's: what it holds, what it can hold, and what shows its parts. */
+    context?: { used: number; of: number | null; see?: () => void };
+  } = $props();
 
-  type Kind = "model" | "effort" | "account" | "access";
-  let menu = $state<{ kind: Kind; x: number; at: string } | null>(null);
-  let older = $state(false);
-  /** Whose models the menu shows. */
-  let tab = $state("");
-  let custom = $state("");
+  type Kind = "model" | "effort" | "account" | "access" | "context" | "all";
+  let menu = $state<{ kind: Kind; style: string } | null>(null);
   let usage = $state<UsageView | null>(null);
+  let width = $state(1000);
 
+  let tight = $derived(shell.narrow || width < 450);
   let shows = $derived(cat.controls(app.catalog, setup));
   let mine = $derived(cat.provider(app.catalog, setup.provider));
-  let model = $derived(cat.modelLabel(app.catalog, setup.model));
+  let claude = $derived(setup.provider === "claude");
+  let limit = $derived(app.choices.context ?? 256000);
+  /** What it can grow to: Claude's chats are compacted at the chosen size. */
+  let of = $derived(claude ? Math.min(limit, context?.of ?? limit) : (context?.of ?? null));
+  let full = $derived(context?.used && of ? Math.min(100, Math.round((context.used / of) * 100)) : null);
+  const SIZES = [["128000", "128k"], ["256000", "256k"], ["400000", "400k"], ["1000000", "1M"]].map(([id, label]) => ({ id, label }));
 
   $effect(() => {
     if (!shows.account) return;
@@ -36,12 +59,14 @@
     return [part("5 h", l?.fiveHour), part("week", l?.sevenDay)].filter(Boolean).join(" · ");
   }
 
-  function show(kind: Kind, e: MouseEvent) {
+  function show(chip: Kind, e: MouseEvent) {
     e.stopPropagation();
+    const kind = tight && chip !== "context" ? "all" : chip;
+    if (menu?.kind === kind) return void (menu = null);
+    if (shell.narrow) return void (menu = { kind, style: "" });
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    older = false;
-    tab = setup.provider;
-    menu = menu?.kind === kind ? null : { kind, x: Math.max(6, Math.min(r.left, innerWidth - 270)), at: r.top > innerHeight / 2 ? `bottom:${innerHeight - r.top + 6}px` : `top:${r.bottom + 4}px` };
+    const w = kind === "all" ? 340 : 270;
+    menu = { kind, style: `width:${w}px; left:${Math.max(6, Math.min(r.left, innerWidth - w - 8))}px; ${r.top > innerHeight / 2 ? `bottom:${innerHeight - r.top + 8}px; max-height:${r.top - 16}px` : `top:${r.bottom + 4}px; max-height:${innerHeight - r.bottom - 12}px`}` };
   }
   function pick(s: Partial<Setup>) {
     menu = null;
@@ -49,52 +74,45 @@
   }
   function pickModel(id: string) {
     menu = null;
-    if (id !== setup.model) change(cat.pickModel(app.catalog, app.choices, setup, id));
+    if (!cat.picks(app.catalog, setup).find((m) => m.id === id)?.on) change(cat.pickModel(app.catalog, app.choices, setup, id));
   }
 </script>
 
 <svelte:window onclick={() => (menu = null)} onkeydown={(e) => e.key === "Escape" && (menu = null)} />
 
-<div class="controls">
-  <button class="chip model" data-control="model" title="Model" onclick={(e) => show("model", e)}>{model}<Icon name="chevron" size={13} /></button>
+<div class="controls" bind:clientWidth={width}>
+  <button class="chip" class:on={menu?.kind === "model" || menu?.kind === "all"} data-control="model" title="Model" onclick={(e) => show("model", e)}><Logo provider={setup.provider} account={setup.account} />{cat.modelLabel(app.catalog, setup.model)}<Icon name="chevron" size={13} /></button>
   {#if shows.effort}
-    <button class="chip" data-control="effort" title="Effort: how hard it thinks" onclick={(e) => show("effort", e)}>{cat.EFFORT_LABEL[setup.effort ?? ""] ?? "Effort"}<Icon name="chevron" size={13} /></button>
+    <button class="chip" class:on={menu?.kind === "effort"} data-control="effort" title="Effort: how hard it thinks" onclick={(e) => show("effort", e)}>{cat.EFFORT_LABEL[setup.effort ?? ""] ?? "Effort"}<Icon name="chevron" size={13} /></button>
   {/if}
-  {#if shows.account}
-    <button class="chip" data-control="account" title="Claude account" onclick={(e) => show("account", e)}>{mine?.accounts.find((a) => a.id === setup.account)?.label ?? "Auto"}<Icon name="chevron" size={13} /></button>
+  {#if !tight}
+    {#if shows.account}
+      <button class="chip" class:on={menu?.kind === "account"} data-control="account" title="Claude account" onclick={(e) => show("account", e)}>{mine?.accounts.find((a) => a.id === setup.account)?.label ?? "Auto"}<Icon name="chevron" size={13} /></button>
+    {/if}
+    <button class="chip" class:on={menu?.kind === "access"} data-control="access" title={cat.ACCESS_NOTE[setup.access]} onclick={(e) => show("access", e)}><Glyph name="shield" size={16} />{cat.ACCESS_LABEL[setup.access]}<Icon name="chevron" size={13} /></button>
   {/if}
-  <button class="chip" data-control="access" title={cat.ACCESS_NOTE[setup.access]} onclick={(e) => show("access", e)}>{(shell.narrow ? cat.ACCESS_SHORT : cat.ACCESS_LABEL)[setup.access]}<Icon name="chevron" size={13} /></button>
+  {#if context && (claude || full !== null)}
+    <button class="chip ctx" class:on={menu?.kind === "context"} data-control="context" title={full === null ? "Context: when it is compacted" : `Context: ${tokens(context.used)} of ${tokens(of!)}`} onclick={(e) => show("context", e)}>
+      <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke-width="3" aria-hidden="true"><circle cx="10" cy="10" r="8" stroke="var(--rule)" /><circle cx="10" cy="10" r="8" stroke="currentColor" pathLength="100" stroke-dasharray="{full ?? 0} 100" transform="rotate(-90 10 10)" /></svg>
+      {full === null ? tokens(of!) : `${full}%`}
+    </button>
+  {/if}
 </div>
 
 {#if menu}
-  <div class="menu sheet" style="left:{menu.x}px; {menu.at}" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-    {#if menu.kind === "model"}
-      {@const groups = cat.groups(app.catalog)}
-      {@const g = groups.find((g) => g.provider.id === tab) ?? groups[0]}
-      <div class="tabs" role="tablist">
-        {#each groups as x (x.provider.id)}
-          <button role="tab" data-provider={x.provider.id} aria-selected={x === g} class:on={x === g} onclick={() => ((tab = x.provider.id), (older = false))}>{x.provider.label}</button>
-        {/each}
-      </div>
-      {#if locked && tab !== setup.provider}<div class="label">It can change provider when this turn is over.</div>{/if}
-      {#each older ? [...g.models, ...g.older] : g.models as m (m.id)}
-        <button data-model={m.id} disabled={locked && tab !== setup.provider} onclick={() => pickModel(m.id)}>
-          <span class="check">{#if m.id === setup.model}<Icon name="check" size={14} />{/if}</span>
-          <span class="two"><span>{m.label}</span>{#if m.note}<span class="note">{m.note}</span>{/if}</span>
+  {#if shell.narrow}<div class="dim" role="presentation"></div>{/if}
+  <div class="menu" class:sheet={shell.narrow} class:roomy={menu.kind === "all" || menu.kind === "context"} style={menu.style} role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
+    {#if menu.kind === "all"}
+      <Pickers {setup} {change} {locked} {open} />
+    {:else if menu.kind === "model"}
+      {@const list = cat.picks(app.catalog, setup)}
+      {#each list as m (m.id)}
+        <button class="model" class:on={m.on} data-model={m.id} disabled={locked && m.provider !== setup.provider} onclick={() => pickModel(m.id)}>
+          <Logo provider={m.provider} size={16} /><b>{m.label}</b>{#if m.on}<Icon name="check" size={15} />{/if}
         </button>
       {/each}
-      {#if g.older.length && !older}<button class="more" onclick={() => (older = true)}><span class="check"></span>Earlier models…</button>{/if}
-      <form
-        onsubmit={(e) => {
-          e.preventDefault();
-          if (custom.trim()) pickModel(custom.trim());
-          custom = "";
-        }}
-      >
-        <input class="field" bind:value={custom} placeholder="Another: its full name" />
-      </form>
+      {#if locked && list.some((m) => m.provider !== setup.provider)}<div class="label">The others when this turn is over.</div>{/if}
     {:else if menu.kind === "effort"}
-      <div class="label">Effort</div>
       {#each cat.efforts(app.catalog, setup.model) as e (e)}
         <button data-effort={e} onclick={() => pick({ effort: e })}>
           <span class="check">{#if e === setup.effort}<Icon name="check" size={14} />{/if}</span>
@@ -102,7 +120,6 @@
         </button>
       {/each}
     {:else if menu.kind === "account"}
-      <div class="label">{open ? "Run this chat on" : "Claude account"}</div>
       {#if !open}
         <button data-account="auto" onclick={() => pick({ account: null })}>
           <span class="check">{#if !setup.account}<Icon name="check" size={14} />{/if}</span>
@@ -115,75 +132,92 @@
           <span class="two"><span>{a.label}</span><span class="note">{room(a.id) || "not known yet"}</span></span>
         </button>
       {/each}
-    {:else}
-      <div class="label">How far it may reach</div>
+    {:else if menu.kind === "access"}
       {#each shows.access as a (a)}
         <button data-access={a} onclick={() => pick({ access: a })}>
           <span class="check">{#if a === setup.access}<Icon name="check" size={14} />{/if}</span>
           <span class="two"><span>{cat.ACCESS_LABEL[a]}</span><span class="note">{cat.ACCESS_NOTE[a]}</span></span>
         </button>
       {/each}
+    {:else}
+      <div class="pair"><b>Context</b>{#if context?.used}<span>{tokens(context.used)}{of ? ` of ${tokens(of)}` : ""}</span>{/if}</div>
+      {#if full !== null}<div class="track"><span style="width:{full}%"></span></div>{/if}
+      {#if claude}
+        <div class="pair small"><span>Compact at</span></div>
+        <Segments small label="Compact at" name="context" options={SIZES} value={String(limit)} pick={(t) => setContext(Number(t))} />
+        <div class="note under">For every Claude chat, from its next start.</div>
+      {/if}
+      {#if context?.see}<button class="pill" onclick={() => ((menu = null), context?.see?.())}>What fills it</button>{/if}
     {/if}
   </div>
 {/if}
 
 <style>
   .controls {
-    display: flex;
+    flex: 1;
     min-width: 0;
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+    font: 13px/1.2 var(--sans);
+    color: var(--ink-2);
   }
   .chip {
     display: inline-flex;
     align-items: center;
+    gap: 5px;
+    flex: none;
     border: none;
     background: none;
     border-radius: 10px;
-    padding: 5px 2px 5px 7px;
+    padding: 7px 7px;
     cursor: pointer;
     color: inherit;
     font: inherit;
     white-space: nowrap;
   }
-  .chip:hover {
-    background: var(--panel);
+  .chip:hover,
+  .chip.on {
+    background: var(--sunken);
     color: var(--ink);
+  }
+  :global(:root[data-theme="dark"]) .chip:hover,
+  :global(:root[data-theme="dark"]) .chip.on {
+    background: var(--line);
+  }
+  .ctx {
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
   }
   .menu {
-    font: 13px var(--sans);
+    font: 13.5px/1.35 var(--sans);
     color: var(--ink);
     white-space: normal;
-    width: 262px;
-    max-height: min(70vh, 560px);
     overflow-y: auto;
+    border-radius: 16px;
+    padding: 6px;
+    background: var(--surface);
   }
   .menu button {
-    padding-right: 12px;
+    border-radius: 11px;
+    padding: 7px 10px;
+  }
+  .menu .model {
+    gap: 11px;
+    min-height: 36px;
+  }
+  .model b {
+    flex: 1;
+  }
+  .menu .model.on {
+    background: var(--panel);
+  }
+  .roomy {
+    padding: 14px;
+    display: block;
   }
   .check {
     flex: none;
-  }
-  .tabs {
-    display: flex;
-    gap: 2px;
-    background: var(--sunken);
-    border-radius: 9px;
-    padding: 2px;
-    margin: 4px 4px 6px;
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-  .tabs button {
-    flex: 1;
-    justify-content: center;
-    padding: 4px 6px;
-    font-size: 12.5px;
-    color: var(--ink-2);
-  }
-  .tabs .on,
-  .tabs .on:hover {
-    background: var(--paper);
-    color: var(--ink);
   }
   .two {
     display: flex;
@@ -192,15 +226,64 @@
   }
   .note {
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: 12px;
   }
-  .menu .more {
+  .under {
+    padding: 8px 2px 0;
+  }
+  .pair {
+    display: flex;
+    justify-content: space-between;
+    padding: 0 2px 8px;
+  }
+  .small {
+    padding-top: 14px;
     color: var(--muted);
+    font-size: 12.5px;
   }
-  form {
-    padding: 4px 6px;
+  .track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--sunken);
+    overflow: hidden;
   }
-  form input {
-    width: 100%;
+  .track span {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--ink);
+  }
+  .menu .pill {
+    margin-top: 14px;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: 17px;
+    font: 700 12.5px/1.2 var(--sans);
+  }
+  .dim {
+    position: fixed;
+    inset: 0;
+    z-index: 49;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  /* A phone: from the bottom, as wide as it is. */
+  .sheet {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-width: none;
+    max-height: 88dvh;
+    border: none;
+    border-radius: 26px 26px 0 0;
+    padding: 10px 16px calc(22px + env(safe-area-inset-bottom));
+  }
+  .sheet::before {
+    content: "";
+    display: block;
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--rule);
+    margin: 0 auto 12px;
   }
 </style>

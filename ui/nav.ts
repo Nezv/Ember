@@ -1,27 +1,20 @@
-// Where a device is in the app, as Android has it: four pages in the bottom bar, three tabs on the chat
-// page, and what is opened on top of them, which Back takes away again. Pure: test/nav.test.ts.
+// Where a device is in the app: four pages (the phone's bottom bar), and what is opened on top of them,
+// which Back takes away again. On the desktop "chats" is the Orchestrator, with the list beside it; on a
+// phone it is the list, and the Orchestrator opens on top. Pure: test/nav.test.ts.
 
-export type Page = "chat" | "projects" | "reports" | "usage";
-export type Tab = "orchestrator" | "evaluator" | "threads";
-export type Over = { kind: "thread"; id: number } | { kind: "new" } | { kind: "report"; id: string; title: string } | { kind: "map" } | { kind: "config" };
+export type Page = "chats" | "evaluator" | "reports" | "usage";
+export type Over = { kind: "thread"; id: number } | { kind: "orchestrator" } | { kind: "new" } | { kind: "report"; id: string; title: string } | { kind: "map" };
 
 export interface Nav {
   page: Page;
-  tab: Tab;
   over: Over[];
 }
 
-export const start = (): Nav => ({ page: "chat", tab: "orchestrator", over: [] });
+export const start = (): Nav => ({ page: "chats", over: [] });
 
-/** A button of the bottom bar: its page, with nothing on top. */
+/** A page, with nothing on top. */
 export function toPage(n: Nav, page: Page) {
   n.page = page;
-  n.over = [];
-}
-
-export function toTab(n: Nav, tab: Tab) {
-  n.page = "chat";
-  n.tab = tab;
   n.over = [];
 }
 
@@ -39,11 +32,10 @@ export function replace(n: Nav, o: Over) {
   n.over = [...n.over.slice(0, -1).filter((x) => !same(x, o)), o];
 }
 
-/** Back: what is on top goes, then the chat page, then its first tab. False: nothing is left to close. */
+/** Back: what is on top goes, then the page goes to the chats. False: nothing is left to close. */
 export function back(n: Nav): boolean {
   if (n.over.length) n.over = n.over.slice(0, -1);
-  else if (n.page !== "chat") n.page = "chat";
-  else if (n.tab !== "orchestrator") n.tab = "orchestrator";
+  else if (n.page !== "chats") n.page = "chats";
   else return false;
   return true;
 }
@@ -51,4 +43,14 @@ export function back(n: Nav): boolean {
 /** Threads that are gone are not gone back to. */
 export function keepThreads(n: Nav, exists: (id: number) => boolean) {
   if (n.over.some((o) => o.kind === "thread" && !exists(o.id))) n.over = n.over.filter((o) => o.kind !== "thread" || exists(o.id));
+}
+
+/** A window made wide: Quotas and Reports are in its right pane (returned: which one to show there), and
+ * the Orchestrator is the page itself. */
+export function widen(n: Nav): "usage" | "reports" | null {
+  if (n.over.some((o) => o.kind === "orchestrator")) n.over = n.over.filter((o) => o.kind !== "orchestrator");
+  if (n.page !== "usage" && n.page !== "reports") return null;
+  const side = n.page;
+  n.page = "chats";
+  return side;
 }

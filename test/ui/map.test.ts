@@ -31,9 +31,8 @@ function install(app: App, plan: string, map: object) {
 const rect = (app: App, sel: string) => app.js<{ x: number; y: number; w: number; h: number }>(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`);
 
 async function open(app: App) {
-  if (!(await app.count('.bottom [data-page="projects"]'))) await app.click(".head .back");
-  await app.click('.bottom [data-page="projects"]');
-  await app.click(".pill", "Map");
+  await app.click(".side .project");
+  await app.click(".menu.projects button", "Map of");
   await app.until(`document.querySelectorAll("div.map .box").length > 100`, "the boxes");
 }
 
@@ -95,9 +94,8 @@ flow("a thread named after an item is on the map; its box opens the chat, Back r
   await app.type("S002 Lamps");
   await app.press("Enter");
   await app.untilCore(() => app.threads(), (l) => l[0].item === "S002", "filed under S002");
-  await app.click(".head .back");
-  await app.click('.bottom [data-page="projects"]');
-  await app.click(".pill", "Map");
+  await app.click(".side .project");
+  await app.click(".menu.projects button", "Map of");
   await app.until(`document.querySelectorAll("div.map .area").length === 2`, "two areas");
   await app.click("div.map .legend button", "To do");
   await app.until(`document.querySelectorAll("div.map .box.dim").length > 0`, "the rest dim");

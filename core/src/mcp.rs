@@ -152,7 +152,7 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
     let mut accounts: Vec<String> = core.settings().accounts.iter().map(|a| a.id.clone()).collect();
     accounts.push("auto".into());
     let id = json!({ "type": "integer", "description": "The thread's id (from spawn_thread or list_threads)." });
-    let model = json!({ "type": "string", "description": "The model: opus, sonnet, haiku, or a full model name. Default: the one last chosen in the app (Opus 5.6 unless changed)." });
+    let model = json!({ "type": "string", "description": "The model: opus, sonnet, haiku, or a full model name. Default: sonnet (Sonnet 5.6), for workers." });
     let effort = json!({ "type": "string", "enum": crate::threads::EFFORTS, "description": "How hard it thinks. Default: the one last chosen in the app (medium unless changed)." });
     json!([
         { "name": "list_threads",
@@ -258,7 +258,7 @@ fn seat_tools(core: &Core) -> Vec<Value> {
                 "title": { "type": "string", "description": "A short name." },
                 "brief": { "type": "string", "description": "The whole task, to stand alone: goal, files, limits, how to check it. The worker sees nothing else." },
                 "provider": { "type": "string", "enum": ["claude", "codex", "gemini"], "description": "Default: the one the model belongs to, else claude." },
-                "model": { "type": "string", "description": format!("One of: {}. Default: the person's last choice.", models_line(core)) },
+                "model": { "type": "string", "description": format!("One of: {}. Default: sonnet.", models_line(core)) },
                 "effort": { "type": "string", "description": "low, medium, high, xhigh or max; some Codex models also ultra. Default: the person's last choice." },
                 "account": { "type": "string", "description": "Claude only: an account's id. Leave it out for the one with most room." },
                 "access": { "type": "string", "enum": ["full", "write", "read"], "description": "How far it may reach: everything, its folder, or reading only. Default: full for Claude, write for the others." },
@@ -690,7 +690,7 @@ mod tests {
         let mut x = client(port, KEY.into());
         let (text, err) = x.call("spawn_thread", json!({ "task": "add mul() with a test", "title": "mul", "account": "sub", "effort": "low" })).await;
         assert!(!err, "{text}");
-        assert!(text.contains("opus at low effort"), "{text}");
+        assert!(text.contains("sonnet at low effort"), "{text}");
         let (_, err) = x.call("spawn_thread", json!({ "task": "x", "account": "sub", "effort": "huge" })).await;
         assert!(err, "a wrong effort is refused");
         let t = core.list().into_iter().find(|t| t.title == "mul").unwrap();
@@ -741,10 +741,10 @@ mod tests {
         *proc.screen.lock().unwrap() = "> all tests pass".into();
         let (text, _) = x.call("read_thread_output", json!({ "thread_id": t.id })).await;
         assert_eq!(text, "> all tests pass");
-        let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow", "model": "sonnet", "effort": "high" })).await;
+        let (_, err) = x.call("send_to_thread", json!({ "thread_id": t.id, "message": "also handle overflow", "model": "opus", "effort": "high" })).await;
         assert!(!err);
         let i = core.get(t.id).unwrap();
-        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("sonnet"), Some("high")), "a message can switch the model first");
+        assert_eq!((i.model.as_deref(), i.effort.as_deref()), (Some("opus"), Some("high")), "a message can switch the model first");
         assert_eq!(proc.controls.lock().unwrap()[0]["subtype"], "set_model");
         assert_eq!(proc.sent.lock().unwrap().last().unwrap(), "also handle overflow");
         let (text, _) = x.call("list_threads", json!({})).await;
@@ -752,8 +752,8 @@ mod tests {
         let list: Value = serde_json::from_str(&text).unwrap();
         let mine = list.as_array().unwrap().iter().find(|e| e["id"] == t.id).unwrap();
         assert_eq!(mine["state"], "working", "it was just sent a message");
-        assert_eq!(mine["model"], "sonnet");
-        assert_eq!(proc.controls.lock().unwrap()[0]["model"], "claude-sonnet-5-6");
+        assert_eq!(mine["model"], "opus");
+        assert_eq!(proc.controls.lock().unwrap()[0]["model"], "claude-opus-5-6");
         let (text, err) = x.call("thread_status", json!({ "thread_id": t.id })).await;
         assert!(!err, "{text}");
         let st: Value = serde_json::from_str(&text).unwrap();

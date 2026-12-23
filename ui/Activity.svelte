@@ -6,7 +6,7 @@
   import type { ThreadInfo } from "./ipc";
   import { app, elapsed, keep, tokens } from "./store.svelte";
 
-  let { chat, thread, working, stop }: { chat: Chat; thread: ThreadInfo; working: boolean; stop: () => void } = $props();
+  let { chat, thread, working }: { chat: Chat; thread: ThreadInfo; working: boolean } = $props();
 
   let open = $state(JSON.parse(localStorage.getItem("activityOpen") ?? "true"));
   let done = $derived(chat.tasks.filter((t) => t.status === "completed").length);
@@ -59,29 +59,19 @@
       </ul>
     {/if}
   </div>
-  {#if working}<button class="stop" onclick={stop}>■&nbsp; Stop</button>{/if}
   </div>
 {/if}
 
 <style>
   .dock {
     width: 100%;
-    max-width: 784px;
+    max-width: var(--col, 784px);
     margin: 0 auto;
     padding: 2px 14px 4px;
     display: flex;
     align-items: flex-start;
     gap: 8px;
     flex: none;
-  }
-  .stop {
-    border: 1px solid var(--ink);
-    background: var(--surface);
-    border-radius: 16px;
-    padding: 8px 14px;
-    font: 700 12px/1.2 var(--sans);
-    cursor: pointer;
-    white-space: nowrap;
   }
   .activity {
     flex: 1;

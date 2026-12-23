@@ -1,9 +1,9 @@
 <script lang="ts" generics="T extends string">
   // Android's switch: the choices in one rounded bar, the chosen one raised.
-  let { options, value, pick, label, name }: { options: { id: T; label: string; badge?: number }[]; value: T | null; pick: (id: T) => void; label: string; /** For `data-<name>`. */ name?: string } = $props();
+  let { options, value, pick, label, name, small = false }: { options: { id: T; label: string; badge?: number }[]; value: T | null; pick: (id: T) => void; label: string; /** For `data-<name>`. */ name?: string; small?: boolean } = $props();
 </script>
 
-<div class="segments" role="radiogroup" aria-label={label}>
+<div class="segments" class:small role="radiogroup" aria-label={label}>
   {#each options as o (o.id)}
     <button role="radio" aria-checked={o.id === value} class:on={o.id === value} {...{ [`data-${name ?? "pick"}`]: o.id }} onclick={() => pick(o.id)}>{o.label}{#if o.badge}<i>{o.badge}</i>{/if}</button>
   {/each}
@@ -16,7 +16,10 @@
     border-radius: 24px;
     padding: 4px;
   }
-  button {
+  /* In a menu too, whose own buttons are laid out otherwise. */
+  .segments button {
+    display: block;
+    text-align: center;
     flex: 1;
     min-width: 0;
     min-height: 40px;
@@ -30,7 +33,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .on {
+  .small {
+    padding: 3px;
+  }
+  .segments.small button {
+    min-height: 28px;
+    padding: 4px 6px;
+    font-size: 12.5px;
+  }
+  .segments .on {
     background: var(--surface);
     color: var(--ink);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);

@@ -1,7 +1,10 @@
 <script lang="ts">
-  // Android's Reports page: a card per report, its first words under it, and the Concise switch.
+  // The project's reports, a card each: whose model wrote it, its name and first words. A page on a phone, the
+  // right pane on the desktop. Concise: short previews here, short replies from the Orchestrator.
   import { api, type ReportRow } from "./ipc";
-  import { app, elapsed, open, projectName, root, setConcise, showError } from "./store.svelte";
+  import Glyph from "./Glyph.svelte";
+  import Logo from "./Logo.svelte";
+  import { app, elapsed, open, root, setConcise, showError } from "./store.svelte";
 
   let list = $state<ReportRow[] | null>(null);
   const dir = root();
@@ -12,17 +15,19 @@
     void reports;
     api.reports(dir).then((l) => (list = l)).catch(showError);
   });
+  const by = (r: ReportRow) => app.threads.find((t) => t.id === r.thread);
 </script>
 
 <div class="scroll">
   <div class="column">
-    <div class="bar">
-      <span class="section">{projectName(dir)} · {list?.length ?? "…"} report{list?.length === 1 ? "" : "s"}</span>
-      <button class="pill" class:strong={concise} aria-pressed={concise} title="Short replies from the Orchestrator, and short previews here" onclick={() => setConcise(!concise)}>Concise: {concise ? "ON" : "OFF"}</button>
-    </div>
+    {#if list?.length}<div class="bar">
+      <span>{list.length} report{list.length === 1 ? "" : "s"}</span>
+      <button class="pill" class:solid={concise} aria-pressed={concise} title="Short previews here, and short replies from the Orchestrator" onclick={() => setConcise(!concise)}>Concise</button>
+    </div>{/if}
     {#each list ?? [] as r (r.id)}
+      {@const t = by(r)}
       <button class="card report" data-report={r.id} onclick={() => open({ kind: "report", id: r.id, title: r.title })}>
-        <span class="top"><b>{r.title}</b><small>{r.number ? `#${r.number} · ${r.status}` : "file"} · {elapsed(r.at)}</small></span>
+        <span class="top">{#if t}<Logo provider={t.provider} account={t.account} size={17} />{:else}<span class="file" title="A file of the project"><Glyph name="reports" size={19} /></span>{/if}<b>{r.title}</b><small>{["blocked", "failed"].includes(r.status) ? `${r.status} · ` : ""}{elapsed(r.at)}</small></span>
         {#if r.about}<span class="about" style:-webkit-line-clamp={concise ? 2 : 4}>{r.about}</span>{/if}
       </button>
     {:else}
@@ -36,26 +41,31 @@
   .top {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
   }
   .bar {
-    padding: 4px 2px 10px;
-  }
-  .section {
-    flex: 1;
+    justify-content: space-between;
+    padding: 0 2px 10px 4px;
+    font-size: 13px;
+    color: var(--muted);
   }
   .report {
     display: block;
     width: 100%;
     text-align: left;
-    border-radius: 13px;
-    padding: 10px 12px;
-    margin-bottom: 7px;
+    border-radius: 18px;
+    padding: 13px 14px;
+    margin-bottom: 10px;
     font: 14px/1.4 var(--sans);
     cursor: pointer;
   }
   .report:hover {
     border-color: var(--rule);
+  }
+  .file {
+    display: grid;
+    color: var(--muted);
+    margin: 0 -1px;
   }
   b {
     flex: 1;
@@ -65,20 +75,17 @@
     text-overflow: ellipsis;
   }
   small {
-    font-size: 10.5px;
-    font-weight: 700;
+    font-size: 12.5px;
     color: var(--muted);
-    background: var(--panel);
-    border-radius: 8px;
-    padding: 2px 7px;
     white-space: nowrap;
   }
   .about {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     overflow: hidden;
-    margin-top: 4px;
-    font-size: 12.5px;
+    margin-top: 6px;
+    font-size: 13.5px;
+    line-height: 1.45;
     color: var(--muted);
   }
   p {

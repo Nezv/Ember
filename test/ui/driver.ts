@@ -16,7 +16,7 @@ const ember = path.resolve(here, "..", "..");
 const examples = path.join(ember, "core", "target", "debug", "examples");
 export const HARNESS = path.join(examples, "ui_harness.exe");
 export const FAKE = path.join(examples, "fake_claude.exe");
-export const DIST = path.resolve(ember, "..", "Shell", "dist");
+export const DIST = path.resolve(ember, "..", "..", "Shell", "dist");
 /** Where `npm run test:ui` puts the build of Ember it tests (never the project's builds). */
 export const BUILD = path.join(ember, "core", "target", "ui-package");
 const EDGE = process.env.EDGE ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
@@ -265,7 +265,7 @@ export class App {
 
   private async load() {
     await this.send("Page.navigate", { url: `http://127.0.0.1:${this.far ? this.server.remote.port : this.server.port}/` });
-    await this.until(`!!document.querySelector(".bottom button") && !!document.querySelector(".composer textarea, .scroll")`, "the window is ready");
+    await this.until(`!!document.querySelector(".bottom button, .side .foot") && !!document.querySelector(".composer textarea, .page .scroll")`, "the window is ready");
     await this.watchToasts();
   }
 
@@ -273,6 +273,7 @@ export class App {
     await this.js(`(() => {
       if (window.__toasts) return;
       window.__toasts = [];
+      for (const k of ["mousedown", "click"]) addEventListener(k, (e) => (window.__pressed = \`\${window.__pressed ?? ""} \${k}:\${e.target.outerHTML.slice(0, 90)}@\${e.clientX},\${e.clientY}\`.slice(-420)), true);
       new MutationObserver(() => {
         const t = document.querySelector(".toast");
         if (t && window.__toasts[window.__toasts.length - 1] !== t.textContent) window.__toasts.push(t.textContent);
@@ -408,7 +409,11 @@ export class App {
         return true;
       })()`);
       if (ok) return `[data-drive="${mark}"]`;
-      if (Date.now() > end) throw new Error(`nothing to click: ${sel}${text ? ` with "${text}"` : ""}`);
+      if (Date.now() > end) {
+        // FAIL_SHOTS=<folder>: what the window looked like, and what the last press landed on.
+        if (process.env.FAIL_SHOTS) await this.shot(path.join(process.env.FAIL_SHOTS, `${Date.now()}.png`));
+        throw new Error(`nothing to click: ${sel}${text ? ` with "${text}"` : ""} (last pressed: ${await this.js("window.__pressed")})`);
+      }
       await sleep(40);
     }
   }
@@ -507,7 +512,7 @@ export class App {
 
   /** The sidebar's rows, as shown: the thread titles. */
   async rows(): Promise<string[]> {
-    return this.js(`[...document.querySelectorAll(".threads .row .name")].map((e) => e.textContent.replace("●", "").trim())`);
+    return this.js(`[...document.querySelectorAll(".threads .row .name")].map((e) => e.textContent.trim())`);
   }
 
   /** The thread shown in the page (its header's name). */
@@ -517,24 +522,26 @@ export class App {
 
   // Workflows used by many tests.
 
-  /** Shows the threads: the tab on a phone; on the desktop they are always beside the page. */
+  /** Shows the threads: a phone's first page; on the desktop they are always beside the page. */
   async list() {
-    if (await this.count(".side .row, .side .new")) return;
-    await this.tab("threads");
-  }
-
-  /** One of the chat page's tabs, from anywhere. */
-  async tab(id: "orchestrator" | "evaluator" | "threads") {
+    if (await this.count("aside.side")) return;
     while (await this.count(".head .back")) await this.click(".head .back");
-    await this.click('.bottom [data-page="chat"]');
-    await this.click(`.tabs-row [data-tab="${id}"]`);
+    await this.click('.bottom [data-page="chats"]');
   }
 
-  /** Picks from one of the parts of the status line: `choose("model", "haiku")`. */
-  async choose(what: "model" | "effort" | "account" | "access", id: string, provider?: string) {
-    await this.click(`[data-control="${what}"]`);
-    if (provider) await this.click(`.tabs [data-provider="${provider}"]`);
+  /** The Orchestrator or the Evaluator, from anywhere: a row of the list, or a phone's own page. */
+  async tab(id: "orchestrator" | "evaluator") {
+    await this.list();
+    if (id === "evaluator" && !(await this.count("aside.side"))) return this.click('.bottom [data-page="evaluator"]');
+    await this.click(`[data-seat-row="${id}"]`);
+  }
+
+  /** Picks one of the message box's choices: `choose("model", "sonnet")`. With little room they are all behind the model. */
+  async choose(what: "model" | "effort" | "account" | "access" | "context", id: string) {
+    await this.click((await this.count(`[data-control="${what}"]`)) ? `[data-control="${what}"]` : '[data-control="model"]');
     await this.click(`.menu [data-${what}="${id}"]`);
+    if (await this.count(".menu")) await this.press("Escape");
+    await this.until(`!document.querySelector(".menu")`, "the choices closed");
   }
 
   /** Writes in the message box of the chat shown and sends it. */
@@ -548,9 +555,9 @@ export class App {
   async newThread(o: { text: string; account?: "main" | "sub" }): Promise<Thread> {
     const before = Math.max(0, ...(await this.threads()).map((t) => t.id));
     await this.list();
-    await this.click(".threads .new");
+    await this.click(".side .new, .fab");
     await this.until(`document.querySelector(".new-thread")`, "the New Thread page");
-    if (o.account) await this.click(`.new-thread [data-account="${o.account}"]`);
+    if (o.account) await this.choose("account", o.account);
     await this.say(o.text);
     const list = await this.untilCore(() => this.threads(), (l) => l.some((t) => t.id > before), "the new thread");
     const t = list.reduce((a, b) => (b.id > a.id ? b : a));
@@ -569,11 +576,10 @@ export class App {
     await this.click(".menu button", entry);
   }
 
-  /** Picks a project on the Projects page. */
+  /** Picks a project in the left pane's menu. */
   async switchTo(name: string) {
-    while (await this.count(".head .back")) await this.click(".head .back");
-    await this.click('.bottom [data-page="projects"]');
-    await this.click(".project", name);
-    await this.until(`document.querySelector(".head .title").textContent === ${JSON.stringify(name)}`, `the project ${name}`);
+    await this.click(".side .project");
+    await this.click(".menu.projects button", name);
+    await this.until(`document.querySelector(".side .project .name").textContent === ${JSON.stringify(name)}`, `the project ${name}`);
   }
 }

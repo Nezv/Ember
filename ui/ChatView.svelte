@@ -14,9 +14,8 @@
   import { api, attach, type ThreadInfo } from "./ipc";
   import Markdown from "./Markdown.svelte";
   import type { Shot } from "./pictures";
-  import StatusLine from "./StatusLine.svelte";
   import Steps from "./Steps.svelte";
-  import { app, awaitEvaluation, change, chooseSeat, clock, open, openThread, setupOf, showError, STATUS_TEXT } from "./store.svelte";
+  import { app, awaitEvaluation, change, chooseSeat, clock, open, openThread, seatOf, setupOf, showError } from "./store.svelte";
   import Thumbs from "./Thumbs.svelte";
   import Viewer from "./Viewer.svelte";
 
@@ -39,7 +38,7 @@
   let hidden = $derived(Math.max(0, chat.items.length - limit));
   let more = $derived(hidden > 0 || chat.from > chat.first);
   let usage = $derived(thread.usage);
-  let stands = $derived(thread.status === "idle" ? "Idle" : STATUS_TEXT[thread.status][0].toUpperCase() + STATUS_TEXT[thread.status].slice(1));
+  let seat = $derived(thread.role === "orchestrator" || thread.role === "evaluator" ? thread.role : null);
   let wake = $derived(app.wakes.find((w) => w.thread === thread.id));
 
   type Row = { key: string; item: Item } | { key: string; steps: Item[] };
@@ -148,18 +147,6 @@
   const cardByKey = (key: string) => Object.values(app.cards).find((c) => c.key === key);
 </script>
 
-{#if !app.writing}
-  <StatusLine
-    setup={setupOf(thread)}
-    change={(s) => (thread.role === "orchestrator" || thread.role === "evaluator" ? chooseSeat(thread.role, s) : void change(thread, s))}
-    state={stands}
-    busy={working}
-    locked={working}
-    open
-    context={usage ? { used: usage.context, of: usage.window } : undefined}
-    onContext={() => (app.sent = thread.id)}
-  />
-{/if}
 <section class="chat" data-thread={thread.id} data-loaded={loaded}>
   <div class="scroll" bind:this={scroller} onscroll={onScroll}>
     <div class="column" bind:this={column}>
@@ -225,10 +212,14 @@
       <button class="pill" onclick={() => api.cancelWake(thread.id).catch(showError)}>Don't</button>
     </div>
   {/if}
-  <Activity {chat} {thread} {working} stop={() => api.interrupt(thread.id).catch(showError)} />
+  <Activity {chat} {thread} {working} />
   <Composer
     id="t{thread.id}"
-    placeholder={thread.role === "orchestrator" || thread.role === "evaluator" ? `Message ${thread.role}…` : "Reply in thread…"}
+    placeholder={thread.status === "exited" ? "Ended. A message starts it again…" : seat ? `Message ${seat === "evaluator" ? "Evaluator" : "Orchestrator"}…` : "Reply…"}
+    setup={setupOf(thread)}
+    change={(s) => (seat && seatOf(seat)?.id === thread.id ? chooseSeat(seat, s) : void change(thread, s))}
+    open
+    context={{ used: usage?.context ?? 0, of: usage?.window ?? null, see: () => (app.sent = thread.id) }}
     send={async (text, images) => {
       await api.send(thread.id, text, images);
       stick = true;
@@ -285,6 +276,7 @@
   .user {
     display: flex;
     flex-direction: column;
+    align-items: flex-end;
     gap: 4px;
     margin-left: 38px;
   }

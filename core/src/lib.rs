@@ -1,5 +1,5 @@
 //! Ember: Claude Code worker threads on two accounts, their chat, the front door Masters use (the
-//! `tandem` skill) and the accounts' usage. A module of Shell (`GitHub\Shell`): Shell's core adds
+//! `tandem` skill) and the accounts' usage. A module of Shell (`GitHub\Workstation\Desktop\Shell`): Shell's core adds
 //! `Ember` to its module list, and the window reaches it through `module_call("ember", …)` and
 //! `module_stream("ember", "chat", …)`. Ember knows nothing about the window beyond that contract
 //! (`shell_contract`).

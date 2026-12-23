@@ -111,7 +111,7 @@ fn text(v: &Value, k: &str) -> Option<String> {
 }
 
 /// A worker as a model or the window wrote it, made whole: the provider follows from the model
-/// when it is not named, and what does not fit the provider is dropped.
+/// when it is not named (Sonnet when neither is), and what does not fit the provider is dropped.
 pub fn plan(v: &Value) -> anyhow::Result<Plan> {
     let brief = text(v, "brief").or_else(|| text(v, "task")).ok_or_else(|| anyhow::anyhow!("every worker needs a brief"))?;
     let model = text(v, "model").filter(|m| m != "default");
@@ -119,6 +119,7 @@ pub fn plan(v: &Value) -> anyhow::Result<Plan> {
         Some(p) => Provider::parse(&p).ok_or_else(|| anyhow::anyhow!("the provider is claude, codex or gemini, not '{p}'"))?,
         None => model.as_deref().and_then(Provider::of_model).unwrap_or_default(),
     };
+    let model = model.or_else(|| provider.is_claude().then(|| crate::catalog::WORKER_MODEL.to_string()));
     let access = text(v, "access").or_else(|| text(v, "sandbox"));
     let access = match access {
         Some(a) => Access::parse(&a).ok_or_else(|| anyhow::anyhow!("access is full, write or read, not '{a}'"))?,
@@ -530,6 +531,8 @@ mod tests {
         assert_eq!((p.provider, p.title.as_str(), p.account, p.access), (Provider::Codex, "Do it", None, Access::Write), "Codex has no accounts here");
         let p = plan(&json!({ "brief": "x", "sandbox": "workspace-write", "account": "auto" })).unwrap();
         assert_eq!((p.provider, p.access, p.account, p.wave), (Provider::Claude, Access::Full, None, 1));
+        assert_eq!(p.model.as_deref(), Some("sonnet"), "a worker nobody chose a model for");
+        assert_eq!(plan(&json!({ "brief": "x", "provider": "codex" })).unwrap().model, None, "the others keep their last choice");
         assert!(plan(&json!({ "title": "x" })).is_err());
         assert!(plan(&json!({ "brief": "x", "provider": "nope" })).is_err());
     }

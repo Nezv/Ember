@@ -34,10 +34,16 @@ test("an effort the model does not have becomes the nearest below", () => {
   assert.equal(c.fitEffort(cat, "opus", null), "high");
 });
 
-test("the menu: a group per provider that is on this PC, earlier models apart", () => {
-  const g = c.groups(cat);
-  assert.deepEqual(g.map((x) => x.provider.id), ["claude", "codex"]);
-  assert.deepEqual([g[0].models.length, g[0].older.map((m) => m.label)], [2, ["Opus 5.5"]]);
+test("the models offered: the short list, only what this PC has, and the one in use when it is another", () => {
+  assert.deepEqual(c.picks(cat).map((m) => m.label), ["Opus 5.6", "Sonnet 5.6", "Astra 6.3"], "Gemini is not on this PC");
+  const now = c.setupFor(cat, choices, "claude");
+  assert.deepEqual(c.picks(cat, now).filter((m) => m.on).map((m) => m.id), ["sonnet"]);
+  assert.deepEqual(c.picks(cat, { ...now, model: "claude-opus-5-6" }).filter((m) => m.on).map((m) => m.id), ["opus"], "its full name is the same model");
+  assert.deepEqual(c.picks(cat, { ...now, model: "claude-opus-5-5" }).at(-1), { id: "claude-opus-5-5", provider: "claude", label: "Opus 5.5", on: true });
+});
+
+test("a pick its program does not list still belongs to its provider", () => {
+  assert.equal(c.pickModel(cat, choices, c.setupFor(cat, choices, "claude"), "gemini-4-neon").provider, "gemini");
 });
 
 test("models are called by their names", () => {

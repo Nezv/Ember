@@ -11,7 +11,7 @@
 //! What else a message can ask of it: "make a plan" (a task list, one done, one going on, held),
 //! "ask me" (a question with options; the answer is echoed), "use a subagent" (one that works on,
 //! held), "propose workers" (the real `propose_workers` tool), "report done" (the real
-//! `report_result`), "hit the limit". As `codex exec …` it answers a turn the way Codex does, as
+//! `report_result`), "hit the limit", "fill the context" (it is compacted first). As `codex exec …` it answers a turn the way Codex does, as
 //! `agy …` the way Gemini does ("dispatch block" in a message answers with one).
 
 use std::io::{BufRead, Write};
@@ -235,6 +235,10 @@ fn main() {
                     let answer = call_tool(&args, "report_result", input.clone());
                     step(format!("report_{session}_{n}"), "mcp__tandem__report_result", input, json!([{ "type": "text", "text": answer }]));
                 }
+                if text.contains("fill the context") {
+                    say(json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 225032, "post_tokens": 19341 }, "session_id": session }));
+                    say(json!({ "type": "user", "isSynthetic": true, "message": { "role": "user", "content": [{ "type": "text", "text": "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion." }] }, "session_id": session }));
+                }
                 if text.contains("hit the limit") {
                     let at = chrono::Utc::now().timestamp() + 3600;
                     say(json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "rejected", "resetsAt": at, "rateLimitType": "five_hour" }, "session_id": session }));
@@ -257,7 +261,7 @@ fn main() {
                 say(json!({ "type": "assistant", "session_id": session, "parent_tool_use_id": null, "message": message }));
                 holding = ["keep working", "make a plan", "use a subagent"].iter().any(|w| text.contains(w));
                 if !holding {
-                    say(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 5, "num_turns": 1, "session_id": session, "total_cost_usd": 0.001 * n as f64 }));
+                    say(json!({ "type": "result", "subtype": "success", "is_error": false, "duration_ms": 5, "num_turns": 1, "session_id": session, "total_cost_usd": 0.001 * n as f64, "modelUsage": { "claude-sonnet-5-6": { "contextWindow": 200000 } } }));
                 }
             }
             // The person's answer to "ask me".

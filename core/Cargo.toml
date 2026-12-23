@@ -1,6 +1,6 @@
 [package]
 name = "ember-core"
-version = "0.6.2"
+version = "0.7.0"
 description = "Ember's core: Claude Code worker threads on two accounts, their chat, the front door and the usage"
 authors = ["Nezv"]
 edition = "2024"
@@ -10,7 +10,7 @@ name = "ember_core"
 
 [dependencies]
 # The line to Shell: the Module trait and the shared settings file.
-shell-contract = { path = "../../Shell/contract" }
+shell-contract = { path = "../../../Shell/contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 axum = "0.8"
@@ -25,6 +25,6 @@ base64 = "0.22"
 
 [dev-dependencies]
 # The window tests' server only (examples/ui_harness.rs): Shell's stand-in for the window's side.
-shell-package = { path = "../../Shell/package", features = ["harness"] }
+shell-package = { path = "../../../Shell/package", features = ["harness"] }
 reqwest = { version = "0.12", default-features = false, features = ["json"] }
 tempfile = "3"

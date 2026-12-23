@@ -820,11 +820,14 @@ impl Core {
             anyhow::bail!("{}'s program was not found on this PC: name it in Settings", provider.label());
         }
         req.config.check()?;
-        let usual = settings.choice(provider);
+        let role = req.role.unwrap_or(Role::Worker);
+        let mut usual = settings.choice(provider);
+        if role == Role::Worker && provider.is_claude() {
+            usual.model = Some(crate::catalog::WORKER_MODEL.into());
+        }
         let model = req.config.model.clone().or(usual.model).filter(|m| !m.is_empty());
         let effort = self.fitting(provider, model.as_deref(), req.config.effort.clone().or(usual.effort));
         let access = req.config.access.or(usual.access).unwrap_or(if provider.is_claude() { Access::Full } else { Access::Write });
-        let role = req.role.unwrap_or(Role::Worker);
         let cwd = req.cwd.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| self.default_cwd());
         if !Path::new(&cwd).is_dir() {
             anyhow::bail!("folder not found: {cwd}");

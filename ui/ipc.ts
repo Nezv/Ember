@@ -1,4 +1,4 @@
-// The window's side of Ember's core (GitHub\Ember\core): its commands go through Shell's
+// The window's side of Ember's core (GitHub\Workstation\Desktop\Modules\Ember\core): its commands go through Shell's
 // `module_call("ember", …)`, a thread's conversation through `module_stream("ember", "chat", …)`;
 // what changes comes as events. The same on the desktop and on a paired phone.
 import { Channel, invoke } from "@tauri-apps/api/core";

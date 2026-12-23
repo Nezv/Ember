@@ -1,59 +1,53 @@
 <script lang="ts">
-  // Workstation as it is on Android, on every device: the header, the three chat tabs, the page, the bottom
-  // bar. The desktop has its side panes beside this (Sidebar, EmberRight).
+  // The page. On a phone: the header, a page of the bottom bar, or what is open on top of it. On the desktop
+  // the left pane has the project and the chats, the right one Quotas and Reports.
   import BottomBar from "./BottomBar.svelte";
   import ChatView from "./ChatView.svelte";
-  import Configuration from "./Configuration.svelte";
   import EvaluateSheet from "./EvaluateSheet.svelte";
+  import Evaluator from "./Evaluator.svelte";
   import Header from "./Header.svelte";
   import MapView from "./MapView.svelte";
-  import { top, type Tab } from "./nav";
+  import { top, widen } from "./nav";
   import NewThread from "./NewThread.svelte";
-  import Projects from "./Projects.svelte";
+  import Quotas from "./Quotas.svelte";
   import Report from "./Report.svelte";
   import Reports from "./Reports.svelte";
   import SeatEmpty from "./SeatEmpty.svelte";
-  import Segments from "./Segments.svelte";
   import Sent from "./Sent.svelte";
+  import { app, current, keep, root, shell } from "./store.svelte";
   import ThreadList from "./ThreadList.svelte";
-  import Quotas from "./Quotas.svelte";
-  import { app, current, evaluations, goTab, root } from "./store.svelte";
 
   let over = $derived(top(app.nav));
   let thread = $derived(current());
-  let tabs = $derived(!over && app.nav.page === "chat");
-  let bar = $derived(!app.writing && !(over && ["thread", "report", "config", "new"].includes(over.kind)));
-  let ready = $derived(evaluations().ready);
-  const TABS = $derived<{ id: Tab; label: string; badge?: number }[]>([
-    { id: "orchestrator", label: "Orchestrator" },
-    { id: "evaluator", label: "Evaluator", badge: ready || undefined },
-    { id: "threads", label: "Threads" },
-  ]);
+  // A window made wide has no phone's pages: they are in its panes.
+  $effect(() => {
+    if (shell.narrow) return;
+    const side = widen(app.nav);
+    if (side) (app.side = side), keep("side", side);
+  });
 </script>
 
-<div class="ember">
-  {#if !(app.writing && tabs)}<Header />{/if}
-  {#if tabs}<div class="tabs-row"><Segments label="Chat" name="tab" options={TABS} value={app.nav.tab} pick={goTab} /></div>{/if}
+<div class="ember page" class:wide={!shell.narrow}>
+  <Header />
   {#if app.ready}
-    {#if over?.kind === "config"}<Configuration />
-    {:else if over?.kind === "new"}<NewThread />
+    {#if over?.kind === "new"}<NewThread />
     {:else if over?.kind === "map"}<MapView />
     {:else if over?.kind === "report"}{#key over.id}<Report id={over.id} />{/key}
     {:else if thread}<ChatView {thread} />
-    {:else if over}<p class="gone">This thread is not in the list any more.</p>
-    {:else if app.nav.page === "projects"}<Projects />
-    {:else if app.nav.page === "reports"}{#key root()}<Reports />{/key}
-    {:else if app.nav.page === "usage"}<div class="scroll"><div class="column"><Quotas /></div></div>
-    {:else if app.nav.tab === "threads"}<div class="scroll"><div class="column"><ThreadList /></div></div>
-    {:else}{#key app.nav.tab + root()}<SeatEmpty role={app.nav.tab} />{/key}{/if}
+    {:else if over?.kind === "thread"}<p class="gone">This thread is not in the list any more.</p>
+    {:else if !over && app.nav.page === "evaluator"}{#key root()}<Evaluator />{/key}
+    {:else if !over && app.nav.page === "reports"}{#key root()}<Reports />{/key}
+    {:else if !over && app.nav.page === "usage"}<div class="scroll"><div class="column fill"><Quotas fill /></div></div>
+    {:else if !over && shell.narrow}<div class="scroll"><div class="column"><ThreadList /></div></div>
+    {:else}{#key root()}<SeatEmpty />{/key}{/if}
   {/if}
-  {#if bar}<BottomBar />{/if}
+  {#if shell.narrow && !over && !app.writing}<BottomBar />{/if}
 </div>
 {#if app.evaluating}<EvaluateSheet close={() => (app.evaluating = false)} />{/if}
 {#if app.sent !== null}<Sent id={app.sent} close={() => (app.sent = null)} />{/if}
 
 <style>
-  .ember {
+  .page {
     flex: 1;
     min-height: 0;
     display: flex;
@@ -62,12 +56,8 @@
     color: var(--ink);
     font-family: var(--sans);
   }
-  .tabs-row {
-    width: 100%;
-    max-width: 788px;
-    margin: 0 auto;
-    padding: 2px 14px;
-    flex: none;
+  .wide {
+    --col: 780px;
   }
   .gone {
     flex: 1;
@@ -75,25 +65,41 @@
     color: var(--muted);
     padding: 40px 20px;
   }
+  /* An empty chat on the desktop: its message box in the middle. */
+  .page :global(.centre) {
+    --col: 720px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    justify-content: safe center;
+    padding: 20px 0 12vh;
+  }
   /* What the pages share: Android's columns, cards, small labels and pills. */
-  .ember :global(.scroll) {
+  :global(.ember .scroll) {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .ember :global(.column) {
+  :global(.ember .column) {
     width: 100%;
-    max-width: 788px;
+    max-width: var(--col, 788px);
     margin: 0 auto;
-    padding: 8px 14px 16px;
+    padding: 8px 18px 16px;
   }
-  .ember :global(.section) {
+  /* A page that takes the whole height, and scrolls when that is not enough. */
+  .fill {
+    min-height: 100%;
+    display: flex;
+  }
+  :global(.ember .section) {
     font-size: 13px;
     font-weight: 700;
     color: var(--muted);
   }
-  .ember :global(.pill) {
+  :global(.ember .pill) {
     border: 1px solid var(--line);
     background: var(--surface);
     color: var(--ink);
@@ -103,24 +109,24 @@
     cursor: pointer;
     white-space: nowrap;
   }
-  .ember :global(.pill.strong) {
+  :global(.ember .pill.strong) {
     border-color: var(--ink);
   }
-  .ember :global(.pill.solid) {
+  :global(.ember .pill.solid) {
     background: var(--ink);
     color: var(--paper);
     border-color: var(--ink);
   }
-  .ember :global(.pill:disabled) {
+  :global(.ember .pill:disabled) {
     opacity: 0.45;
     cursor: default;
   }
-  .ember :global(.card) {
+  :global(.ember .card) {
     border: 1px solid var(--line);
     background: var(--surface);
     border-radius: 16px;
   }
-  .ember :global(.line) {
+  :global(.ember .line) {
     border: none;
     border-top: 1px solid var(--line);
     margin: 0;
