@@ -1,6 +1,6 @@
 [package]
 name = "ember-core"
-version = "0.9.0"
+version = "0.9.1"
 description = "Ember's core: Claude Code worker threads on two accounts, their chat, the front door and the usage"
 authors = ["Nezv"]
 edition = "2024"

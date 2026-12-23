@@ -104,13 +104,13 @@ mod tests {
         assert_eq!(core.list().len(), 2);
         assert!(core.seat(Role::Evaluator, &cwd).is_none() && core.list().iter().any(|t| t.role == Role::Evaluator && t.archived), "an Evaluator starts afresh");
         assert!(core.screen(o, 50).unwrap().contains("> Plan the lamps"));
-        // A message goes on with it, on Claude, which is told what was said.
+        // A message goes on with it, on Claude, which is told its place but not what was said (D41).
         core.send(o, "And the signs?").unwrap();
         let (spec, proc) = spawner.last();
         assert_eq!(proc.sent.lock().unwrap().as_slice(), ["And the signs?"]);
         assert!(!spec.args.contains(&"--resume".to_string()), "{:?}", spec.args);
-        let at = spec.args.iter().position(|a| a == "--append-system-prompt-file").expect("what was said");
-        assert!(std::fs::read_to_string(&spec.args[at + 1]).unwrap().contains("Three steps."));
+        let at = spec.args.iter().position(|a| a == "--append-system-prompt-file").expect("its place");
+        assert!(!std::fs::read_to_string(&spec.args[at + 1]).unwrap().contains("Three steps."));
         core.save_now();
         drop(core);
         assert_eq!(open().0.list().len(), 2, "taken once");

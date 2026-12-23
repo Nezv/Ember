@@ -490,8 +490,6 @@ pub fn now_ms() -> u64 {
 
 const WORKER_PROMPT: &str = include_str!("../prompts/worker.md");
 const ORCHESTRATOR_PROMPT: &str = include_str!("../prompts/orchestrator.md");
-/// How much of a conversation goes along when it is switched to another provider.
-const HANDOVER_CHARS: usize = 60_000;
 
 impl Core {
     /// A core with its own settings file in `data_dir` (tests, and Ember run alone).
@@ -1275,20 +1273,13 @@ impl Core {
         // The person's own choice of style, not a limit: long answers stay possible when they ask.
         let more = if settings.concise && info.role == Role::Orchestrator { format!("{more}\n- Keep replies short and easy to scan on a phone, unless the person asks for more.") } else { more };
         let reports = if info.role == Role::Worker { crate::divisions::told(Path::new(info.project.as_deref().unwrap_or(&info.cwd)), info.section.as_deref(), info.number) } else { String::new() };
-        let mut text = text
-            .replace("{{SECTION}}", &reports)
+        text.replace("{{SECTION}}", &reports)
             .replace("{{TOOLS}}", &more)
             .replace("{{APP}}", &self.settings_file.app_name())
             .replace("{{THREAD}}", &info.label())
             .replace("{{PROJECT}}", &project)
             .trim()
-            .to_string();
-        if !info.earlier.is_empty() {
-            let said = chat::ChatLog::new(self.earlier_history(info, settings)).text(4000);
-            let from = said.char_indices().rev().nth(HANDOVER_CHARS).map_or(0, |(i, _)| i);
-            text.push_str(&format!("\n\n# This conversation so far\n\nIt began with another model, and the person goes on with you. `>` marks what they wrote, `●` a tool call.\n\n{}", &said[from..]));
-        }
-        text.trim().to_string()
+            .to_string()
     }
 
     fn on_proc_event(&self, id: u32, generation: u64, ev: ProcEvent) {
@@ -1595,8 +1586,8 @@ impl Core {
         was
     }
 
-    /// Goes on with a conversation on another provider: a new session there, told what was said so
-    /// far (`system_prompt`); what is shown stays whole (`earlier`).
+    /// Goes on with a conversation on another provider: a new session there, which is not told what
+    /// was said before (D41); what is shown stays whole (`earlier`).
     fn switch_provider(&self, id: u32, to: Provider, config: &Config) -> anyhow::Result<()> {
         let settings = self.settings();
         let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
@@ -2924,7 +2915,7 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_goes_on_with_another_provider_and_knows_what_was_said() {
+    fn a_chat_goes_on_with_another_provider_and_carries_nothing_along() {
         let (core, spawner, d) = core();
         let id = core.open_chat(&NewChat { cwd: d.path().to_string_lossy().into(), account: Some("sub".into()), text: "Remember 42".into(), ..Default::default() }).unwrap();
         let sid = core.get(id).unwrap().session_id;
@@ -2939,16 +2930,16 @@ mod tests {
         assert_eq!((t.provider, t.account.as_str(), t.model.as_deref(), t.earlier.len(), t.access), (Provider::Codex, "", Some("gpt-6.2-sol"), 1, Access::Write));
         let (spec, _) = spawner.last();
         let turn = spec.turns.unwrap();
-        assert!(turn.instructions.contains("Remember 42") && turn.instructions.contains("I will."));
+        assert_eq!(turn.instructions, "", "a plain chat is told nothing, not even what was said (D41)");
         assert_eq!(spec.history.iter().filter(|e| e["type"] != "tandem").count(), 2, "what was said stays on the screen");
-        // And back: Claude is told both parts.
+        // And back, with both parts still shown.
         std::fs::create_dir_all(turn.record.parent().unwrap()).unwrap();
         std::fs::write(&turn.record, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"And 7\"}}\n").unwrap();
         core.set_config(id, &Config { model: Some("opus".into()), ..Default::default() }).unwrap();
         let t = core.get(id).unwrap();
         assert_eq!((t.provider, t.earlier.len()), (Provider::Claude, 2));
-        let told = core.system_prompt(&t, &core.settings());
-        assert!(told.contains("Remember 42") && told.contains("And 7"));
+        assert_eq!(core.system_prompt(&t, &core.settings()), "");
+        assert!(core.history_of(&t).len() >= 3, "all of it stays on the screen");
     }
 
     #[test]
