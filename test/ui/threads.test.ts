@@ -29,7 +29,7 @@ flow("five models, no provider to pick; Main or Sub only for Claude", async (app
   await app.click(".side .new");
   assert.equal(await app.count('.new-thread [data-control="account"]'), 1);
   await app.click('[data-control="model"]');
-  assert.deepEqual(await app.texts(".menu [data-model]"), ["Opus 5.6", "Sonnet 5.6", "Astra 6.3", "Neon 4", "Carbon 4"]);
+  assert.deepEqual(await app.texts(".menu [data-model]"), ["Opus 5.6", "Sonnet 5.6", "Astra 6.3", "Neon", "Carbon"]);
   await app.click('.menu [data-model="gpt-6.3-astra"]');
   await app.until(`!document.querySelector('.new-thread [data-control="account"]')`, "Codex has no Claude account");
   await app.click('[data-control="access"]');
@@ -93,14 +93,39 @@ flow("a message is what it says: What was sent shows it, and nothing hides in it
 
 flow("a compaction shows as Resume and nothing of its summary; the chosen context size reaches Claude Code", async (app) => {
   await app.click(".side .new");
-  await app.choose("context", "400000");
-  await app.untilCore(() => app.settings(), (s) => s.contextWindow === 400000, "the size saved");
+  await app.choose("context", "480000");
+  await app.untilCore(() => app.settings(), (s) => s.contextWindow === 480000, "the size saved");
   await app.newThread({ text: "Please fill the context" });
   await says(app, "Echo: Please fill the context");
   await says(app, "Resume");
   assert.doesNotMatch(await app.text(".chat"), /being continued|summary below|compacted/i);
   const l = await app.launch(1);
-  assert.equal(JSON.parse(fs.readFileSync(arg(l, "--settings"), "utf8")).autoCompactWindow, 400000);
+  assert.equal(JSON.parse(fs.readFileSync(arg(l, "--settings"), "utf8")).autoCompactWindow, 480000);
+});
+
+flow("the context: a bar for each part, a size that is the limit at once, and Reset, asked once", async (app) => {
+  await app.newThread({ text: "Remember the lamp" });
+  await says(app, "Echo: Remember the lamp");
+  await app.until(`!document.querySelector('.composer .stop')`, "its turn over");
+  await app.click('.composer [data-control="context"]');
+  await app.until(`document.querySelectorAll(".menu [data-part]").length === 6`, "its parts");
+  assert.deepEqual(await app.texts(".menu [data-part] > span:nth-child(2)"), ["Messages", "Instructions", "Tools from servers", "Claude Code's tools", "Skills", "Memory"]);
+  assert.doesNotMatch(await app.text(".menu"), /Compact/);
+  for (const [id, words] of [["1000000", "of 1M"], ["480000", "of 480k"]]) {
+    await app.click(`.menu [data-context="${id}"]`);
+    await app.until(`document.querySelector(".menu .pair")?.textContent.includes(${JSON.stringify(words)})`, `the limit ${words}`);
+  }
+  await app.until(`document.querySelector(".menu .reset:not(:disabled)")`, "Reset");
+  await app.click(".menu .reset");
+  await app.click(".menu .reset", "Keep");
+  await app.click(".menu .reset");
+  const before = (await app.threads())[0].sessionId;
+  await app.click(".menu .reset.solid");
+  await says(app, "Context reset");
+  await says(app, "Echo: Remember the lamp");
+  assert.notEqual((await app.threads())[0].sessionId, before);
+  await app.say("And now");
+  await says(app, "Echo: And now");
 });
 
 flow("rename from the title, by the menu; Esc keeps the name", async (app) => {

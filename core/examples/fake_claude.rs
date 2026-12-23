@@ -284,7 +284,7 @@ fn main() {
             }
             Some("control_request") if v["request"]["subtype"] == "get_context_usage" => {
                 say(json!({ "type": "control_response", "response": { "subtype": "success", "request_id": v["request_id"], "response": {
-                    "categories": [{ "name": "System prompt", "tokens": 4200 }, { "name": "Messages", "tokens": 900 }, { "name": "Free space", "tokens": 100000 }], "totalTokens": 5100, "maxTokens": 200000, "memoryFiles": [{ "path": "CLAUDE.md", "tokens": 300 }],
+                    "categories": [{ "name": "System prompt", "tokens": 4200 }, { "name": "Messages", "tokens": 5900 }, { "name": "MCP tools", "tokens": 2300 }, { "name": "System tools", "tokens": 2200 }, { "name": "Skills", "tokens": 700 }, { "name": "Memory files", "tokens": 200 }, { "name": "Free space", "tokens": 100000 }], "totalTokens": 5100, "maxTokens": 200000, "memoryFiles": [{ "path": "CLAUDE.md", "tokens": 300 }],
                 } } }));
             }
             Some("control_request") => {

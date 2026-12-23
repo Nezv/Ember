@@ -9,11 +9,11 @@
 
   $effect(() => {
     const file = picture.file;
-    url = "";
+    // The one before stays until this one is here: nothing jumps between two pictures.
     gone = false;
     pictureUrl(file).then(
       (u) => file === picture.file && (url = u),
-      () => file === picture.file && (gone = true),
+      () => file === picture.file && ((url = ""), (gone = true)),
     );
   });
 </script>

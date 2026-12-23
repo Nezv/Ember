@@ -285,15 +285,15 @@ fn on_path(exe: &str) -> Option<String> {
     std::env::split_paths(&path).map(|d| d.join(exe)).find(|f| f.is_file()).map(|f| f.to_string_lossy().into_owned())
 }
 
-/// The Codex CLI kept beside a known project's builds (`<project>\builds\worker-cli`).
+/// The Codex CLI kept among Workstation's tools (`Workstation\tools\codex`), in a known project or beside it.
 fn find_codex(s: &Settings) -> Option<String> {
     let projects = s.extra.get("projects").and_then(Value::as_array).into_iter().flatten().filter_map(|p| p["path"].as_str().map(PathBuf::from));
     let folders = projects.chain(s.project_dir.iter().map(PathBuf::from)).flat_map(|p| {
-        let beside = p.parent().map(|d| d.join("Ember"));
+        let beside = p.parent().map(|d| d.join("Workstation"));
         std::iter::once(p).chain(beside)
     });
     for f in folders {
-        let vendor = f.join("builds/worker-cli/node_modules/@openai/codex-win32-x64/vendor");
+        let vendor = f.join("tools/codex/node_modules/@openai/codex-win32-x64/vendor");
         let Ok(kinds) = std::fs::read_dir(&vendor) else { continue };
         if let Some(exe) = kinds.flatten().map(|k| k.path().join("bin").join("codex.exe")).find(|e| e.is_file()) {
             return Some(exe.to_string_lossy().into_owned());

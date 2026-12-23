@@ -6,12 +6,13 @@
   import Icon from "@shell/Icon.svelte";
   import * as cat from "./catalog";
   import type { Setup } from "./catalog";
+  import { parts, shade } from "./context";
   import Glyph from "./Glyph.svelte";
-  import { onUsage, api, type UsageView } from "./ipc";
+  import { onUsage, api, type Sent, type UsageView } from "./ipc";
   import Logo from "./Logo.svelte";
   import Pickers from "./Pickers.svelte";
   import Segments from "./Segments.svelte";
-  import { app, setContext, shell, tokens } from "./store.svelte";
+  import { app, setContext, shell, showError, tokens } from "./store.svelte";
 
   let {
     setup,
@@ -26,8 +27,8 @@
     locked?: boolean;
     /** The chat is open already. */
     open?: boolean;
-    /** Its context, when this is a chat's: what it holds, what it can hold, and what shows its parts. */
-    context?: { used: number; of: number | null; see?: () => void };
+    /** Its context, when this is a chat's: what it holds, what it can hold, and the chat, when one is open. */
+    context?: { used: number; of: number | null; thread?: number };
   } = $props();
 
   type Kind = "model" | "effort" | "account" | "access" | "context" | "all";
@@ -41,9 +42,27 @@
   let claude = $derived(setup.provider === "claude");
   let limit = $derived(app.choices.context ?? 256000);
   /** What it can grow to: Claude's chats are compacted at the chosen size. */
-  let of = $derived(claude ? Math.min(limit, context?.of ?? limit) : (context?.of ?? null));
+  let of = $derived(claude ? limit : (context?.of ?? null));
   let full = $derived(context?.used && of ? Math.min(100, Math.round((context.used / of) * 100)) : null);
-  const SIZES = [["128000", "128k"], ["256000", "256k"], ["400000", "400k"], ["1000000", "1M"]].map(([id, label]) => ({ id, label }));
+  const SIZES = [["128000", "128k"], ["256000", "256k"], ["480000", "480k"], ["1000000", "1M"]].map(([id, label]) => ({ id, label }));
+
+  /** Claude Code's own count of what fills it, asked for as the pop-up opens. */
+  let count = $state<Sent["context"]>(null);
+  let sure = $state(false);
+  let filled = $derived(parts(count?.categories));
+  let used = $derived(filled.length ? filled.reduce((n, p) => n + p.tokens, 0) : (context?.used ?? 0));
+  const share = (n: number) => (of ? Math.min(100, (n / of) * 100) : 0);
+  const ink = (i: number) => `background:color-mix(in srgb, var(--ink) ${shade(i)}%, var(--surface))`;
+  $effect(() => {
+    if (menu?.kind !== "context") return void ((count = null), (sure = false));
+    const id = context?.thread;
+    if (!claude || id === undefined) return;
+    api.sent(id).then((s) => menu?.kind === "context" && (count = s.context)).catch(() => {});
+  });
+  function reset() {
+    menu = null;
+    api.reset(context!.thread!).catch(showError);
+  }
 
   $effect(() => {
     if (!shows.account) return;
@@ -65,7 +84,7 @@
     if (menu?.kind === kind) return void (menu = null);
     if (shell.narrow) return void (menu = { kind, style: "" });
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const w = kind === "all" ? 340 : 270;
+    const w = kind === "all" ? 340 : kind === "context" ? 348 : 270;
     menu = { kind, style: `width:${w}px; left:${Math.max(6, Math.min(r.left, innerWidth - w - 8))}px; ${r.top > innerHeight / 2 ? `bottom:${innerHeight - r.top + 8}px; max-height:${r.top - 16}px` : `top:${r.bottom + 4}px; max-height:${innerHeight - r.bottom - 12}px`}` };
   }
   function pick(s: Partial<Setup>) {
@@ -140,14 +159,25 @@
         </button>
       {/each}
     {:else}
-      <div class="pair"><b>Context</b>{#if context?.used}<span>{tokens(context.used)}{of ? ` of ${tokens(of)}` : ""}</span>{/if}</div>
-      {#if full !== null}<div class="track"><span style="width:{full}%"></span></div>{/if}
-      {#if claude}
-        <div class="pair small"><span>Compact at</span></div>
-        <Segments small label="Compact at" name="context" options={SIZES} value={String(limit)} pick={(t) => setContext(Number(t))} />
-        <div class="note under">For every Claude chat, from its next start.</div>
+      <div class="pair"><b>Context</b><span class="note">{used ? `${tokens(used)}${of ? ` of ${tokens(of)} · ${Math.round(share(used))}%` : ""}` : of ? `up to ${tokens(of)}` : "empty"}</span></div>
+      {#if of}<div class="track whole">{#if filled.length}{#each filled as p, i (p.name)}<span style="width:{share(p.tokens)}%; {ink(i)}"></span>{/each}{:else}<span style="width:{share(used)}%"></span>{/if}</div>{/if}
+      {#if filled.length}
+        <div class="parts">
+          {#each filled as p, i (p.name)}
+            <div class="part" data-part={p.name}><i style={ink(i)}></i><span>{p.name}</span><span class="track"><span style="width:{(p.tokens / filled[0].tokens) * 100}%; {ink(i)}"></span></span><span class="note">{tokens(p.tokens)}</span></div>
+          {/each}
+        </div>
       {/if}
-      {#if context?.see}<button class="pill" onclick={() => ((menu = null), context?.see?.())}>What fills it</button>{/if}
+      {#if claude || context?.thread !== undefined}
+        <div class="sizes" class:locked title={locked ? "When this turn is over" : undefined}>
+          {#if claude}<div class="grow" title="How large it grows before it is compacted, for every Claude chat"><Segments small label="Compact at" name="context" options={SIZES} value={String(limit)} pick={(t) => setContext(Number(t))} /></div>{/if}
+          {#if context?.thread !== undefined}<button class="reset" class:on={sure} disabled={locked || !context.used} onclick={() => (sure = !sure)}><Icon name="history" size={14} />Reset</button>{/if}
+        </div>
+      {/if}
+      {#if sure}
+        <p class="ask">Start with an empty context? What was said stays in the chat, but the model forgets it.</p>
+        <div class="answers"><button class="reset solid" onclick={reset}>Reset</button><button class="reset" onclick={() => (sure = false)}>Keep</button></div>
+      {/if}
     {/if}
   </div>
 {/if}
@@ -228,23 +258,15 @@
     color: var(--muted);
     font-size: var(--f12);
   }
-  .under {
-    padding: 8px 2px 0;
-  }
   .pair {
     display: flex;
     justify-content: space-between;
     padding: 0 2px 8px;
   }
-  .small {
-    padding-top: 14px;
-    color: var(--muted);
-    font-size: var(--f12-5);
-  }
   .track {
     height: 6px;
     border-radius: 3px;
-    background: var(--sunken);
+    background: color-mix(in srgb, var(--ink) 11%, var(--surface));
     overflow: hidden;
   }
   .track span {
@@ -253,12 +275,87 @@
     border-radius: 3px;
     background: var(--ink);
   }
-  .menu .pill {
-    margin-top: 14px;
-    padding: 8px 14px;
-    border: 1px solid var(--line);
-    border-radius: 17px;
+  .whole {
+    display: flex;
+    gap: 1.5px;
+    height: 8px;
+    border-radius: 4px;
+  }
+  .whole span {
+    border-radius: 0;
+  }
+  .parts {
+    padding: 10px 2px 0;
+    font-size: var(--f13);
+  }
+  .part {
+    display: flex;
+    align-items: center;
+    height: 25px;
+  }
+  .part i {
+    width: 8px;
+    height: 8px;
+    border-radius: 3px;
+    margin-right: 9px;
+  }
+  .part > span:nth-child(2) {
+    width: 128px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .part .track {
+    flex: 1;
+    height: 4px;
+  }
+  .part .note {
+    width: 52px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .sizes {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 13px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .locked .grow {
+    opacity: 0.45;
+    pointer-events: none;
+  }
+  .menu .reset {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid color-mix(in srgb, var(--ink) 18%, var(--surface));
+    border-radius: 16px;
     font: 700 var(--f12-5)/1.2 var(--sans);
+  }
+  .menu .reset.on {
+    background: var(--sunken);
+  }
+  .menu .reset.solid {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper);
+  }
+  .menu .reset:disabled {
+    opacity: 0.45;
+  }
+  .ask {
+    margin: 12px 2px 9px;
+    font-size: var(--f13);
+  }
+  .answers {
+    display: flex;
+    gap: 7px;
   }
   .dim {
     position: fixed;

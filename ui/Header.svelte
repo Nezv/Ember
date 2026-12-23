@@ -1,22 +1,21 @@
 <script lang="ts">
   // The page's top line. On a phone: the project (its name opens the others) or the page's name, the theme
   // and the gear; in a chat only Back, its name and its menu, so the name has room. On the desktop, the
-  // window's bar: the name, the chat's menu, and the two buttons that open the right pane on Quotas or on
-  // Reports (pressed again they close it).
+  // window's bar: the name, the chat's menu, and the two buttons that open the right pane, while it is
+  // closed (open, they are in it).
   import Icon from "@shell/Icon.svelte";
   import { flipTheme } from "@shell/shell.svelte";
   import WindowControls from "@shell/WindowControls.svelte";
   import { untrack } from "svelte";
-  import Glyph from "./Glyph.svelte";
   import { api } from "./ipc";
   import { top } from "./nav";
   import ProjectButton from "./ProjectButton.svelte";
   import { idsOf, isSeat, nameOf } from "./projects";
-  import { app, current, goBack, shell, showError, showSide, STATUS_TEXT, unreadReports, type Side } from "./store.svelte";
+  import { app, current, goBack, shell, showError, STATUS_TEXT } from "./store.svelte";
+  import SideButtons from "./SideButtons.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   const PAGE = { chats: "Orchestrator", evaluator: "Evaluator", reports: "Reports", usage: "Quotas" };
-  const SIDES: { id: Side; label: string }[] = [{ id: "usage", label: "Quotas" }, { id: "reports", label: "Reports" }];
   let over = $derived(top(app.nav));
   let thread = $derived(current());
   let title = $derived(
@@ -29,7 +28,6 @@
   /** Only what isn't plain to see in the chat itself. */
   let stands = $derived(thread && ["blocked", "failed", "limited"].includes(thread.status) ? STATUS_TEXT[thread.status] : "");
   let width = $state(1000);
-  let news = $derived(unreadReports());
   let menu = $state<{ x: number; y: number } | null>(null);
   let text = $state("");
   let editing = $derived(!!thread && app.renaming === thread.id);
@@ -66,10 +64,7 @@
   {/if}
   {#if !shell.narrow}
     <span class="grow" data-tauri-drag-region></span>
-    {#each SIDES as s (s.id)}
-      {@const on = shell.rightOpen && app.side === s.id}
-      <button class="side" class:on data-side={s.id} aria-pressed={on} title={on ? `Hide ${s.label}` : s.label} onclick={() => showSide(s.id)}><Glyph name={s.id} size={18} />{#if width > 560}{s.label}{/if}{#if s.id === "reports" && news}<i class="news" title="Something unread"></i>{/if}</button>
-    {/each}
+    {#if !shell.rightOpen}<SideButtons words={width > 560} />{/if}
     {#if !shell.rightOpen && !shell.remote}<WindowControls />{/if}
   {:else if !over}
     <button class="round theme" title={shell.theme === "dark" ? "Light theme" : "Dark theme"} onclick={flipTheme}><Icon name={shell.theme === "dark" ? "sun" : "moon"} size={21} /></button>
@@ -159,31 +154,6 @@
   .grow {
     flex: 1;
     align-self: stretch;
-  }
-  .side {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-    height: 28px;
-    padding: 0 10px 0 7px;
-    border: none;
-    border-radius: 14px;
-    background: none;
-    color: var(--ink-2);
-    font: 500 var(--f13)/1 var(--sans);
-    cursor: pointer;
-  }
-  .side:hover,
-  .side.on {
-    background: var(--sunken);
-    color: var(--ink);
-  }
-  .news {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--ink);
   }
   .wide :global(.controls) {
     margin-right: -8px;

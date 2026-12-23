@@ -173,7 +173,7 @@ flow("side panes on the desktop: dragged, reset, hidden", async (app) => {
   await app.press("Ctrl+B");
   await app.until(`!document.querySelector(".side").offsetParent`, "hidden");
   await app.press("Ctrl+B");
-  await app.click('.head [data-side="usage"]');
+  await app.click('[data-side="usage"]');
   await app.until(`!document.querySelector("aside.right")?.offsetParent`, "the right pane hidden");
   assert.ok(await app.count(".head .controls, .head [title='Close'], .head [title='Minimise'], .head [title='Minimize']"), "the window's own buttons move to the header");
 });
@@ -192,13 +192,13 @@ flow("the right pane: its two buttons open it on Quotas or on Reports, and close
   assert.equal(new Set(await app.js(`[...document.querySelectorAll("aside.right .logo")].map((l) => getComputedStyle(l).color)`)).size, 5, "each mark in its own colour");
   assert.equal(await app.count("aside.right .quotas .heat"), 1);
   await app.until(`[...document.querySelectorAll("aside.right .cell")].some((c) => c.title.includes("12k tokens"))`, "Claude's 7k and Codex's 5k on one square");
-  await app.click('.head [data-side="reports"]');
+  await app.click('[data-side="reports"]');
   await app.until(`document.querySelector('[data-pane="reports"]')`, "the reports, in the same pane");
   assert.equal(await app.count("aside.right [data-quota]"), 0);
-  assert.equal(await app.js(`document.querySelector('.head [data-side="reports"]').ariaPressed`), "true");
-  await app.click('.head [data-side="reports"]');
+  assert.equal(await app.js(`document.querySelector('[data-side="reports"]').ariaPressed`), "true");
+  await app.click('[data-side="reports"]');
   await app.until(`!document.querySelector("aside.right")?.offsetParent`, "pressed again it closes");
-  await app.click('.head [data-side="reports"]');
+  await app.click('[data-side="reports"]');
   await app.reopen();
   assert.equal(await app.count('[data-pane="reports"]'), 1, "Reports is kept");
 });
@@ -273,7 +273,7 @@ flow("the list by division: tags at the side, on the desktop and the phone", asy
 
 flow("Reports: the project's divisions by name; sections open, are read once, and are unread again when an agent rewrites them", async (app) => {
   const file = reports(app);
-  await app.click('.head [data-side="reports"]');
+  await app.click('[data-side="reports"]');
   await app.until(`document.querySelectorAll("aside.right [data-division]").length === 2`, "two divisions", 12000);
   assert.deepEqual(await app.texts("aside.right [data-division] b"), ["Zombies & Enemy Groups", "City & Points of Interest"], "exactly their names");
   assert.equal(await app.text('[data-division="D01"] .top i'), "2");
@@ -295,7 +295,7 @@ flow("Reports: the project's divisions by name; sections open, are read once, an
   await app.press("Escape");
   await app.until(`!document.querySelector('[aria-label="Picture"]')`, "closed");
   await app.click(".pill", "Mark all read");
-  await app.until(`!document.querySelector('[data-division="D01"] .top i') && !document.querySelector(".head .news")`, "nothing unread");
+  await app.until(`!document.querySelector('[data-division="D01"] .top i') && !document.querySelector("[data-side] .news")`, "nothing unread");
   // An agent rewrites a section: unread again, with the new words, on the phone too.
   fs.writeFileSync(file, ZOMBIES.replace("Five clips", "Nine clips"));
   await app.until(`document.querySelector('[data-section="S02"].unread')?.textContent.includes("Nine clips")`, "unread again", 12000);
@@ -316,7 +316,7 @@ flow("Reports: the project's divisions by name; sections open, are read once, an
 
 flow("a worker's section: on its card by name, told to it, kept out of its chat's name, and reached from its menu", async (app) => {
   reports(app);
-  await app.until(`document.querySelector(".head .news")`, "the reports", 12000);
+  await app.until(`document.querySelector("[data-side] .news")`, "the reports", 12000);
   await app.say("Please propose workers for the parser");
   await app.until(`document.querySelector(".card .runs")?.textContent.includes("Zombie Models")`, "the section on the card");
   await app.click(".card .run");
@@ -331,15 +331,15 @@ flow("a worker's section: on its card by name, told to it, kept out of its chat'
   assert.equal(await app.count('[data-section="S01"] .logo'), 1, "whose model wrote it: thread #2 did");
 });
 
-flow("each seat has its own model, chosen in its message box; Concise is in Reports", async (app) => {
+flow("each seat has its own model, chosen in its message box", async (app) => {
   await app.tab("evaluator");
   await app.choose("model", "opus");
   await app.until(`document.querySelector('.composer [data-control="model"]').textContent.includes("Opus")`, "Opus evaluates");
   await app.tab("orchestrator");
   assert.doesNotMatch(await app.text('.composer [data-control="model"]'), /Opus/, "the Orchestrator keeps its own");
-  await app.choose("context", "400000");
-  await app.untilCore(() => app.settings(), (s) => s.contextWindow === 400000, "the context size saved");
-  assert.equal(await app.text('.composer [data-control="context"]'), "400k");
+  await app.choose("context", "480000");
+  await app.untilCore(() => app.settings(), (s) => s.contextWindow === 480000, "the context size saved");
+  assert.equal(await app.text('.composer [data-control="context"]'), "480k");
   await app.reopen();
   await app.tab("evaluator");
   assert.match(await app.text('.composer [data-control="model"]'), /Opus/);

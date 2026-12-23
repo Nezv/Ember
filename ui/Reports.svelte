@@ -6,9 +6,8 @@
   import Glyph from "./Glyph.svelte";
   import Logo from "./Logo.svelte";
   import { isWorking } from "./projects";
-  import { app, elapsed, mine, open, setConcise } from "./store.svelte";
+  import { app, elapsed, mine, open } from "./store.svelte";
 
-  let concise = $derived(!!app.choices.concise);
   let { divisions, files } = $derived(app.reports);
   /** One of each account that wrote in it. */
   function writers(d: Division) {
@@ -24,10 +23,6 @@
 
 <div class="scroll">
   <div class="column">
-    <div class="bar">
-      <span>{divisions.length ? `${divisions.length} reports` : files.length ? `${files.length} file${files.length === 1 ? "" : "s"}` : ""}</span>
-      <button class="pill" class:solid={concise} aria-pressed={concise} title="Short replies from the Orchestrator" onclick={() => setConcise(!concise)}>Concise</button>
-    </div>
     {#each divisions as d (d.tag)}
       {@const n = unread(d)}
       {@const last = newest(d)}
@@ -49,18 +44,11 @@
 </div>
 
 <style>
-  .bar,
   .top,
   .foot {
     display: flex;
     align-items: center;
     gap: 9px;
-  }
-  .bar {
-    justify-content: space-between;
-    padding: 0 2px 10px 4px;
-    font-size: var(--f13);
-    color: var(--muted);
   }
   .report {
     display: block;

@@ -220,7 +220,7 @@
     setup={setupOf(thread)}
     change={(s) => (seat && seatOf(seat)?.id === thread.id ? chooseSeat(seat, s) : void change(thread, s))}
     open
-    context={{ used: usage?.context ?? 0, of: usage?.window ?? null, see: () => (app.sent = thread.id) }}
+    context={{ used: usage?.context ?? 0, of: usage?.window ?? null, thread: thread.id }}
     send={async (text, images) => {
       await api.send(thread.id, text, images);
       stick = true;

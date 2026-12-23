@@ -27,7 +27,7 @@ try {
   if (phone) {
     await app.click('.bottom [data-page="reports"]'); await wait(300); await shot("reports");
     await app.click('.bottom [data-page="usage"]'); await wait(500); await shot("quotas");
-  } else { await app.click('.head [data-side="reports"]'); await wait(300); await shot("reports"); }
+  } else { await app.click('[data-side="reports"]'); await wait(300); await shot("reports"); }
   await app.click(".head .gear, .side .gear"); await wait(300); await shot("accounts");
 } catch (err) { console.log("FAILED", err); await shot("failed"); }
 console.log("problems", app.problems, await app.toasts());

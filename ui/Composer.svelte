@@ -45,7 +45,7 @@
     change: (s: Setup) => void;
     /** The chat is open already. */
     open?: boolean;
-    context?: { used: number; of: number | null; see?: () => void };
+    context?: { used: number; of: number | null; thread?: number };
   } = $props();
 
   const touch = window.matchMedia("(pointer: coarse)").matches;

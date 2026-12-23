@@ -41,8 +41,6 @@ export interface Choices {
   choices: Record<string, Choice>;
   /** What the Orchestrator and the Evaluator run on, each its own. */
   seats?: Record<string, Choice & { provider: string }>;
-  /** They answer briefly. */
-  concise?: boolean;
   /** Tokens a Claude chat grows to before it is compacted. */
   context?: number;
 }
@@ -92,8 +90,8 @@ export const PICKS: { id: string; provider: string; label: string }[] = [
   { id: "opus", provider: "claude", label: "Opus 5.6" },
   { id: "sonnet", provider: "claude", label: "Sonnet 5.6" },
   { id: "gpt-6.3-astra", provider: "codex", label: "Astra 6.3" },
-  { id: "gemini-4-neon", provider: "gemini", label: "Neon 4" },
-  { id: "gemini-4-carbon", provider: "gemini", label: "Carbon 4" },
+  { id: "gemini-4-neon", provider: "gemini", label: "Neon" },
+  { id: "gemini-4-carbon", provider: "gemini", label: "Carbon" },
 ];
 
 const LADDER = Object.keys(EFFORT_LABEL);

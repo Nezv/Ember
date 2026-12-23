@@ -262,12 +262,12 @@ export const api = {
   earlier: (id: number, before: number, count: number) => call<{ from: number; events: any[] }>("chat_earlier", { id, before, count }),
   answer: (id: number, ask: string, said: { allow: boolean; answers?: Record<string, string>; message?: string }) => call("chat_answer", { id, ask, said }),
   sent: (id: number) => call<Sent>("chat_sent", { id }),
+  /** Empties the context: the same chat, whose model knows nothing of what was said. */
+  reset: (id: number) => call("chat_reset", { id }),
   /** Switches a thread's model, effort or access, now; the choice is kept for new chats. */
   setConfig: (id: number, c: { model?: string; effort?: string; access?: Access }) => call("set_thread_config", { id, ...c }),
   /** What new chats start with (`account: null` = the one with most room). */
   choose: (provider: string, c: { model?: string | null; effort?: string | null; access?: Access; account?: string | null }, role?: SeatRole) => call("choose", { provider, ...c, role }),
-  /** The seats answer briefly, or in full. */
-  concise: (on: boolean) => call("concise", { on }),
   context: (tokens: number) => call("context", { tokens }),
   move: (id: number, account?: string) => call<string>("move_thread", { id, account }),
   stop: (id: number) => call("stop_thread", { id }),

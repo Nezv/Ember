@@ -49,6 +49,11 @@ pub fn command(port: u16, token: &str) -> String {
 /// another size was chosen in a message box (`contextWindow`).
 pub const CONTEXT_WINDOW: u32 = 256_000;
 
+/// The size as it is offered now: 400k became 480k (D42).
+pub fn context_size(saved: u32) -> u32 {
+    if saved == 400_000 { 480_000 } else { saved }
+}
+
 /// The `--settings` JSON with the hooks and the thread's context window.
 pub fn settings_json(port: u16, token: &str, context: u32) -> Value {
     let hook = json!([{ "hooks": [{ "type": "command", "command": command(port, token), "timeout": 10 }] }]);

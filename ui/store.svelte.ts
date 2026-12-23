@@ -75,7 +75,7 @@ export function takeCards(cards: Card[]) {
 
 /** "35k", "1.2M". */
 export function tokens(n: number): string {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1).replace(".0", "")}M`;
   if (n >= 1000) return `${Math.round(n / 1000)}k`;
   return String(n);
 }
@@ -264,11 +264,6 @@ export function chooseSeat(role: SeatRole, s: Setup) {
   (app.choices.seats ??= {})[role] = { provider: s.provider, model: s.model, effort: s.effort, account: s.account, access: s.access };
   if (t) void change(t, s);
   else saveChoice(api.choose(s.provider, { model: s.model, effort: s.effort, account: s.account, access: s.access }, role));
-}
-
-export function setConcise(on: boolean) {
-  app.choices.concise = on;
-  saveChoice(api.concise(on));
 }
 
 export function setContext(tokens: number) {

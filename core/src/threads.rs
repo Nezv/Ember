@@ -419,6 +419,12 @@ pub struct NewChat {
     pub pictures: Vec<crate::images::Pasted>,
 }
 
+/// The line between two sessions of one chat.
+fn goes_on(from: Provider, to: Provider) -> serde_json::Value {
+    let text = if from == to { "Context reset".to_string() } else { format!("Goes on with {}", to.label()) };
+    serde_json::json!({ "type": "tandem", "kind": "switch", "text": text, "history": true })
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Launch {
     Fresh,
@@ -1016,20 +1022,21 @@ impl Core {
         Ok(())
     }
 
-    pub fn set_concise(&self, on: bool) -> anyhow::Result<()> {
-        let mut s = self.settings();
-        s.concise = on;
-        self.save_settings(s)?;
-        self.emit("choices", self.choices());
-        Ok(())
-    }
-
     /// How large a Claude chat grows before it is compacted; Claude Code takes no less than 100k.
     pub fn set_context(&self, tokens: u32) -> anyhow::Result<()> {
         let mut s = self.settings();
         s.context_window = tokens.clamp(100_000, 1_000_000);
         self.save_settings(s)?;
         self.emit("choices", self.choices());
+        // Claude Code reads it as it starts: the chats that wait take it now, the busy ones at their next start.
+        let waiting: Vec<u32> = {
+            let reg = self.reg.lock().unwrap();
+            reg.threads.values().filter(|e| e.proc.is_some() && e.info.provider.is_claude() && e.info.status == Status::Idle && !e.info.busy && e.info.background == 0).map(|e| e.info.id).collect()
+        };
+        for id in waiting {
+            self.end_quietly(id);
+            self.launch(id, Launch::Resume)?;
+        }
         Ok(())
     }
 
@@ -1037,7 +1044,7 @@ impl Core {
     pub fn choices(&self) -> serde_json::Value {
         let s = self.settings();
         let per: serde_json::Map<String, serde_json::Value> = Provider::ALL.iter().map(|p| (p.id().to_string(), serde_json::to_value(s.choice(*p)).unwrap_or_default())).collect();
-        serde_json::json!({ "provider": s.default_provider, "choices": per, "seats": s.seats, "concise": s.concise, "context": s.context_window })
+        serde_json::json!({ "provider": s.default_provider, "choices": per, "seats": s.seats, "context": hooks::context_size(s.context_window) })
     }
 
     pub fn default_cwd(&self) -> String {
@@ -1058,7 +1065,7 @@ impl Core {
         };
         let run = self.data_dir.join("run").join(id.to_string());
         std::fs::create_dir_all(&run)?;
-        let prompt = self.system_prompt(&info, &settings);
+        let prompt = self.system_prompt(&info);
         // The first prompt goes in on stdin, like every later one.
         let task = info.task.clone().filter(|t| !t.trim().is_empty());
         let (spec, resume) = if info.provider.is_claude() {
@@ -1126,7 +1133,7 @@ impl Core {
         args.extend(settings.extra_args.iter().cloned());
 
         let hooks_file = run.join("hooks.json");
-        std::fs::write(&hooks_file, hooks::settings_json(port, token, settings.context_window).to_string())?;
+        std::fs::write(&hooks_file, hooks::settings_json(port, token, hooks::context_size(settings.context_window)).to_string())?;
         args.push("--settings".into());
         args.push(hooks_file.to_string_lossy().into_owned());
 
@@ -1248,7 +1255,7 @@ impl Core {
         self.data_dir.join("reports_read.json")
     }
 
-    pub fn system_prompt(&self, info: &ThreadInfo, settings: &Settings) -> String {
+    pub fn system_prompt(&self, info: &ThreadInfo) -> String {
         let project = info.project.clone().unwrap_or_else(|| self.get(info.id).and_then(|t| t.project).unwrap_or(info.cwd.clone()));
         let project = project.split(['/', '\\']).filter(|p| !p.is_empty()).next_back().unwrap_or("this project").to_string();
         // Gemini's CLI takes no tools of ours: it proposes in words.
@@ -1270,8 +1277,6 @@ impl Core {
             (Role::Orchestrator, true) => format!("- The `tandem` tools also show what the project's other chats are doing, talk to them, set a time for one to go on, and say how much of each account's limits is left: look at that before you plan big work.\n{show}"),
             _ => show.to_string(),
         };
-        // The person's own choice of style, not a limit: long answers stay possible when they ask.
-        let more = if settings.concise && info.role == Role::Orchestrator { format!("{more}\n- Keep replies short and easy to scan on a phone, unless the person asks for more.") } else { more };
         let reports = if info.role == Role::Worker { crate::divisions::told(Path::new(info.project.as_deref().unwrap_or(&info.cwd)), info.section.as_deref(), info.number) } else { String::new() };
         text.replace("{{SECTION}}", &reports)
             .replace("{{TOOLS}}", &more)
@@ -1586,6 +1591,29 @@ impl Core {
         was
     }
 
+    /// Empties a chat's context: a new session of the same model, which knows nothing of what was said (D42);
+    /// what is shown stays whole.
+    pub fn reset(&self, id: u32) -> anyhow::Result<()> {
+        let info = self.get(id).ok_or_else(|| anyhow::anyhow!("no thread {id}"))?;
+        if info.busy || info.background > 0 {
+            anyhow::bail!("it is working: stop this turn first, then reset");
+        }
+        if self.session_history(info.provider, &info.account, &info.session_id, &self.settings()).is_empty() {
+            return Ok(());
+        }
+        self.end_quietly(id);
+        self.update(id, |i| {
+            i.earlier.push(Earlier { provider: i.provider, account: i.account.clone(), session_id: i.session_id.clone() });
+            i.session_id = uuid::Uuid::new_v4().to_string();
+            i.external = None;
+            i.origin = None;
+            i.usage = None;
+            i.tasks = None;
+            i.status = Status::Exited;
+        });
+        self.launch(id, Launch::Continue)
+    }
+
     /// Goes on with a conversation on another provider: a new session there, which is not told what
     /// was said before (D41); what is shown stays whole (`earlier`).
     fn switch_provider(&self, id: u32, to: Provider, config: &Config) -> anyhow::Result<()> {
@@ -1732,7 +1760,7 @@ impl Core {
         let names = |k: &str| loaded[k].clone();
         Ok(serde_json::json!({
             "provider": info.provider,
-            "added": self.system_prompt(&info, &self.settings()),
+            "added": self.system_prompt(&info),
             "folder": info.cwd,
             "tools": names("tools"),
             "skills": names("skills"),
@@ -1774,8 +1802,8 @@ impl Core {
     fn history_of(&self, info: &ThreadInfo) -> Vec<serde_json::Value> {
         let settings = self.settings();
         let mut out = self.earlier_history(info, &settings);
-        if !out.is_empty() {
-            out.push(serde_json::json!({ "type": "tandem", "kind": "switch", "text": format!("Goes on with {}", info.provider.label()), "history": true }));
+        if let (false, Some(last)) = (out.is_empty(), info.earlier.last()) {
+            out.push(goes_on(last.provider, info.provider));
         }
         out.extend(self.session_history(info.provider, &info.account, &info.session_id, &settings));
         out
@@ -1785,7 +1813,7 @@ impl Core {
         let mut out = vec![];
         for (n, e) in info.earlier.iter().enumerate() {
             if n > 0 {
-                out.push(serde_json::json!({ "type": "tandem", "kind": "switch", "text": format!("Goes on with {}", e.provider.label()), "history": true }));
+                out.push(goes_on(info.earlier[n - 1].provider, e.provider));
             }
             out.extend(self.session_history(e.provider, &e.account, &e.session_id, settings));
         }
@@ -2905,13 +2933,38 @@ mod tests {
         assert_eq!((e.provider, e.model.as_deref(), e.effort.as_deref(), e.access), (Provider::Codex, Some("gpt-6.3-astra"), Some("max"), Access::Read));
         let o = core.get(core.open_seat(Role::Orchestrator, &dir).unwrap()).unwrap();
         assert_eq!(o.provider, Provider::Claude, "the Evaluator's choice is its own");
-        assert!(!core.system_prompt(&o, &core.settings()).contains("Keep replies short"));
-        core.set_concise(true).unwrap();
-        assert!(core.system_prompt(&o, &core.settings()).contains("Keep replies short"));
-        assert_eq!((core.choices()["seats"]["evaluator"]["provider"].as_str(), core.choices()["concise"].as_bool()), (Some("codex"), Some(true)));
+        assert_eq!(core.choices()["seats"]["evaluator"]["provider"], "codex");
         assert_eq!(core.choices()["context"], 256_000);
+        core.set_context(1_000_000).unwrap();
+        assert_eq!((core.choices()["context"].as_u64(), core.settings().context_window), (Some(1_000_000), 1_000_000));
         core.set_context(400_000).unwrap();
-        assert_eq!((core.choices()["context"].as_u64(), core.settings().context_window), (Some(400_000), 400_000));
+        assert_eq!(core.choices()["context"], 480_000, "the size it is offered as now");
+    }
+
+    #[test]
+    fn a_reset_empties_the_context_and_keeps_what_was_said_on_the_screen() {
+        let (core, spawner, d) = core();
+        let id = core.open_chat(&NewChat { cwd: d.path().to_string_lossy().into(), account: Some("sub".into()), text: "Remember 42".into(), ..Default::default() }).unwrap();
+        let sid = core.get(id).unwrap().session_id;
+        let proj = d.path().join("cfg-sub").join("projects").join("C--p");
+        std::fs::create_dir_all(&proj).unwrap();
+        std::fs::write(proj.join(format!("{sid}.jsonl")), concat!(r#"{"type":"user","message":{"role":"user","content":"Remember 42"}}"#, "\n")).unwrap();
+        assert!(core.reset(id).is_err(), "not in the middle of a turn");
+        spawner.of(id).emit(ProcEvent::TurnEnded { error: false });
+        // Another size is taken at once by a chat that waits, on its own conversation.
+        core.set_context(1_000_000).unwrap();
+        let (spec, _) = spawner.last();
+        assert!(spec.args.windows(2).any(|a| a[0] == "--resume" && a[1] == sid), "{:?}", spec.args);
+        core.reset(id).unwrap();
+        let t = core.get(id).unwrap();
+        assert!(t.session_id != sid && t.usage.is_none() && t.earlier.len() == 1 && t.status == Status::Idle);
+        let (spec, proc) = spawner.last();
+        assert!(!spec.args.contains(&"--resume".to_string()) && proc.sent.lock().unwrap().is_empty(), "nothing goes along");
+        let kept: Vec<_> = spec.history.iter().filter_map(|e| e["text"].as_str()).collect();
+        assert_eq!(kept, ["Context reset"]);
+        assert_eq!(spec.history.len(), 2);
+        core.reset(id).unwrap();
+        assert_eq!(core.get(id).unwrap().earlier.len(), 1, "nothing to empty the second time");
     }
 
     #[test]
@@ -2938,7 +2991,7 @@ mod tests {
         core.set_config(id, &Config { model: Some("opus".into()), ..Default::default() }).unwrap();
         let t = core.get(id).unwrap();
         assert_eq!((t.provider, t.earlier.len()), (Provider::Claude, 2));
-        assert_eq!(core.system_prompt(&t, &core.settings()), "");
+        assert_eq!(core.system_prompt(&t), "");
         assert!(core.history_of(&t).len() >= 3, "all of it stays on the screen");
     }
 

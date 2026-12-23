@@ -220,8 +220,9 @@ impl Module for Ember {
                 core.remember(p, &config_of(a), account).map_err(err)?;
                 done
             }
-            "concise" => {
-                core.set_concise(a["on"].as_bool().unwrap_or(false)).map_err(err)?;
+            // An empty context, in the same chat.
+            "chat_reset" => {
+                core.reset(id_of(a)?).map_err(err)?;
                 done
             }
             "context" => {
