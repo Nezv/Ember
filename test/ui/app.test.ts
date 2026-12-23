@@ -287,6 +287,14 @@ flow("the list by division: tags at the side, on the desktop and the phone", asy
   await app.until(`document.querySelector('.side [data-group="D01"] .row')`, "the worker under its division", 20000);
   assert.deepEqual(await app.texts(".side .part .tag"), ["", "D01"]);
   assert.deepEqual(await app.texts(".side .part .group"), ["No division", "Zombies & Enemy Groups"]);
+  // A press on a division's name folds it, and this device keeps it so; another opens it.
+  await app.click('.side [data-group="D01"] .group');
+  await app.until(`!document.querySelector('.side [data-group="D01"] .row')`, "D01 folded");
+  assert.ok(await app.count('.side [data-group=""] .row'), "the other stays open");
+  assert.deepEqual(await app.texts(".side .part .group"), ["No division", "Zombies & Enemy Groups"], "the names stay");
+  assert.match(await app.js<string>(`Object.entries(localStorage).filter(([k]) => k.includes("folded")).map(([, v]) => v).join()`), /D01/);
+  await app.click('.side [data-group="D01"] .tag');
+  await app.until(`document.querySelector('.side [data-group="D01"] .row')`, "D01 open again, from its tag");
   const phone = await app.phone();
   try {
     await phone.until(`document.querySelector('.threads [data-group="D01"] .row')`, "the same on the phone", 12000);

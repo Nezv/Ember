@@ -46,6 +46,8 @@ export const app = $state({
   renaming: null as number | null,
   /** History: the list shows the ended threads too. */
   history: saved<boolean>("history", false),
+  /** The divisions folded in the list, each as its project and tag. */
+  folded: saved<string[]>("folded", []),
   /** The thread whose "What was sent" is open. */
   sent: null as number | null,
   now: Date.now(),
@@ -136,6 +138,14 @@ export const STATUS_TEXT: Record<string, string> = {
 export function root(): string {
   const dir = app.dir || settings()?.projectDir || ember.home;
   return Object.entries(app.places.moved).find(([old]) => rules.norm(old) === rules.norm(dir))?.[1] ?? dir;
+}
+
+const foldKey = (tag: string) => `${rules.norm(root())}|${tag}`;
+export const isFolded = (tag?: string) => tag !== undefined && app.folded.includes(foldKey(tag));
+export function fold(tag: string) {
+  const key = foldKey(tag);
+  app.folded = app.folded.includes(key) ? app.folded.filter((k) => k !== key) : [...app.folded, key];
+  keep("folded", app.folded);
 }
 
 /** The current project's threads. */

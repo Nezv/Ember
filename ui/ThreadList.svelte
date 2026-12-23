@@ -1,14 +1,15 @@
 <script lang="ts">
   // The project's threads by the divisions of its reports (D40), their tags down the side; in each, what needs
   // you and what works first, then from the newest to the oldest, the ended ones with History on. The phone's first page, under the Orchestrator, and in the desktop's left
-  // pane (`dense`), where the pane has the tools and the Orchestrator.
+  // pane (`dense`), where the pane has the tools and the Orchestrator. A press on a division's
+  // name or tag folds it.
   import Icon from "@shell/Icon.svelte";
   import * as cat from "./catalog";
   import type { ThreadInfo } from "./ipc";
   import ListTools from "./ListTools.svelte";
   import Logo from "./Logo.svelte";
   import * as rules from "./projects";
-  import { app, clock, current, elapsed, goSeat, listed, modelLabel, open, openThread, placeLabel, projectName, root, seatOf, STATUS_TEXT } from "./store.svelte";
+  import { app, clock, current, elapsed, fold, goSeat, isFolded, listed, modelLabel, open, openThread, placeLabel, projectName, root, seatOf, STATUS_TEXT } from "./store.svelte";
   import ThreadMenu from "./ThreadMenu.svelte";
 
   let { dense = false }: { dense?: boolean } = $props();
@@ -50,10 +51,10 @@
   {/if}
   {#each shown.sections as s (s.name)}
     <section class="part" class:tagged={s.tag !== undefined} data-group={s.tag ?? s.name}>
-    <span class="tag">{s.tag ?? ""}</span>
+    {#if s.tag === undefined}<span class="tag"></span>{:else}<button class="tag" tabindex="-1" aria-hidden="true" onclick={() => fold(s.tag!)}>{s.tag}</button>{/if}
     <div class="in">
-    <div class="group">{s.name}</div>
-    {#each s.threads as t (t.id)}
+    {#if s.tag === undefined}<div class="group">{s.name}</div>{:else}<button class="group" aria-expanded={!isFolded(s.tag)} onclick={() => fold(s.tag!)}>{s.name}</button>{/if}
+    {#each isFolded(s.tag) ? [] : s.threads as t (t.id)}
       {@const does = now(t)}
       <button
         class="row"
@@ -127,6 +128,24 @@
     font-weight: 700;
     color: var(--muted);
     padding: 16px 4px 4px;
+  }
+  /* A division's name and tag are pressed to fold it, and look like the text they are. */
+  button.group,
+  button.tag {
+    border: none;
+    background: none;
+    text-align: left;
+    cursor: pointer;
+    user-select: none;
+  }
+  button.group {
+    display: block;
+    width: 100%;
+    font-family: inherit;
+    line-height: inherit;
+  }
+  button.tag {
+    align-self: flex-start;
   }
   .row {
     padding: 11px 4px;
