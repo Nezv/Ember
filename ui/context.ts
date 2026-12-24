@@ -8,8 +8,7 @@ export interface Part {
 
 const NAMES: [RegExp, string][] = [
   [/^messages?$/i, "Messages"],
-  [/^mcp tools/i, "Tools from servers"],
-  [/^system tools/i, "Claude Code's tools"],
+  [/^(mcp|system) tools/i, "Tools"],
   [/^(system prompt|mcp server instructions)/i, "Instructions"],
   [/^skills/i, "Skills"],
   [/^memory/i, "Memory"],

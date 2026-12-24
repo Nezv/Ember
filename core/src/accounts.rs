@@ -181,8 +181,6 @@ impl Account {
         let mut set = vec![
             ("TERM".to_string(), "xterm-256color".to_string()),
             ("COLORTERM".to_string(), "truecolor".to_string()),
-            // The task list the person follows: off by default for newer models in this mode.
-            ("CLAUDE_CODE_ENABLE_TODO_TOOLS".to_string(), "1".to_string()),
         ];
         if let Some(d) = self.config_dir.as_ref().filter(|d| !d.is_empty()) {
             let _ = std::fs::create_dir_all(d);

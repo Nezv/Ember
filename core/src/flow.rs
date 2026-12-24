@@ -1,6 +1,6 @@
-//! How work moves between chats. The Orchestrator proposes workers on a **card**; the person presses
-//! Run; the workers start, wave by wave, and are put up for evaluation (`evals.rs`); each one's
-//! end is told to the chat that proposed it, as a notice. A **wake** continues a chat at a
+//! How work moves between chats. The Orchestrator starts workers, on a **card** that shows them (or leaves them there
+//! for the person to Run, when they want to look first); they start wave by wave, and are put up for evaluation
+//! (`evals.rs`); each one's end is told to the chat that started it, as a notice. A **wake** continues a chat at a
 //! time: by itself when a usage limit it hit has reset, or when someone asked for it.
 //!
 //! Everything is looked at again every few seconds (`Core::tick`) from the threads' own state and
@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::catalog::{Access, Provider};
-use crate::threads::{Config, Core, Role, SpawnReq, Status, ThreadInfo, iso, now_ms, truncate};
+use crate::threads::{Config, Core, Role, SpawnReq, Status, ThreadInfo, now_ms, truncate};
 
 /// A message no person wrote starts with this; the window draws it as a notice.
 pub const NOTICE: &str = "[Workstation] ";
@@ -136,7 +136,7 @@ pub fn plan(v: &Value) -> anyhow::Result<Plan> {
     };
     Ok(Plan {
         title: truncate(&title, 60),
-        section: text(v, "section").and_then(|s| crate::divisions::tag_of(&s).map(|(t, _)| t)).or(named),
+        section: text(v, "section").and_then(|s| crate::divisions::place_of(&s)).or(named),
         brief,
         provider,
         model,
@@ -305,8 +305,9 @@ impl Core {
         })
     }
 
-    /// The `dispatch` blocks of a reply become cards, once each; the window finds each block's card
-    /// by its key. Only an Orchestrator proposes. One that can't be read goes back to its writer.
+    /// The `dispatch` blocks of a reply become cards, once each, and run unless they say `"ask": true`; the
+    /// window finds each block's card by its key. Only an Orchestrator's. One that can't be read goes back to
+    /// its writer.
     pub fn read_blocks(&self, id: u32, said: &str) {
         if self.get(id).is_none_or(|t| t.role != Role::Orchestrator) {
             return;
@@ -318,7 +319,10 @@ impl Core {
             if self.cards.list.lock().unwrap().iter().any(|c| c.key.as_deref() == Some(&key)) {
                 continue;
             }
-            let made = serde_json::from_str::<Value>(body).map_err(anyhow::Error::from).and_then(|args| self.propose(id, &args, Some(key)));
+            let made = serde_json::from_str::<Value>(body).map_err(anyhow::Error::from).and_then(|args| {
+                let card = self.propose(id, &args, Some(key))?;
+                if args["ask"] == true { Ok(()) } else { self.run_card(card.id) }
+            });
             if let Err(e) = made {
                 self.notify(id, &format!("Your dispatch block could not be read ({e}). Write it again, as one JSON object."));
             }
@@ -490,10 +494,6 @@ impl Core {
         }
     }
 
-    /// The wakes, for a model: times it can read.
-    pub fn wakes_text(&self) -> Value {
-        self.wakes.all().iter().map(|w| json!({ "thread_id": w.thread, "at": iso(w.at), "why": w.why, "after": w.after, "prompt": w.prompt })).collect()
-    }
 }
 
 /// How a worker's latest work ended, once it is sure; None while it may still go on, waits for the
@@ -625,13 +625,16 @@ mod tests {
         core.read_blocks(o, said);
         let cards = core.cards.all();
         assert_eq!(cards.len(), 1, "read again, the same card");
+        assert!(cards[0].status == "running" && cards[0].workers[0].thread.is_some(), "it starts, unless it asks for Run");
+        core.read_blocks(o, "```dispatch\n{\"ask\":true,\"workers\":[{\"brief\":\"look first\"}]}\n```");
+        assert_eq!(core.cards.all()[1].status, "pending");
         assert_eq!(cards[0].key.as_deref(), Some(block_key(o, "{\"summary\":\"s\",\"workers\":[{\"brief\":\"b\"}]}").as_str()));
         assert_eq!(block_key(7, "abc"), "7:1a47e90b", "the window's sum is the same");
         core.read_blocks(o, "```dispatch\nnope\n```");
         assert!(spawner.of(o).sent.lock().unwrap()[0].contains("could not be read"));
         let w = core.spawn(SpawnReq { account: "main".into(), task: Some("t".into()), ..Default::default() }).unwrap();
         core.read_blocks(w, "```dispatch\n{\"workers\":[{\"brief\":\"other\"}]}\n```");
-        assert_eq!(core.cards.all().len(), 1, "a worker proposes nothing");
+        assert_eq!(core.cards.all().len(), 2, "a worker starts nothing");
     }
 
     #[test]

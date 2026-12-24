@@ -255,8 +255,9 @@ export class Chat {
         t.result = resultText(b.content);
         t.error = !!b.is_error;
         t.pictures = picturesIn(b.content);
-        if (!t.error && t.name.endsWith("tandem__show_images")) t.gallery = galleryIn(t.result);
-        if (!t.error && t.name.endsWith("tandem__propose_workers")) t.card = cardOf(t.result);
+        // By what they answer: the tools had other names in older chats.
+        if (!t.error && t.name.endsWith("__show_images")) t.gallery = galleryIn(t.result);
+        if (!t.error && /__(start_threads|propose_workers)$/.test(t.name)) t.card = cardOf(t.result);
       }
     }
     const text = texts.join("\n").trim();

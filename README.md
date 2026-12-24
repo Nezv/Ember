@@ -1,6 +1,6 @@
 # Ember
 
-**Ember** is the agentic-coding module of [Shell](../../Shell/README.md): Claude Code threads on two accounts in one chat window, a viewer and runner of **worker threads** (Thread #1, #2, …). Threads are started from outside, by a Claude chat through the `tandem` skill of the ws plugin; Ember shows them and runs them, and you can type into any of them. The Master is that chat, not a thread in Ember.
+**Ember** is the agentic-coding module of [Shell](../../Shell/README.md): Claude Code, Codex and Gemini chats in one window. Every project has an **Orchestrator**, which does the work itself or starts **threads** for it (#1, #2, …), sees them as you do, and changes or deletes them when you ask; you can write to any of them, or start one yourself.
 
 Ember runs the official `claude.exe` in print mode with JSON in and out (`-p --input-format stream-json --output-format stream-json`), so each thread is an ordinary Claude Code session signed in with its own account, and Ember draws the chat itself. It never reads or uses the accounts' tokens.
 

@@ -24,6 +24,8 @@ export const WIDTH = 1400;
 export const HEIGHT = 900;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** How many times longer than usual to wait before giving up: for a PC that other work keeps busy (`EMBER_PATIENCE=4`). */
+const PATIENCE = Number(process.env.EMBER_PATIENCE) || 1;
 
 // ---------------------------------------------------------------------------------------------
 // The DevTools protocol, over one WebSocket, sessions flattened.
@@ -49,7 +51,7 @@ class Cdp {
     const id = ++this.id;
     return new Promise((ok, no) => {
       // A page held by something (a blocking dialog, a busy script) answers nothing: fail, don't hang.
-      const timer = setTimeout(() => (this.waiting.delete(id), no(new Error(`the browser did not answer ${method} in 20 s`))), 20000);
+      const timer = setTimeout(() => (this.waiting.delete(id), no(new Error(`the browser did not answer ${method} in 20 s`))), 20000 * PATIENCE);
       this.waiting.set(id, { ok: (v) => (clearTimeout(timer), ok(v)), no: (e) => (clearTimeout(timer), no(e)) });
       this.ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
@@ -75,7 +77,7 @@ export async function edge(): Promise<Edge> {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ember-ui-edge-"));
   const proc = spawn(EDGE, ["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, `--window-size=${WIDTH},${HEIGHT}`, "about:blank"], { stdio: "ignore" });
   let port = "";
-  for (let i = 0; i < 100 && !port; i++) {
+  for (let i = 0; i < 100 * PATIENCE && !port; i++) {
     await sleep(100);
     try {
       port = fs.readFileSync(path.join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0];
@@ -109,7 +111,7 @@ export function workflows() {
   before(async () => (e = await edge()));
   after(async () => e.close());
   return function flow(name: string, body: (app: App) => Promise<void>, opts: { storage?: Record<string, unknown>; toasts?: boolean; size?: [number, number] } = {}) {
-    test(name, { timeout: 90000 }, async () => {
+    test(name, { timeout: 90000 * PATIENCE }, async () => {
       const app = await App.open(e, opts);
       try {
         await body(app);
@@ -144,7 +146,7 @@ async function serve(dir: string, port = 0): Promise<Server> {
       if (i >= 0) ok(out.slice(0, i));
     });
     proc.once("exit", (code) => no(new Error(`the harness ended (${code}): ${err}`)));
-    setTimeout(() => no(new Error(`the harness did not start in 20 s: ${err}`)), 20000);
+    setTimeout(() => no(new Error(`the harness did not start in ${20 * PATIENCE} s: ${err}`)), 20000 * PATIENCE);
   });
   const said = JSON.parse(line);
   return { proc, port: said.port, remote: said.remote };
@@ -368,6 +370,7 @@ export class App {
 
   /** Waits until `expression` is true in the page. */
   async until(expression: string, what = expression, ms = 8000) {
+    ms *= PATIENCE;
     const end = Date.now() + ms;
     let last: unknown;
     while (Date.now() < end) {
@@ -383,6 +386,7 @@ export class App {
 
   /** Waits until `check` holds for what the core says. */
   async untilCore<T>(get: () => Promise<T>, check: (v: T) => boolean, what: string, ms = 8000): Promise<T> {
+    ms *= PATIENCE;
     const end = Date.now() + ms;
     let v = await get();
     while (!check(v)) {

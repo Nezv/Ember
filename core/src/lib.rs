@@ -25,6 +25,7 @@ pub mod plan;
 pub mod quotas;
 pub mod reports;
 pub mod threads;
+pub mod tools;
 pub mod turns;
 pub mod usage;
 

@@ -498,6 +498,8 @@ pub fn now_ms() -> u64 {
 
 const WORKER_PROMPT: &str = include_str!("../prompts/worker.md");
 const ORCHESTRATOR_PROMPT: &str = include_str!("../prompts/orchestrator.md");
+/// The entries of the threads that were deleted, the last thousand.
+const DELETED: &str = "deleted.json";
 
 impl Core {
     /// A core with its own settings file in `data_dir` (tests, and Ember run alone).
@@ -519,7 +521,11 @@ impl Core {
             plans: Mutex::new(Arc::new(NativePlans)),
             maps: Default::default(),
             map_runner: Mutex::new(Arc::new(crate::map::native_runner())),
-            reg: Mutex::new(Registry { next_id: 1, next_number: 1, ..Default::default() }),
+            // A deleted thread's number is never given again: reports name their writer by it.
+            reg: Mutex::new({
+                let after = persist::load(&data_dir.join(DELETED)).iter().map(|t| t.id.max(t.number) + 1).max().unwrap_or(1);
+                Registry { next_id: after, next_number: after, ..Default::default() }
+            }),
             saved: Mutex::new(saved),
             version,
             port: AtomicU16::new(0),
@@ -857,7 +863,7 @@ impl Core {
             Some((tag, rest)) if !rest.is_empty() => (Some(tag), rest.to_string()),
             _ => (None, title),
         };
-        let section = req.section.as_deref().and_then(|s| crate::divisions::tag_of(s).map(|(t, _)| t)).or(named);
+        let section = req.section.as_deref().and_then(crate::divisions::place_of).or(named);
         let id = {
             let mut reg = self.reg.lock().unwrap();
             let id = reg.next_id;
@@ -1154,9 +1160,11 @@ impl Core {
         args.push("--settings".into());
         args.push(hooks_file.to_string_lossy().into_owned());
 
-        // Every chat gets the front door (it decides the tools by who calls).
+        // What it can do is what we give it: Claude Code's few tools, ours (by who calls) and the project's own.
+        args.push("--tools".into());
+        args.push(crate::tools::claude_tools(info.role, info.access));
         let mcp_file = run.join("mcp.json");
-        let mcp = serde_json::json!({ "mcpServers": { "tandem": {
+        let mcp = serde_json::json!({ "mcpServers": { crate::tools::SERVER: {
             "type": "http",
             "url": format!("http://127.0.0.1:{port}/mcp"),
             "headers": { "Authorization": format!("Bearer {token}") },
@@ -1174,6 +1182,14 @@ impl Core {
         // Last of the options that take several values, so nothing after it is read as one.
         args.push("--mcp-config".into());
         args.push(mcp_file.to_string_lossy().into_owned());
+        // The account's connectors stay out. Where Claude Code asks before it trusts a project's servers, it still does.
+        if settings.skip_permissions {
+            let own = Path::new(&info.cwd).join(".mcp.json");
+            if std::fs::read(&own).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).is_some_and(|v| v["mcpServers"].is_object()) {
+                args.push(own.to_string_lossy().into_owned());
+            }
+            args.push("--strict-mcp-config".into());
+        }
 
         let resume = matches!(mode, Launch::Resume | Launch::Continue) && accounts::find_transcript(&account.config_path(), &info.session_id).is_some();
         if resume {
@@ -1276,35 +1292,55 @@ impl Core {
     }
 
     pub fn system_prompt(&self, info: &ThreadInfo) -> String {
-        let project = info.project.clone().unwrap_or_else(|| self.get(info.id).and_then(|t| t.project).unwrap_or(info.cwd.clone()));
-        let project = project.split(['/', '\\']).filter(|p| !p.is_empty()).next_back().unwrap_or("this project").to_string();
-        // Gemini's CLI takes no tools of ours: it proposes in words.
+        let root = info.project.clone().or_else(|| self.get(info.id).and_then(|t| t.project)).unwrap_or(info.cwd.clone());
+        let project = root.split(['/', '\\']).rfind(|p| !p.is_empty()).unwrap_or("this project").to_string();
+        let app = self.settings_file.app_name();
+        // Gemini's CLI takes no tools of ours: it writes them in words.
         let tools = info.provider != Provider::Gemini;
-        let show = if tools { "- Pictures you make for the person (a render, a screenshot, a chart): show them with `show_images` (MCP server `tandem`)." } else { "" };
+        let mut more: Vec<&str> = vec![];
         let text = match info.role {
             // The Evaluator too: it sees what it is given to evaluate, and nothing said about it.
-            Role::Manual | Role::Evaluator => String::new(),
-            Role::Worker => WORKER_PROMPT.replace("{{REPORT}}", if tools {
-                "- When you are finished, call `report_result` (MCP server `tandem`) once, then stop: `done` (complete and checked: what you changed and how you checked it), `blocked` (you need a decision or something you can't get: say exactly what) or `failed` (why, and what you tried). After a follow-up, report again."
-            } else {
-                "- When you are finished, end with your report: what you changed and how you checked it, or what stopped you."
-            }),
-            Role::Orchestrator => ORCHESTRATOR_PROMPT.replace("{{PROPOSE}}", if tools { " with `propose_workers` (MCP server `tandem`)" } else {
-                " by writing a block that starts with ```dispatch and holds one JSON object: {\"summary\": \"…\", \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"section\": \"D01 S01\", \"wave\": 1}]}"
-            }),
+            Role::Manual | Role::Evaluator => return String::new(),
+            Role::Worker => {
+                more.push(if tools {
+                    "- When you are finished, call `report_result` once, then stop: `done` (complete and checked: what you changed and how you checked it), `blocked` (you need a decision or something you can't get: say exactly what) or `failed` (why, and what you tried). After a follow-up, report again."
+                } else {
+                    "- When you are finished, end with your report: what you changed and how you checked it, or what stopped you."
+                });
+                WORKER_PROMPT
+            }
+            Role::Orchestrator => {
+                if tools {
+                    more.push("- The threads the person speaks of (\"chats\" too) are the ones in `list_threads`: the list they see at the left, under the same divisions, with `No division` for the rest, by the same #numbers. Look there, and nowhere else, to find, change or delete them. Most messages need none of these tools.");
+                }
+                ORCHESTRATOR_PROMPT
+            }
         };
-        let more = match (info.role, tools) {
-            (Role::Orchestrator, true) => format!("- The `tandem` tools also show what the project's other chats are doing, talk to them, set a time for one to go on, and say how much of each account's limits is left: look at that only when you are about to propose large work. Most messages need none of these: answer them, or do the work, without.\n{show}"),
-            _ => show.to_string(),
+        if tools {
+            more.push("- Pictures you make for the person (a render, a screenshot, a chart): show them with `show_images`.");
+        }
+        if info.provider.is_claude() {
+            more.push("- A command that takes more than a few minutes: run it in the background and end your turn; you are woken when it ends. Never wait for one in a loop.");
+        }
+        let start = if tools { " with `start_threads`, which sets them going at once" } else {
+            " by writing a block that starts with ```dispatch and holds one JSON object, which sets them going at once: {\"summary\": \"…\", \"workers\": [{\"title\": \"…\", \"brief\": \"…\", \"provider\": \"claude\", \"model\": \"sonnet\", \"effort\": \"high\", \"files\": [], \"section\": \"D01 S01\", \"wave\": 1}]} (with \"ask\": true they wait for the person's Run)"
         };
-        let reports = if info.role == Role::Worker { crate::divisions::told(Path::new(info.project.as_deref().unwrap_or(&info.cwd)), info.section.as_deref(), info.number) } else { String::new() };
-        text.replace("{{SECTION}}", &reports)
-            .replace("{{TOOLS}}", &more)
-            .replace("{{APP}}", &self.settings_file.app_name())
+        // The app has the name of one of the projects: whose chat this is must not be in doubt.
+        let apart = if project.eq_ignore_ascii_case(&app) { String::new() } else {
+            format!(" {app} is only the app this chat is shown in, and a project with an Orchestrator of its own: its folder, its code and its files are not yours, not even to look something up. What your tools cannot do in it, say so.")
+        };
+        let reports = if info.role == Role::Worker { crate::divisions::told(Path::new(&root), info.section.as_deref(), info.number) } else { String::new() };
+        let text = text
+            .replace("{{SECTION}}", &reports)
+            .replace("{{TOOLS}}", &more.join("\n"))
+            .replace("{{START}}", start)
+            .replace("{{APART}}", &apart)
+            .replace("{{APP}}", &app)
             .replace("{{THREAD}}", &info.label())
-            .replace("{{PROJECT}}", &project)
-            .trim()
-            .to_string()
+            .replace("{{FOLDER}}", &root)
+            .replace("{{PROJECT}}", &project);
+        // What does not apply leaves no gap.
+        text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").replace("\n\n\n", "\n\n").trim().to_string()
     }
 
     fn on_proc_event(&self, id: u32, generation: u64, ev: ProcEvent) {
@@ -1485,6 +1521,71 @@ impl Core {
             }
         }
         self.changed();
+    }
+
+    /// Deletes threads: off the list, out of History, with what waits for them. Their entries are kept in
+    /// `deleted.json`, and the conversations stay where each program wrote them, so a mistake can be mended by hand.
+    /// Answers how many.
+    pub fn delete(&self, ids: &[u32]) -> anyhow::Result<usize> {
+        let gone: Vec<ThreadInfo> = ids.iter().filter_map(|id| self.get(*id)).collect();
+        if gone.is_empty() {
+            return Ok(0);
+        }
+        let file = self.data_dir.join(DELETED);
+        let mut kept = persist::load(&file);
+        kept.extend(gone.iter().cloned());
+        kept.drain(..kept.len().saturating_sub(1000));
+        // First kept, then gone.
+        persist::save(&file, &kept)?;
+        let entries: Vec<Entry> = {
+            let mut reg = self.reg.lock().unwrap();
+            gone.iter().filter_map(|t| reg.threads.remove(&t.id)).collect()
+        };
+        for p in entries.iter().filter_map(|e| e.proc.clone()) {
+            p.kill();
+        }
+        let ids: Vec<u32> = gone.iter().map(|t| t.id).collect();
+        for id in &ids {
+            self.cancel_wake(*id);
+            let _ = std::fs::remove_dir_all(self.data_dir.join("run").join(id.to_string()));
+        }
+        self.forget_evals(&ids);
+        self.changed();
+        Ok(ids.len())
+    }
+
+    /// Changes several threads' entries, told once.
+    fn change_all(&self, ids: &[u32], f: impl Fn(&mut ThreadInfo)) {
+        {
+            let mut reg = self.reg.lock().unwrap();
+            for id in ids {
+                if let Some(e) = reg.threads.get_mut(id) {
+                    f(&mut e.info);
+                }
+            }
+        }
+        self.changed();
+    }
+
+    /// Archives threads (each ends, and keeps its conversation) or takes them out again.
+    pub fn archive(&self, ids: &[u32], archived: bool) {
+        if archived {
+            ids.iter().filter(|id| self.running(**id)).for_each(|id| self.stop(*id));
+        }
+        self.change_all(ids, |i| {
+            i.archived = archived;
+            i.busy &= !archived;
+        });
+    }
+
+    /// Where threads belong in the reports: `D01 S01`, a division alone, or nowhere.
+    pub fn set_section(&self, ids: &[u32], section: Option<&str>) {
+        self.change_all(ids, |i| i.section = section.map(String::from));
+    }
+
+    /// Its process runs.
+    pub fn running(&self, id: u32) -> bool {
+        self.proc_of(id).is_some()
     }
 
     pub fn stop_all(&self) {
@@ -2927,8 +3028,9 @@ mod tests {
         let has = |a: &str| spec.args.iter().any(|x| x == a);
         assert!(has("--permission-prompt-tool") && has("--forward-subagent-text") && has("--dangerously-skip-permissions"));
         assert!(!has("--append-system-prompt-file"), "a plain chat is told nothing extra");
-        assert!(!has("--tools") && !has("--strict-mcp-config") && !has("--disable-slash-commands"), "nothing is taken away");
-        assert!(spec.env.set.contains(&("CLAUDE_CODE_ENABLE_TODO_TOOLS".into(), "1".into())));
+        let tools = |s: &LaunchSpec| s.args.iter().position(|a| a == "--tools").map(|i| s.args[i + 1].clone()).unwrap();
+        assert_eq!(tools(&spec), "Bash,Read,Edit,Write,Grep,WebSearch,WebFetch,TaskStop,AskUserQuestion", "what the work needs, and no more");
+        assert!(has("--strict-mcp-config") && !has(".mcp.json"), "no connector of the account");
         assert_eq!(core.what_is_sent(id).unwrap()["added"], "");
         // Planning only: the switch to working stays possible in the same session.
         core.set_config(id, &Config { access: Some(Access::Read), ..Default::default() }).unwrap();
@@ -2937,10 +3039,25 @@ mod tests {
         core.resume(id).unwrap();
         let (spec, _) = spawner.last();
         assert!(spec.args.windows(2).any(|w| w == ["--permission-mode", "plan"]) && spec.args.contains(&"--allow-dangerously-skip-permissions".to_string()));
+        assert!(tools(&spec).ends_with(",ExitPlanMode"));
+        // The project's own servers come along, by their file.
+        std::fs::write(d.path().join(".mcp.json"), r#"{"mcpServers":{"game":{"command":"python"}}}"#).unwrap();
+        core.stop(id);
+        core.resume(id).unwrap();
+        let (spec, _) = spawner.last();
+        let at = spec.args.iter().position(|a| a == "--mcp-config").unwrap();
+        assert!(spec.args[at + 1].ends_with("mcp.json") && spec.args[at + 2] == d.path().join(".mcp.json").to_string_lossy() && spec.args[at + 3] == "--strict-mcp-config", "{:?}", spec.args);
         // An Orchestrator is told its place, and that alone.
         let o = core.open_chat(&NewChat { role: Some(Role::Orchestrator), cwd: d.path().to_string_lossy().into(), text: "Hi".into(), ..Default::default() }).unwrap();
         let said = core.what_is_sent(o).unwrap()["added"].as_str().unwrap().to_string();
-        assert!(said.contains("propose_workers") && !said.contains("{{"), "{said}");
+        assert!(said.contains("start_threads") && !said.contains("{{") && !said.contains("\n\n\n"), "{said}");
+        let name = d.path().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(said.starts_with(&format!("# You are the Orchestrator of {name}\n")) && said.contains("is only the app this chat is shown in"), "{said}");
+        // The app's own project: nothing sets the two apart.
+        let own = d.path().join(core.settings_file.app_name());
+        std::fs::create_dir_all(&own).unwrap();
+        let o2 = core.open_seat(Role::Orchestrator, &own.to_string_lossy()).unwrap();
+        assert!(!core.what_is_sent(o2).unwrap()["added"].as_str().unwrap().contains("only the app"));
         assert_eq!(spawner.of(o).sent.lock().unwrap().as_slice(), ["Hi"], "the message goes as it was written");
     }
 

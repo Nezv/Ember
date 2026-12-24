@@ -10,8 +10,8 @@
 //!
 //! What else a message can ask of it: "make a plan" (a task list, one done, one going on, held),
 //! "ask me" (a question with options; the answer is echoed), "use a subagent" (one that works on,
-//! held), "propose workers" (the real `propose_workers` tool), "report done" (the real
-//! `report_result`), "hit the limit", "fill the context" (it is compacted first). As `codex exec …` it answers a turn the way Codex does, as
+//! held), "propose workers" and "start the threads" (the real `start_threads` tool, with a card to Run or at
+//! once), "delete the threads 3 4" (the real `delete_threads`), "report done" (the real `report_result`), "hit the limit", "fill the context" (it is compacted first). As `codex exec …` it answers a turn the way Codex does, as
 //! `agy …` the way Gemini does ("dispatch block" in a message answers with one).
 
 use std::io::{BufRead, Write};
@@ -33,7 +33,7 @@ fn svg(colour: &str, word: &str) -> String {
 fn call_tool(args: &[String], name: &str, arguments: Value) -> String {
     let file = arg_after(args, "--mcp-config").unwrap_or_default();
     let config: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap_or_default()).unwrap_or_default();
-    let server = &config["mcpServers"]["tandem"];
+    let server = &config["mcpServers"]["threads"];
     let url = server["url"].as_str().unwrap_or_default().trim_start_matches("http://");
     let (host, path) = url.split_once('/').unwrap_or((url, "mcp"));
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } }).to_string();
@@ -169,7 +169,7 @@ fn main() {
         let _ = writeln!(o, "{v}");
         let _ = o.flush();
     };
-    say(json!({ "type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": ["Bash", "Read", "Edit"], "skills": ["review"], "mcp_servers": [{ "name": "tandem", "status": "connected" }], "claude_code_version": "fake" }));
+    say(json!({ "type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": ["Bash", "Read", "Edit"], "skills": ["review"], "mcp_servers": [{ "name": "threads", "status": "connected" }], "claude_code_version": "fake" }));
 
     let mut n = 0;
     let mut holding = false;
@@ -208,7 +208,7 @@ fn main() {
                     let _ = std::fs::write("after.svg", svg("#c96442", "after"));
                     let input = json!({ "title": "The lamp", "images": [{ "path": "before.svg", "caption": "Before the change" }, { "path": "after.svg", "caption": "After it" }] });
                     let answer = call_tool(&args, "show_images", input.clone());
-                    step(format!("show_{session}_{n}"), "mcp__tandem__show_images", input, json!([{ "type": "text", "text": answer }]));
+                    step(format!("show_{session}_{n}"), "mcp__threads__show_images", input, json!([{ "type": "text", "text": answer }]));
                 }
                 if text.contains("make a plan") {
                     for (i, what) in ["Read the parser", "Write the tests", "Mend the lamp"].iter().enumerate() {
@@ -222,18 +222,25 @@ fn main() {
                     say(json!({ "type": "system", "subtype": "task_started", "task_id": "bg1", "tool_use_id": "t1", "description": "Look around", "subagent_type": "Explore", "session_id": session }));
                     say(json!({ "type": "system", "subtype": "task_progress", "task_id": "bg1", "description": "Look around", "last_tool_name": "Grep", "summary": "Reading the parser", "usage": { "total_tokens": 1000, "tool_uses": 3, "duration_ms": 900 } }));
                 }
-                if text.contains("propose workers") {
-                    let input = json!({ "summary": "The parser first, then its docs.", "workers": [
+                if text.contains("propose workers") || text.contains("start the threads") {
+                    let input = json!({ "ask": text.contains("propose workers"), "summary": "The parser first, then its docs.", "threads": [
                         { "title": "Parser worker", "section": "D01 S01", "brief": "Write the parser, report done", "model": "sonnet", "effort": "high", "account": "sub", "files": ["parser.rs"] },
                         { "title": "Docs worker", "brief": "Write the docs, report done", "model": "gpt-6.2-sol", "wave": 2 },
                     ] });
-                    let answer = call_tool(&args, "propose_workers", input.clone());
-                    step(format!("card_{session}_{n}"), "mcp__tandem__propose_workers", input, json!([{ "type": "text", "text": answer }]));
+                    let answer = call_tool(&args, "start_threads", input.clone());
+                    step(format!("card_{session}_{n}"), "mcp__threads__start_threads", input, json!([{ "type": "text", "text": answer }]));
+                }
+                // "delete the threads 3 4": as an Orchestrator would, by their numbers.
+                if let Some((_, which)) = text.split_once("delete the threads ") {
+                    let numbers: Vec<u32> = which.split_whitespace().map_while(|w| w.parse().ok()).collect();
+                    let input = json!({ "threads": numbers });
+                    let answer = call_tool(&args, "delete_threads", input.clone());
+                    step(format!("delete_{session}_{n}"), "mcp__threads__delete_threads", input, json!([{ "type": "text", "text": answer }]));
                 }
                 if text.contains("report done") && !text.starts_with("Evaluate this") {
                     let input = json!({ "status": "done", "summary": "The work is done.\n\nChecked with the tests." });
                     let answer = call_tool(&args, "report_result", input.clone());
-                    step(format!("report_{session}_{n}"), "mcp__tandem__report_result", input, json!([{ "type": "text", "text": answer }]));
+                    step(format!("report_{session}_{n}"), "mcp__threads__report_result", input, json!([{ "type": "text", "text": answer }]));
                 }
                 if text.contains("fill the context") {
                     say(json!({ "type": "system", "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 225032, "post_tokens": 19341 }, "session_id": session }));

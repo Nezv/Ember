@@ -14,7 +14,7 @@ test("what fills the context: largest first, in plain words, without what is fre
     { name: "Autocompact buffer", tokens: 33 },
     { name: "Free space", tokens: 600 },
   ]);
-  assert.deepEqual(got.map((p) => [p.name, p.tokens]), [["Messages", 84], ["Tools from servers", 23], ["Claude Code's tools", 22], ["Instructions", 16], ["Something new", 1]]);
+  assert.deepEqual(got.map((p) => [p.name, p.tokens]), [["Messages", 84], ["Tools", 45], ["Instructions", 16], ["Something new", 1]]);
   assert.deepEqual(parts(undefined), []);
   assert.ok(shade(0) === 100 && shade(9) === 18);
 });

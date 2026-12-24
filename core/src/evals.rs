@@ -112,6 +112,13 @@ impl Core {
         })
     }
 
+    /// Takes threads that are no longer there off the waiting list.
+    pub fn forget_evals(&self, threads: &[u32]) {
+        if self.evals.list.lock().unwrap().iter().any(|b| b.status == "waiting" && b.threads.iter().any(|t| threads.contains(t))) {
+            self.change_evals(|l| l.iter_mut().filter(|b| b.status == "waiting").for_each(|b| b.threads.retain(|t| !threads.contains(t))));
+        }
+    }
+
     /// The very text a batch's Evaluator gets: of the threads that have ended.
     pub fn eval_text(&self, threads: &[u32]) -> String {
         let done: Vec<ThreadInfo> = threads.iter().filter_map(|id| self.get(*id)).filter(ended).collect();

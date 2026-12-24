@@ -101,7 +101,7 @@ flow("a compaction shows as Resume and nothing of its summary; the chosen contex
   assert.doesNotMatch(await app.text(".chat"), /being continued|summary below|compacted/i);
   const l = await app.launch(1);
   assert.equal(JSON.parse(fs.readFileSync(arg(l, "--settings"), "utf8")).autoCompactWindow, 480000);
-  assert.equal(JSON.parse(fs.readFileSync(arg(l, "--mcp-config"), "utf8")).mcpServers.tandem.alwaysLoad, true, "its tools are at hand, not looked up first");
+  assert.equal(JSON.parse(fs.readFileSync(arg(l, "--mcp-config"), "utf8")).mcpServers.threads.alwaysLoad, true, "its tools are at hand, not looked up first");
 });
 
 flow("the context: a bar for each part, a size that is the limit at once, and Reset, asked once", async (app) => {
@@ -109,8 +109,8 @@ flow("the context: a bar for each part, a size that is the limit at once, and Re
   await says(app, "Echo: Remember the lamp");
   await app.until(`!document.querySelector('.composer .stop')`, "its turn over");
   await app.click('.composer [data-control="context"]');
-  await app.until(`document.querySelectorAll(".menu [data-part]").length === 6`, "its parts");
-  assert.deepEqual(await app.texts(".menu [data-part] > span:nth-child(2)"), ["Messages", "Instructions", "Tools from servers", "Claude Code's tools", "Skills", "Memory"]);
+  await app.until(`document.querySelectorAll(".menu [data-part]").length === 5`, "its parts");
+  assert.deepEqual(await app.texts(".menu [data-part] > span:nth-child(2)"), ["Messages", "Tools", "Instructions", "Skills", "Memory"]);
   assert.doesNotMatch(await app.text(".menu"), /Compact/);
   for (const [id, words] of [["1000000", "of 1M"], ["480000", "of 480k"]]) {
     await app.click(`.menu [data-context="${id}"]`);

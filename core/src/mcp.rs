@@ -1,7 +1,7 @@
 //! The app's local HTTP server on 127.0.0.1:<random port>:
 //! - `POST /mcp`: an MCP server (Streamable HTTP transport, JSON responses, no sessions). The
-//!   bearer token says who calls: a worker thread (it gets `report_result`) or the outside key
-//!   from `external.json` (a Claude chat: start a worker, message it, list, read results).
+//!   bearer token says who calls: a thread (its tools are in `tools.rs`) or the outside key from
+//!   `external.json` (a script: start a worker, message it, list, read results).
 //! - `POST /hook/<token>`: Claude Code hooks (see hooks.rs).
 
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use crate::threads::{Core, Role, SpawnReq, ThreadInfo};
 
 /// Who is calling.
 pub enum Caller {
-    Worker(ThreadInfo),
+    Thread(Box<ThreadInfo>),
     External,
 }
 
@@ -66,7 +66,7 @@ async fn mcp_post(State(core): State<Arc<Core>>, headers: HeaderMap, body: Bytes
     let caller = if core.is_external_key(token) {
         Caller::External
     } else if let Some(t) = core.by_token(token) {
-        Caller::Worker(t)
+        Caller::Thread(Box::new(t))
     } else {
         return (StatusCode::UNAUTHORIZED, "unknown caller").into_response();
     };
@@ -85,8 +85,7 @@ async fn mcp_post(State(core): State<Arc<Core>>, headers: HeaderMap, body: Bytes
             json!({
                 "protocolVersion": params["protocolVersion"].as_str().unwrap_or("2025-06-18"),
                 "capabilities": { "tools": {} },
-                "serverInfo": { "name": "tandem", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": SHOW_TEXT,
+                "serverInfo": { "name": crate::tools::SERVER, "version": env!("CARGO_PKG_VERSION") },
             }),
         ),
         "ping" => rpc_result(id, json!({})),
@@ -117,37 +116,10 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+/// A chat's are in `tools.rs`. These are the outside door's: for scripts (`ember_ctl.py`), never in a chat.
 fn tools_for(caller: &Caller, core: &Core) -> Value {
-    if let Caller::Worker(t) = caller {
-        let show = json!({
-            "name": "show_images",
-            "description": SHOW_TEXT,
-            "inputSchema": { "type": "object", "properties": {
-                "images": { "type": "array", "minItems": 1, "maxItems": crate::images::MOST, "items": { "type": "object", "properties": {
-                    "path": { "type": "string", "description": "The picture file (png, jpg, gif, webp, bmp, svg): absolute, or from your working folder." },
-                    "caption": { "type": "string", "description": "A few words under it: what to look at." }
-                }, "required": ["path"] } },
-                "title": { "type": "string", "description": "What the pictures are, in a few words." }
-            }, "required": ["images"] }
-        });
-        // A thread started from the window is nobody's worker: it has nothing to report to.
-        if matches!(t.role, Role::Manual | Role::Evaluator) {
-            return json!([show]);
-        }
-        if t.role == Role::Orchestrator {
-            let mut list = seat_tools(core);
-            list.push(show);
-            return Value::Array(list);
-        }
-        return json!([show, {
-            "name": "report_result",
-            "description": "Tell whoever started you that you are finished (or stuck). Call it once at the end of the task, then stop. Use status 'done' when the task is complete and checked, 'blocked' when you need a decision or something you cannot get, 'failed' when it cannot be done. The summary is what they read first: what you changed (files, functions), how you checked it, anything left.",
-            "inputSchema": { "type": "object", "properties": {
-                "status": { "type": "string", "enum": ["done", "blocked", "failed"] },
-                "summary": { "type": "string", "description": "A few lines: what was done and how it was checked." },
-                "details": { "type": "string", "description": "Optional: longer notes, test output, open questions." }
-            }, "required": ["status", "summary"] }
-        }]);
+    if let Caller::Thread(t) = caller {
+        return Value::Array(crate::tools::list(core, t));
     }
     let mut accounts: Vec<String> = core.settings().accounts.iter().map(|a| a.id.clone()).collect();
     accounts.push("auto".into());
@@ -234,113 +206,6 @@ fn tools_for(caller: &Caller, core: &Core) -> Value {
     ])
 }
 
-/// What the Orchestrator has besides Claude Code's own tools: a view of the project's other chats,
-/// and its own part in the work (`flow.rs`).
-fn seat_tools(core: &Core) -> Vec<Value> {
-    const LOOK: [&str; 5] = ["list_threads", "thread_status", "get_thread_result", "read_thread_output", "account_usage"];
-    const STEER: [&str; 6] = ["send_to_thread", "interrupt_thread", "stop_thread", "set_thread_config", "rename_thread", "archive_thread"];
-    let mut list: Vec<Value> = tools_for(&Caller::External, core)
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|t| {
-            let name = t["name"].as_str().unwrap_or_default();
-            LOOK.contains(&name) || STEER.contains(&name)
-        })
-        .cloned()
-        .collect();
-    let thread = json!({ "type": "integer", "description": "The thread's id (thread_id, not its #number)." });
-    list.push(json!({
-        "name": "propose_workers",
-        "description": "Put a card in front of the person with workers to start: each becomes its own chat with its own model, working in the project's folder. They press Run (or edit it first); nothing starts before that, and you are told when each one ends.",
-        "inputSchema": { "type": "object", "properties": {
-            "summary": { "type": "string", "description": "The split in a line or two, for the top of the card." },
-            "workers": { "type": "array", "minItems": 1, "items": { "type": "object", "properties": {
-                "title": { "type": "string", "description": "A short name in plain words, no ids." },
-                "section": { "type": "string", "description": "The section of the project's reports it works on, like 'D01 S01' (reports/D01_*.md); it rewrites that section when it is done. Several may share one." },
-                "brief": { "type": "string", "description": "The whole task, to stand alone: goal, files, limits, how to check it. The worker sees nothing else." },
-                "provider": { "type": "string", "enum": ["claude", "codex", "gemini"], "description": "Default: the one the model belongs to, else claude." },
-                "model": { "type": "string", "description": format!("One of: {}. Default: sonnet.", models_line(core)) },
-                "effort": { "type": "string", "description": "low, medium, high, xhigh or max; some Codex models also ultra. Default: the person's last choice." },
-                "account": { "type": "string", "description": "Claude only: an account's id. Leave it out for the one with most room." },
-                "access": { "type": "string", "enum": ["full", "write", "read"], "description": "How far it may reach: everything, its folder, or reading only. Default: full for Claude, write for the others." },
-                "files": { "type": "array", "items": { "type": "string" }, "description": "The files it owns, when others work beside it." },
-                "wave": { "type": "integer", "description": "1 starts at Run; 2 starts by itself when all of 1 went well, and so on. Default 1." }
-            }, "required": ["title", "brief"] } }
-        }, "required": ["summary", "workers"] }
-    }));
-    list.push(json!({
-        "name": "wake_thread",
-        "description": "Have a chat go on at a time, by itself, even with nobody at the PC. (A chat that hits its usage limit does so already when the limit resets.) Replaces the wake it had.",
-        "inputSchema": { "type": "object", "properties": {
-            "thread_id": thread,
-            "at": { "type": "string", "description": "When: ISO 8601 with its offset, like 2026-12-22T15:30:00-03:00." },
-            "prompt": { "type": "string", "description": "What it is told then. Default: to continue from where it left off." },
-            "after": { "type": "array", "items": { "type": "integer" }, "description": "Thread ids that must have finished first." }
-        }, "required": ["thread_id", "at"] }
-    }));
-    list.push(json!({ "name": "list_wakes", "description": "The chats that will go on by themselves, and when.", "inputSchema": { "type": "object", "properties": {} } }));
-    list.push(json!({ "name": "cancel_wake", "description": "Take a chat's wake away.", "inputSchema": { "type": "object", "properties": { "thread_id": thread }, "required": ["thread_id"] } }));
-    list
-}
-
-/// Every provider's models by id, for the card tool.
-fn models_line(core: &Core) -> String {
-    let v = core.catalog.view(&core.settings());
-    let per = v["providers"].as_array().into_iter().flatten().filter(|p| p["found"] == true).map(|p| {
-        let ids: Vec<&str> = p["models"].as_array().into_iter().flatten().filter(|m| m["older"] != true).filter_map(|m| m["id"].as_str()).collect();
-        format!("{} ({})", ids.join(", "), p["id"].as_str().unwrap_or_default())
-    });
-    per.collect::<Vec<_>>().join("; ")
-}
-
-async fn call_seat(core: &Arc<Core>, t: &ThreadInfo, name: &str, args: &Value) -> anyhow::Result<String> {
-    let known = seat_tools(core).iter().any(|x| x["name"] == name);
-    if !known {
-        anyhow::bail!("unknown tool '{name}'");
-    }
-    let id = || args["thread_id"].as_u64().map(|n| n as u32).ok_or_else(|| anyhow::anyhow!("thread_id must be a number"));
-    match name {
-        "propose_workers" => {
-            let card = core.propose(t.id, args, None)?;
-            // The window finds the card by this line, now and when the conversation is read again.
-            Ok(format!("ember-card {}\nThe person has the card with {} worker(s). Nothing has started: they press Run, or change it first. You will be told how each one ends.", card.id, card.workers.len()))
-        }
-        "wake_thread" => {
-            let at = args["at"].as_str().unwrap_or_default();
-            let when = chrono::DateTime::parse_from_rfc3339(at).map_err(|_| anyhow::anyhow!("'{at}' is not a time like 2026-12-22T15:30:00-03:00"))?;
-            let after = args["after"].as_array().into_iter().flatten().filter_map(|n| n.as_u64().map(|n| n as u32)).collect();
-            let thread = id()?;
-            core.get(thread).ok_or_else(|| anyhow::anyhow!("no thread {thread}"))?;
-            let prompt = args["prompt"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or(crate::flow::GO_ON).to_string();
-            let w = core.add_wake(crate::flow::Wake { thread, at: when.timestamp_millis() as u64, prompt, after, why: "the Orchestrator set it".into(), ..Default::default() });
-            Ok(format!("It goes on at {}.", crate::threads::iso(w.at)))
-        }
-        "list_wakes" => Ok(serde_json::to_string_pretty(&core.wakes_text())?),
-        "cancel_wake" => {
-            core.cancel_wake(id()?);
-            Ok("Taken away.".into())
-        }
-        "list_threads" => {
-            // The project's own chats, newest first: two hundred of every project say nothing.
-            let mut list: Vec<Value> = core.statuses().into_iter().filter(|s| s["project"].as_str().map(crate::inherit::norm) == t.project.as_deref().map(crate::inherit::norm) || t.project.is_none()).collect();
-            list.sort_by(|a, b| b["lastActivity"].as_str().cmp(&a["lastActivity"].as_str()));
-            list.truncate(40);
-            for v in &mut list {
-                if let Some(o) = v.as_object_mut() {
-                    for k in ["usage", "now", "cwd", "worktree", "project", "archived", "resumable"] {
-                        o.remove(k);
-                    }
-                }
-            }
-            Ok(serde_json::to_string(&list)?)
-        }
-        _ => call_external(core, name, args).await,
-    }
-}
-
-const SHOW_TEXT: &str = "Show the person pictures: large, in the middle of the chat, with < and > between them when there are several. Use it whenever you have made or changed something they should look at (a render, a screenshot, a chart, a mock-up), and when they ask to see a picture. Reading a file only shows them a small thumbnail.";
-
 const STATUS_TEXT_LIST: &str = "Every thread in the app, as data (from what the app tracks, not from its screen): id, number, title, account, state (working; waiting = for a person; done = reported done, blocked or failed and given nothing since, see report; idle = running, its turn over; ended = its process is not running; limited = usage limit hit and its reset not come yet), status (the app's own word), running, busy, limit (when one was hit: resetsAt, ISO with offset; resetKnown = Claude Code named it, else 5 hours after seenAt; passed = the reset has come, so the limit is stale), lastActivity (ISO), model, effort, context (used tokens, window, cost in USD), cwd, worktree, report (status, summary, at), now.";
 
 fn config_of(args: &Value) -> crate::threads::Config {
@@ -354,26 +219,10 @@ fn target(core: &Core, args: &Value) -> anyhow::Result<ThreadInfo> {
 }
 
 pub async fn call_tool(core: &Arc<Core>, caller: &Caller, name: &str, args: &Value) -> anyhow::Result<String> {
-    let t = match caller {
-        Caller::Worker(t) => t,
-        Caller::External => return call_external(core, name, args).await,
-    };
-    if name == "show_images" {
-        return core.show_images(t.id, args);
+    match caller {
+        Caller::Thread(t) => crate::tools::call(core, t, name, args).await,
+        Caller::External => call_external(core, name, args).await,
     }
-    if t.role == Role::Orchestrator {
-        let mut t = t.clone();
-        t.project = core.get(t.id).and_then(|t| t.project);
-        return call_seat(core, &t, name, args).await;
-    }
-    if name != "report_result" || t.role != Role::Worker {
-        anyhow::bail!("unknown tool '{name}'");
-    }
-    let status = args["status"].as_str().unwrap_or("");
-    let summary = args["summary"].as_str().unwrap_or("").to_string();
-    let details = args["details"].as_str().map(String::from);
-    core.report(t.id, status, &summary, details)?;
-    Ok("Reported. Whoever started you has it; stop here unless they send you more.".into())
 }
 
 async fn call_external(core: &Arc<Core>, name: &str, args: &Value) -> anyhow::Result<String> {
@@ -625,7 +474,7 @@ mod tests {
         let (core, _s, _d, port, w) = setup().await;
         let mut x = client(port, KEY.into());
         let init = x.rpc("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "t", "version": "1" } })).await;
-        assert_eq!(init["result"]["serverInfo"]["name"], "tandem");
+        assert_eq!(init["result"]["serverInfo"]["name"], "threads");
         let r = x
             .http
             .post(&x.url)

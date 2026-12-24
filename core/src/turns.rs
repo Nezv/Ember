@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::catalog::{Access, Provider, gemini_variant, quiet};
 use crate::chat::{ChatLog, EventSink, EventSinkUi, LaunchSpec, Proc, ProcEvent, Task, step_line, user_message};
+use crate::tools::SERVER;
 
 #[derive(Clone, Debug, Default)]
 pub struct TurnSpec {
@@ -444,8 +445,10 @@ impl TurnProc {
             cmd.arg("-c").arg(format!("developer_instructions={}", Value::String(told.into())));
         }
         if let Some((url, key)) = &self.turn.mcp {
-            cmd.arg("-c").arg(format!("mcp_servers.tandem.url=\"{url}\""));
-            cmd.args(["-c", "mcp_servers.tandem.bearer_token_env_var=\"EMBER_THREAD_KEY\"", "-c", "mcp_servers.tandem.default_tools_approval_mode=\"approve\""]);
+            cmd.arg("-c").arg(format!("mcp_servers.{SERVER}.url=\"{url}\""));
+            for set in ["bearer_token_env_var=\"EMBER_THREAD_KEY\"", "default_tools_approval_mode=\"approve\""] {
+                cmd.arg("-c").arg(format!("mcp_servers.{SERVER}.{set}"));
+            }
             cmd.env("EMBER_THREAD_KEY", key);
         }
         if let Some(m) = &model {

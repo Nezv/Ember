@@ -58,8 +58,8 @@
     const p = cat.provider(app.catalog, w.provider);
     return [modelLabel(s.model), cat.EFFORT_LABEL[s.effort ?? ""], p?.accounts.length ? (w.account ? accountLabel(w.account) : "Auto") : p?.label, w.access === "full" ? "" : cat.ACCESS_LABEL[w.access]].filter(Boolean).join(" · ");
   }
-  /** The section of the reports it works on, by its name. */
-  const sectionName = (tag: string) => app.reports.divisions.flatMap((d) => d.sections.filter((s) => `${d.tag} ${s.tag}` === tag).map((s) => s.name))[0] ?? tag;
+  /** The section of the reports it works on, or its division alone, by its name. */
+  const sectionName = (tag: string) => app.reports.divisions.flatMap((d) => (d.tag === tag ? [d.name] : d.sections.filter((s) => `${d.tag} ${s.tag}` === tag).map((s) => s.name)))[0] ?? tag;
   const thread = (w: Worker) => (w.thread === null ? undefined : app.threads.find((t) => t.id === w.thread));
 </script>
 

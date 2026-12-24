@@ -60,6 +60,11 @@ pub fn tag_of(text: &str) -> Option<(String, &str)> {
     Some((format!("{d} {s}"), rest))
 }
 
+/// `D01 S01`, or `D01` alone: a division, its section still open.
+pub fn place_of(text: &str) -> Option<String> {
+    tag_of(text).map(|(t, _)| t).or_else(|| lead(text, b'D').map(|(d, _)| d))
+}
+
 pub fn parse(file: &Path, text: &str) -> Option<Division> {
     let mut found: Option<Division> = None;
     let mut fence = false;

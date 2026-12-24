@@ -276,6 +276,22 @@ function reports(app: App) {
   return path.join(dir, "D01_zombies.md");
 }
 
+flow("the Orchestrator starts threads by itself, and deletes the ones it is asked to", async (app) => {
+  reports(app);
+  const loose = await app.newThread({ text: "Plain talk", account: "main" });
+  await app.when(loose.title, "idle");
+  await app.tab("orchestrator");
+  await app.say("Please start the threads for the parser");
+  await app.until(`document.querySelector('.card[data-status="running"], .card[data-status="done"]')`, "its card runs with no Run pressed", 20000);
+  assert.equal(await app.count(".card .run"), 0);
+  await app.until(`document.querySelector('.side [data-group="D01"] .row')`, "the thread under its division", 20000);
+  const n = (await app.thread(loose.title)).number;
+  await app.say(`Please delete the threads ${n}`);
+  await app.until(`!document.querySelector('.side [data-group=""]')?.textContent.includes("Plain talk")`, "it left the list", 20000);
+  await app.until(`document.querySelector(".chat").textContent.includes("delete the threads")`, "said in the chat");
+  assert.equal((await app.threads()).some((t) => t.number === n), false, "and the core's");
+});
+
 flow("the list by division: tags at the side, on the desktop and the phone", async (app) => {
   reports(app);
   await app.newThread({ text: "Plain talk", account: "main" });
