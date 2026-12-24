@@ -93,6 +93,11 @@ flow("the phone: no side panes, the same chats both ways, Back", async (app) => 
     await phone.choose("effort", "low");
     await app.tab("orchestrator");
     await app.until(`document.querySelector('.composer [data-control="effort"]').textContent.includes("Low")`, "the effort on the desktop too");
+    // The line dies without a word (the PC slept): nothing heard for long, so the phone opens another by itself.
+    await phone.js(`(() => { const E = EventSource, now = Date.now; window.lines = 0; window.EventSource = class extends E { constructor(u) { super(u); window.lines++; } }; Date.now = () => now() + 60000; })()`);
+    await phone.until(`window.lines === 1`, "a new line", 9000);
+    await app.say("After the silence");
+    await phone.until(`document.querySelector(".chat").textContent.includes("Echo: After the silence")`, "and nothing is missed", 12000);
     assert.deepEqual(phone.problems, []);
   } finally {
     await phone.close();
