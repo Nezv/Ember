@@ -318,7 +318,7 @@ flow("the list by division: tags at the side, on the desktop and the phone", asy
   } finally {
     await phone.close();
   }
-});
+}, { storage: { folded: { "c:/old": true } } }); // what Duet, the first Ember, kept under that name
 
 flow("Reports: the project's divisions by name; sections open, are read once, and are unread again when an agent rewrites them", async (app) => {
   const file = reports(app);

@@ -46,8 +46,9 @@ export const app = $state({
   renaming: null as number | null,
   /** History: the list shows the ended threads too. */
   history: saved<boolean>("history", false),
-  /** The divisions folded in the list, each as its project and tag. */
-  folded: saved<string[]>("folded", []),
+  /** The divisions folded in the list, each as its project and tag. (Duet kept an object under
+   *  this name, and a device that ran it still has it.) */
+  folded: [saved<unknown>("folded", [])].flat().filter((k) => typeof k === "string"),
   /** The thread whose "What was sent" is open. */
   sent: null as number | null,
   now: Date.now(),
